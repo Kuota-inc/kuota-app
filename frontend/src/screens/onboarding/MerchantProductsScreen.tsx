@@ -1,7 +1,8 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { api } from '../../api/client';
 import { Plus, Trash2, ArrowRight, Sparkles, CheckCircle } from 'lucide-react';
 import { useToast } from '../../components/toast-context';
+import { clearDraft, loadProductsDraft, saveProductsDraft } from '../../services/onboardingDraft';
 
 interface MerchantProductsScreenProps {
   sessionId: string;
@@ -17,9 +18,14 @@ interface ProductRow {
 export const MerchantProductsScreen: React.FC<MerchantProductsScreenProps> = ({ sessionId, onNext }) => {
   const toast = useToast();
   // Empieza vacío: cada comercio registra sus propios productos (paso opcional).
-  const [products, setProducts] = useState<ProductRow[]>([{ name: '', price: '', is_frequent: false }]);
+  // Si la persona cerró la app a medias, retoma las filas que ya había escrito.
+  const [restored] = useState(() => loadProductsDraft());
+  const [products, setProducts] = useState<ProductRow[]>(restored ?? [{ name: '', price: '', is_frequent: false }]);
   const [saving, setSaving] = useState(false);
-  const [lastSaved, setLastSaved] = useState<string>('Guardado automático');
+
+  useEffect(() => {
+    saveProductsDraft(products.map((p) => ({ name: p.name, price: p.price, is_frequent: !!p.is_frequent })));
+  }, [products]);
 
   const addRow = () => {
     if (products.length >= 50) return;
@@ -35,8 +41,6 @@ export const MerchantProductsScreen: React.FC<MerchantProductsScreenProps> = ({ 
     const next = [...products];
     next[index] = { ...next[index], [field]: val };
     setProducts(next);
-    setLastSaved('Guardando cambios...');
-    setTimeout(() => setLastSaved('Guardado automático'), 250);
   };
 
   const handleFinish = async () => {
@@ -51,6 +55,7 @@ export const MerchantProductsScreen: React.FC<MerchantProductsScreenProps> = ({ 
         }));
 
       await api.saveProducts(sessionId, validPayload);
+      clearDraft('products');
       onNext();
     } catch (err: any) {
       toast.error(err.message || 'Error al guardar productos');
@@ -87,7 +92,7 @@ export const MerchantProductsScreen: React.FC<MerchantProductsScreenProps> = ({ 
           </div>
           <div className="flex items-center gap-1 text-[10px] font-semibold text-emerald-700 bg-emerald-50 px-2.5 py-1 rounded-full border border-emerald-200">
             <CheckCircle size={12} />
-            <span>{lastSaved}</span>
+            <span>Borrador guardado en este teléfono</span>
           </div>
         </div>
 

@@ -17,6 +17,7 @@ import {
   Building2,
 } from 'lucide-react';
 import { useToast } from '../../components/toast-context';
+import { clearDraft, loadActivityDraft, saveActivityDraft } from '../../services/onboardingDraft';
 
 interface MerchantActivityScreenProps {
   sessionId: string;
@@ -88,10 +89,16 @@ export const MerchantActivityScreen: React.FC<MerchantActivityScreenProps> = ({ 
   const toast = useToast();
   const [categories, setCategories] = useState(DEFAULT_CATEGORIES);
   const [seniorities, setSeniorities] = useState(DEFAULT_SENIORITIES);
-  const [category, setCategory] = useState<string>('FASHION');
-  const [seniority, setSeniority] = useState<string>('CONSOLIDATED');
-  const [businessName, setBusinessName] = useState<string>('');
+  // Si la persona cerró la app a medias, retoma lo que ya había elegido.
+  const [draft] = useState(() => loadActivityDraft());
+  const [category, setCategory] = useState<string>(draft?.category || 'FASHION');
+  const [seniority, setSeniority] = useState<string>(draft?.seniority || 'CONSOLIDATED');
+  const [businessName, setBusinessName] = useState<string>(draft?.businessName || '');
   const [saving, setSaving] = useState(false);
+
+  useEffect(() => {
+    saveActivityDraft({ businessName, category, seniority });
+  }, [businessName, category, seniority]);
 
   useEffect(() => {
     // Sincronizar con API si está disponible
@@ -128,6 +135,7 @@ export const MerchantActivityScreen: React.FC<MerchantActivityScreenProps> = ({ 
         seniority_range: seniority,
         business_name: businessName.trim()
       });
+      clearDraft('activity');
       onNext();
     } catch (err: any) {
       toast.error(err.message || 'Error al guardar la actividad');

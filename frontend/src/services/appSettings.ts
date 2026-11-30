@@ -2,6 +2,8 @@
 //  - biometric:  desbloquear la app con huella/rostro en lugar de escribir el PIN.
 //  - listener:   registrar automáticamente los abonos de Yape/Plin detectados en las notificaciones.
 // Al cerrar sesión se borran, para que no pasen a la siguiente cuenta del mismo celular.
+import { clearOnboardingDrafts } from './onboardingDraft';
+
 const KEYS = { biometric: 'kuota.pref.biometric', listener: 'kuota.pref.listener_off' } as const;
 
 type Listener = () => void;
@@ -40,6 +42,7 @@ export const isListenerPreferred = () => read(KEYS.listener) !== '1';
 export const setListenerPreferred = (on: boolean) => write(KEYS.listener, on ? null : '1');
 
 export function resetSettings() {
+  clearOnboardingDrafts();
   write(KEYS.biometric, null);
   write(KEYS.listener, null);
 }
