@@ -514,13 +514,15 @@ describe('Perfiles: RUC, paywall de Kuota Payments y perfil Provider', () => {
     assert.equal((await call('POST', '/merchants/me/sales/activate', {}, hdr)).body.error.code, 'RUC_REQUIRED');
     assert.equal((await call('POST', '/merchants/me/provider-profile', {}, hdr)).body.error.code, 'RUC_REQUIRED');
 
+    const { db: padronDb } = await import('../src/db/database.js');
+    await padronDb.prepare("INSERT INTO sunat_contribuyentes (ruc, nombre_razon_social, tipo_contribuyente, estado_contribuyente, condicion_domicilio, created_at) VALUES ('20392817264', 'COMERCIAL DEL CENTRO S.R.L.', 'SOCIEDAD COMERCIAL DE RESP. LTDA.', 'ACTIVO', 'HABIDO', utc_now_text()) ON CONFLICT (ruc) DO NOTHING").run();
     // RUC mal digitado: no se completa.
     assert.equal((await call('GET', '/merchants/me/ruc/lookup/123', undefined, hdr)).status, 422);
-    const look = await call('GET', '/merchants/me/ruc/lookup/20392817263', undefined, hdr);
+    const look = await call('GET', '/merchants/me/ruc/lookup/20392817264', undefined, hdr);
     assert.equal(look.status, 200);
     assert.ok(look.body.razon_social, 'muestra la razón social para confirmar');
     // RUC de empresa: no se verifica solo por existir en SUNAT; queda en revisión (KYB) hasta que operaciones apruebe.
-    const added = await call('POST', '/merchants/me/ruc', { ruc: '20392817263' }, hdr);
+    const added = await call('POST', '/merchants/me/ruc', { ruc: '20392817264' }, hdr);
     assert.equal(added.status, 202);
     assert.equal(added.body.review, 'PENDING');
     const pending = await call('GET', '/merchants/me/profile-access', undefined, hdr);
@@ -535,13 +537,13 @@ describe('Perfiles: RUC, paywall de Kuota Payments y perfil Provider', () => {
     const a1 = await call('GET', '/merchants/me/profile-access', undefined, hdr);
     assert.equal(a1.body.ruc_verified, true);
     assert.equal(a1.body.next_step, 'PAYWALL');
-    assert.ok(!JSON.stringify(a1.body).includes('20392817263'), 'RUC enmascarado');
+    assert.ok(!JSON.stringify(a1.body).includes('20392817264'), 'RUC enmascarado');
 
     // Otro teléfono no puede reclamar el mismo RUC.
     await register('930000032', '73000032', '739164');
     const login2 = await call('POST', '/auth/sessions', { pin: '739164', phone: '+51930000032', device_id: 'profiles_device_00002' });
     const hdr2 = { Authorization: `Bearer ${login2.body.access_token}`, 'X-Device-Id': 'profiles_device_00002', 'X-Merchant-Id': login2.body.merchant_id };
-    assert.equal((await call('POST', '/merchants/me/ruc', { ruc: '20392817263' }, hdr2)).body.error.code, 'RUC_ALREADY_REGISTERED');
+    assert.equal((await call('POST', '/merchants/me/ruc', { ruc: '20392817264' }, hdr2)).body.error.code, 'RUC_ALREADY_REGISTERED');
 
     assert.equal((await call('POST', '/merchants/me/sales/activate', { plan: 'BASIC' }, hdr)).status, 200);
     assert.equal((await call('GET', '/merchants/me/profile-access', undefined, hdr)).body.next_step, 'SELL');

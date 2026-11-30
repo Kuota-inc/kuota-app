@@ -9,6 +9,7 @@ import { RUC_IN_REVIEW, RUC_NOT_YOURS, rucOwnership } from '../security/rucOwner
 import { getMerchantProfile } from '../security/merchantContext.js';
 import { audit } from '../security/audit.js';
 import { EXPENSE_CATEGORIES, parseExpense } from '../services/cashbook.js';
+import { isRucChecksumValid } from '../services/ruc.js';
 import { limaRangeToUtc } from '../services/salesReport.js';
 import { MAX_NAME_LENGTH, MAX_PRICE_CENTS, MAX_PRODUCTS, MAX_CSV_CHARS, parseCatalogCsv } from '../services/productCatalog.js';
 import { computeScore } from '../services/scoring.service.js';
@@ -76,9 +77,13 @@ merchantRouter.get('/ruc/lookup/:ruc', async (req, res) => {
   const m = (await getMerchantProfile(req)) as Record<string, any>;
   const ruc = String(req.params.ruc || '').replace(/\D/g, '');
   if (ruc.length !== 11) return res.status(422).json({ error: { code: 'RUC_INVALID', message: 'El RUC tiene 11 dígitos. Revísalo y vuelve a intentar.' } });
+  if (!isRucChecksumValid(ruc)) return res.status(422).json({ error: { code: 'RUC_INVALID', message: 'Este RUC no es válido. Revisa que lo hayas escrito bien.' } });
   const r = await sunatService.buscarPorRuc(ruc);
   if (!r.success || !r.data) {
     return res.status(404).json({ error: { code: 'RUC_NOT_FOUND', message: r.error || 'No pudimos validar ese RUC en SUNAT. Revisa que esté activo y sea el tuyo.' } });
+  }
+  if (r.data.estado_contribuyente !== 'ACTIVO') {
+    return res.status(422).json({ error: { code: 'RUC_NOT_ACTIVE', message: 'Este RUC no figura como ACTIVO en SUNAT. Regulariza tu situación y vuelve a intentar.' } });
   }
   const dup = await db.prepare('SELECT id FROM merchant_profiles WHERE ruc = ? AND ruc_verified = TRUE AND id <> ?').get(ruc, m.id);
   if (dup) {
@@ -92,9 +97,13 @@ merchantRouter.post('/ruc', async (req, res) => {
   const m = (await getMerchantProfile(req)) as Record<string, any>;
   const ruc = String(req.body?.ruc || '').replace(/\D/g, '');
   if (ruc.length !== 11) return res.status(422).json({ error: { code: 'RUC_INVALID', message: 'El RUC tiene 11 dígitos. Revísalo y vuelve a intentar.' } });
+  if (!isRucChecksumValid(ruc)) return res.status(422).json({ error: { code: 'RUC_INVALID', message: 'Este RUC no es válido. Revisa que lo hayas escrito bien.' } });
   const r = await sunatService.buscarPorRuc(ruc);
   if (!r.success || !r.data) {
     return res.status(404).json({ error: { code: 'RUC_NOT_FOUND', message: r.error || 'No pudimos validar ese RUC en SUNAT.' } });
+  }
+  if (r.data.estado_contribuyente !== 'ACTIVO') {
+    return res.status(422).json({ error: { code: 'RUC_NOT_ACTIVE', message: 'Este RUC no figura como ACTIVO en SUNAT. Regulariza tu situación y vuelve a intentar.' } });
   }
   const dup = await db.prepare('SELECT id FROM merchant_profiles WHERE ruc = ? AND ruc_verified = TRUE AND id <> ?').get(ruc, m.id);
   if (dup) {

@@ -3,6 +3,7 @@ import { BadgeCheck, X } from 'lucide-react';
 import { ApiError } from '../../api/client';
 import { profilesApi } from '../../api/profiles';
 import { useDialog } from '../../hooks/useDialog';
+import { isRucChecksumValid } from '../../services/ruc';
 
 /** "Agregar mi RUC": se valida en SUNAT, se muestra la razón social para confirmar y se guarda en el mismo usuario. */
 export const AddRucSheet: React.FC<{ reason: 'sell' | 'profile'; onClose: () => void; onDone: () => void }> = ({ reason, onClose, onDone }) => {
@@ -13,6 +14,7 @@ export const AddRucSheet: React.FC<{ reason: 'sell' | 'profile'; onClose: () => 
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [pending, setPending] = useState<string | null>(null);
+  const badRuc = ruc.length === 11 && !isRucChecksumValid(ruc);
 
   const lookup = async () => {
     setError(null);
@@ -82,6 +84,7 @@ export const AddRucSheet: React.FC<{ reason: 'sell' | 'profile'; onClose: () => 
             </div>
           </div>
         )}
+        {badRuc && !error && <p role="alert" className="text-xs font-bold text-red-700">Este RUC no es válido. Revisa que lo hayas escrito bien.</p>}
         {error && <p role="alert" className="text-xs font-bold text-red-700">{error}</p>}
         {pending && (
           <div role="status" className="rounded-2xl bg-amber-50 border border-amber-200 p-3 space-y-2">
@@ -96,7 +99,7 @@ export const AddRucSheet: React.FC<{ reason: 'sell' | 'profile'; onClose: () => 
             {busy ? 'Guardando…' : 'Sí, es mi negocio'}
           </button>
         ) : (
-          <button type="button" disabled={busy || ruc.length !== 11} onClick={() => void lookup()} className="w-full py-3.5 rounded-2xl bg-gradient-to-r from-[#00248b] to-[#1a3bb0] text-white font-black text-sm cursor-pointer disabled:opacity-50">
+          <button type="button" disabled={busy || ruc.length !== 11 || badRuc} onClick={() => void lookup()} className="w-full py-3.5 rounded-2xl bg-gradient-to-r from-[#00248b] to-[#1a3bb0] text-white font-black text-sm cursor-pointer disabled:opacity-50">
             {busy ? 'Validando en SUNAT…' : 'Validar RUC'}
           </button>
         )}
