@@ -8,6 +8,7 @@ import { PLANS, planOf, withIgv } from '../security/pricing.js';
 import { RUC_IN_REVIEW, RUC_NOT_YOURS, rucOwnership } from '../security/rucOwnership.js';
 import { getMerchantProfile } from '../security/merchantContext.js';
 import { audit } from '../security/audit.js';
+import { EXPENSE_CATEGORIES, parseExpense } from '../services/cashbook.js';
 import { limaRangeToUtc } from '../services/salesReport.js';
 import { MAX_NAME_LENGTH, MAX_PRICE_CENTS, MAX_PRODUCTS, MAX_CSV_CHARS, parseCatalogCsv } from '../services/productCatalog.js';
 import { computeScore } from '../services/scoring.service.js';
@@ -502,6 +503,75 @@ merchantRouter.get('/sales/report', async (req, res) => {
     verified,
     declared,
     by_day: [...byDay.values()]
+  });
+});
+
+// ── Cuaderno digital: egresos declarados. Solo para el balance del comerciante; no entran al score. ──
+merchantRouter.post('/expenses', async (req, res) => {
+  const merchant = await getMerchantProfile(req);
+  const parsed = parseExpense(req.body);
+  if (!parsed.ok) return res.status(422).json({ error: { code: parsed.code, message: parsed.message } });
+  const v = parsed.value;
+  const id = 'exp_' + uuidv4().substring(0, 10);
+  await db.prepare(`
+    INSERT INTO expenses (id, merchant_id, amount_cents, category, concept, occurred_at)
+    VALUES (?, ?, ?, ?, ?, coalesce(?, utc_now_text()))
+  `).run(id, merchant.id, v.amount_cents, v.category, v.concept, v.occurred_at);
+  res.status(201).json({ id, amount_cents: v.amount_cents, category: v.category, concept: v.concept });
+});
+
+merchantRouter.delete('/expenses/:id', async (req, res) => {
+  const merchant = await getMerchantProfile(req);
+  const done = await db.prepare('UPDATE expenses SET deleted_at = utc_now_text() WHERE id = ? AND merchant_id = ? AND deleted_at IS NULL').run(req.params.id, merchant.id);
+  if (!done.changes) return res.status(404).json({ error: { code: 'EXPENSE_NOT_FOUND', message: 'No encontramos ese gasto.' } });
+  res.status(204).end();
+});
+
+/** Balance del cuaderno por rango (días de Lima): ingresos − egresos, por categoría y por día. Vale para el cierre del día (from = to = hoy) y el resumen semanal. */
+merchantRouter.get('/cashbook', async (req, res) => {
+  const merchant = await getMerchantProfile(req);
+  const range = limaRangeToUtc(req.query.from, req.query.to);
+  if ('error' in range) return res.status(422).json({ error: { code: 'REPORT_RANGE_INVALID', message: range.error } });
+  const DAY = "to_char(occurred_at::timestamp - interval '5 hours', 'YYYY-MM-DD')";
+  const [incomeRows, expenseRows, list] = await Promise.all([
+    db.prepare(`SELECT ${DAY} AS day, verified, count(*) AS n, coalesce(sum(amount_cents), 0) AS total FROM sales WHERE merchant_id = ? AND occurred_at >= ? AND occurred_at < ? GROUP BY 1, verified`).all(merchant.id, range.start, range.end),
+    db.prepare(`SELECT ${DAY} AS day, category, count(*) AS n, coalesce(sum(amount_cents), 0) AS total FROM expenses WHERE merchant_id = ? AND deleted_at IS NULL AND occurred_at >= ? AND occurred_at < ? GROUP BY 1, category`).all(merchant.id, range.start, range.end),
+    db.prepare(`SELECT id, amount_cents, category, concept, occurred_at FROM expenses WHERE merchant_id = ? AND deleted_at IS NULL AND occurred_at >= ? AND occurred_at < ? ORDER BY occurred_at DESC LIMIT 50`).all(merchant.id, range.start, range.end)
+  ]) as [any[], any[], any[]];
+
+  const days = new Map<string, { day: string; income_cents: number; expenses_cents: number }>();
+  const day = (d: string) => days.get(d) ?? days.set(d, { day: d, income_cents: 0, expenses_cents: 0 }).get(d)!;
+  let incomeVerified = 0;
+  let incomeDeclared = 0;
+  for (const r of incomeRows) {
+    const t = Number(r.total);
+    if (Number(r.verified) === 1) incomeVerified += t; else incomeDeclared += t;
+    day(r.day).income_cents += t;
+  }
+  const byCategory = new Map<string, { category: string; label: string; total_cents: number; count: number }>();
+  let expensesTotal = 0;
+  for (const r of expenseRows) {
+    const t = Number(r.total);
+    expensesTotal += t;
+    day(r.day).expenses_cents += t;
+    const c = byCategory.get(r.category) ?? { category: r.category, label: (EXPENSE_CATEGORIES as Record<string, string>)[r.category] ?? r.category, total_cents: 0, count: 0 };
+    c.total_cents += t;
+    c.count += Number(r.n);
+    byCategory.set(r.category, c);
+  }
+  const income = incomeVerified + incomeDeclared;
+  res.json({
+    from: range.from,
+    to: range.to,
+    income_cents: income,
+    income_verified_cents: incomeVerified,
+    income_declared_cents: incomeDeclared,
+    expenses_cents: expensesTotal,
+    net_cents: income - expensesTotal,
+    by_category: [...byCategory.values()].sort((a, b) => b.total_cents - a.total_cents),
+    by_day: [...days.values()].sort((a, b) => a.day.localeCompare(b.day)),
+    expenses: list.map((e) => ({ id: e.id, amount_cents: Number(e.amount_cents), category: e.category, concept: e.concept, occurred_at: e.occurred_at })),
+    categories: Object.entries(EXPENSE_CATEGORIES).map(([key, label]) => ({ key, label }))
   });
 });
 

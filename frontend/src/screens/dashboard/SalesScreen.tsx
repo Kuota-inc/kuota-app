@@ -6,6 +6,7 @@ import { DialogPanel } from '../../components/DialogPanel';
 import { LoadState } from '../../components/LoadState';
 import { monthLabel } from '../../utils/dates';
 import { SalesReportDialog } from './SalesReportDialog';
+import { CashbookDialog } from './CashbookDialog';
 
 export const SalesScreen: React.FC = () => {
   const toast = useToast();
@@ -17,6 +18,7 @@ export const SalesScreen: React.FC = () => {
   const [search, setSearch] = useState<string>('');
   const [showManualModal, setShowManualModal] = useState<boolean>(false);
   const [showReport, setShowReport] = useState(false);
+  const [showCashbook, setShowCashbook] = useState(false);
   const [manualAmount, setManualAmount] = useState<string>('');
   const [manualConcept, setManualConcept] = useState<string>('');
   const [debouncedSearch, setDebouncedSearch] = useState<string>('');
@@ -92,6 +94,14 @@ export const SalesScreen: React.FC = () => {
       >
         Ver y compartir reporte de ventas
       </button>
+      <button
+        type="button"
+        onClick={() => setShowCashbook(true)}
+        className="w-full h-10 rounded-full border border-[#1a3bb0] text-[#1a3bb0] text-xs font-bold"
+      >
+        Cuaderno: gastos y cierre del día
+      </button>
+      {showCashbook && <CashbookDialog onClose={() => setShowCashbook(false)} />}
       {showReport && <SalesReportDialog onClose={() => setShowReport(false)} />}
 
       {/* Monthly Sales Summary Card */}

@@ -55,6 +55,8 @@ export async function closeAccount(merchantId: string, reason: string | null): P
       await coreDb.run('UPDATE kyc_requests SET verification_url = NULL, decision_summary_json = NULL WHERE session_id = ?', merchant.session_id);
       await coreDb.run('UPDATE kyc_checks SET result_json = NULL WHERE request_id IN (SELECT id FROM kyc_requests WHERE session_id = ?)', merchant.session_id);
     }
+    // El texto libre del cuaderno puede nombrar personas; los montos y categorías se conservan para la contabilidad.
+    await coreDb.run('UPDATE expenses SET concept = NULL WHERE merchant_id = ?', merchantId);
     await coreDb.run('DELETE FROM merchant_avatars WHERE merchant_id = ?', merchantId);
     await coreDb.run('DELETE FROM notification_preferences WHERE merchant_id = ?', merchantId);
   });

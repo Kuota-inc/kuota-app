@@ -66,6 +66,7 @@ describe('Baja de cuenta', () => {
     const h = hdr(m);
     const id = m['X-Merchant-Id'];
     await call('POST', '/merchants/me/sales', { amount_cents: 500, concept: 'Venta' }, h);
+    await call('POST', '/merchants/me/expenses', { amount_cents: 700, category: 'OTROS', concept: 'Préstamo a Juan Pérez' }, h);
 
     const check = await call('GET', '/auth/account/closure-check', undefined, h);
     assert.equal(check.status, 200);
@@ -87,6 +88,9 @@ describe('Baja de cuenta', () => {
     assert.equal(row.ruc, null);
     assert.equal(row.business_name, 'Cuenta cerrada');
     assert.equal(row.closure_reason, 'Ya no uso la app');
+    const exp = (await db.get('SELECT concept, amount_cents FROM expenses WHERE merchant_id = ?', id)) as Record<string, any>;
+    assert.equal(exp.concept, null, 'el texto libre se borra');
+    assert.equal(Number(exp.amount_cents), 700, 'el monto se conserva');
     const user = (await db.get('SELECT u.phone, u.status FROM users u JOIN merchant_profiles m ON m.user_id = u.id WHERE m.id = ?', id)) as Record<string, any>;
     assert.equal(user.phone, null);
     assert.equal(user.status, 'CLOSED');

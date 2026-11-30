@@ -239,6 +239,20 @@ export interface NotificationState {
   workshop: Workshop;
 }
 
+export interface Cashbook {
+  from: string;
+  to: string;
+  income_cents: number;
+  income_verified_cents: number;
+  income_declared_cents: number;
+  expenses_cents: number;
+  net_cents: number;
+  by_category: Array<{ category: string; label: string; total_cents: number; count: number }>;
+  by_day: Array<{ day: string; income_cents: number; expenses_cents: number }>;
+  expenses: Array<{ id: string; amount_cents: number; category: string; concept: string | null; occurred_at: string }>;
+  categories: Array<{ key: string; label: string }>;
+}
+
 export interface SalesReport {
   from: string;
   to: string;
@@ -400,6 +414,11 @@ export const api = {
   getCreditLevels: () => apiRequest('/credit/levels'),
   getActivePurchase: () => apiRequest('/credit/purchases/active'),
   getCreditPurchases: () => apiRequest<{ purchases: CreditPurchaseSummary[] }>('/credit/purchases'),
+  getCashbook: (from: string, to: string) =>
+    apiRequest<Cashbook>(`/merchants/me/cashbook?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`),
+  addExpense: (e: { amount_cents: number; category: string; concept?: string }) =>
+    apiRequest('/merchants/me/expenses', { method: 'POST', body: JSON.stringify(e) }),
+  deleteExpense: (id: string) => apiRequest(`/merchants/me/expenses/${id}`, { method: 'DELETE' }),
   getSalesReport: (from: string, to: string) =>
     apiRequest<SalesReport>(`/merchants/me/sales/report?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`),
   getInstallmentCalendar: () =>
