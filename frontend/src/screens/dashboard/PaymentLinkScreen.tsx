@@ -41,6 +41,7 @@ export const PaymentLinkScreen: React.FC<PaymentLinkScreenProps> = ({ onBack, on
   const [loading, setLoading] = useState<boolean>(false);
   const [paying, setPaying] = useState<boolean>(false);
   const [paymentSuccess, setPaymentSuccess] = useState<boolean>(false);
+  const [expired, setExpired] = useState<boolean>(false);
   // Datos del comprador: solo sirven para armar el mensaje de WhatsApp (no se guardan en el servidor).
   const [buyerName, setBuyerName] = useState<string>('');
   const [buyerPhone, setBuyerPhone] = useState<string>(contact?.phone ?? '');
@@ -90,7 +91,8 @@ export const PaymentLinkScreen: React.FC<PaymentLinkScreenProps> = ({ onBack, on
         .then((l) => {
           if (l.status === 'PAID') setPaymentSuccess(true);
           else if (l.status === 'EXPIRED' || l.status === 'CANCELLED') {
-            toast.info(l.status === 'EXPIRED' ? 'El link venció sin pago. El monto y el concepto siguen aquí: toca Generar para crear uno nuevo.' : 'El link fue cancelado.');
+            if (l.status === 'EXPIRED') setExpired(true);
+            else toast.info('El link fue cancelado.');
             setLink(null);
           }
         })
@@ -124,6 +126,7 @@ export const PaymentLinkScreen: React.FC<PaymentLinkScreenProps> = ({ onBack, on
       }
       const issued = await paymentsApi.issueLink(draft.id);
       track('payment_link_created', { amount_cents: amountCents });
+      setExpired(false);
       setLink(issued);
       pendingKey.current = null;
     } catch (err) {
@@ -282,10 +285,15 @@ export const PaymentLinkScreen: React.FC<PaymentLinkScreenProps> = ({ onBack, on
           </section>
 
           <div className="pt-1 space-y-2">
+            {expired && (
+              <p role="status" className="p-3 rounded-2xl bg-amber-50 border border-amber-200 text-xs text-amber-900 text-center">
+                <b>Vencido.</b> El link anterior venció sin pago. El monto y el concepto siguen aquí: toca «Regenerar link» para crear uno nuevo.
+              </p>
+            )}
             <button type="button" onClick={handleCreateAndIssue} disabled={loading || amountCents < MIN_AMOUNT_CENTS}
               className="w-full py-3.5 px-4 bg-gradient-to-r from-[#00248b] to-[#1a3bb0] text-white rounded-full font-bold text-sm shadow-lg shadow-blue-900/20 active:scale-[0.98] transition flex items-center justify-center gap-2 disabled:opacity-50 cursor-pointer">
               <QrIcon size={17} aria-hidden="true" />
-              <span>{loading ? 'Generando link…' : 'Generar link y QR de cobro'}</span>
+              <span>{loading ? 'Generando link…' : expired ? 'Regenerar link' : 'Generar link y QR de cobro'}</span>
               <ArrowRight size={16} aria-hidden="true" />
             </button>
             <p className="text-[10px] text-center text-[#4a5f7e]">Tu cliente verá el nombre de tu negocio y el monto antes de pagar.</p>
