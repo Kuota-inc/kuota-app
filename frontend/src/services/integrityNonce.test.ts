@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { integrityNonce } from './playIntegrity.ts';
+import { integrityNonce } from './integrityNonce.ts';
 
 test('el nonce coincide con el que calcula el servidor (vector compartido con backend/test/integrity-policy.test.ts)', async () => {
   assert.equal(await integrityNonce('mer_x', 'LINK_ISSUE'), 'rRxmH5hzzAp-aBml9S_zTsa9cnaekNTGPjbt0m_EdmE');
