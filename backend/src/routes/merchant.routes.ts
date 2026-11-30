@@ -222,8 +222,9 @@ merchantRouter.get('/home', async (req, res) => {
     } : null,
     level_progress: {
       consecutive_on_time: line?.consecutive_on_time || 0,
-      target: 3,
-      next_level: (line?.level || 1) < 6 ? (line?.level || 1) + 1 : null,
+      target: Number(level?.promote_after_on_time ?? 3) || 3,
+      down_payment_pct: downPaymentPct,
+      next_level: nextLevelRow ? (line?.level || 1) + 1 : null,
       next_down_payment_pct: nextLevelRow?.down_payment_pct ?? null
     },
     promotions,

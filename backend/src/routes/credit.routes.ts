@@ -10,6 +10,8 @@ import { checkPin } from '../security/auth.js';
 import { audit } from '../security/audit.js';
 import { clientIp, headerString } from '../security/http.js';
 import { reconciliationCircuitBreaker } from '../security/reconciliation.js';
+import { applyPurchaseOutcome, lateDaysOf } from '../services/creditLevels.js';
+import { limaDate } from '../security/time.js';
 
 // Pagar una cuota o liquidar una compra solo marca la deuda como pagada: no mueve dinero. Con dinero real eso regalaría
 // crédito (pedir, "pagar" sin pagar y volver a pedir), así que solo se permite en modo simulado, hasta que el pago lo confirme el banco.
@@ -109,7 +111,7 @@ creditRouter.get('/line', async (req, res) => {
       max_line_cents: nextLevel.max_line_cents,
       progress: {
         current: line?.consecutive_on_time || 0,
-        target: 3
+        target: Number(level?.promote_after_on_time ?? 3) || 3
       }
     } : null,
     pending_installments_count: pendingCount.count || 0
@@ -550,18 +552,16 @@ creditRouter.post('/installments/:id/pay', async (req, res) => {
   }
 
   const result = await db.tx(async () => {
+    const lateDays = lateDaysOf(String(inst.due_date), limaDate());
     const claimed = await db.prepare(`
-      UPDATE installments SET status = 'PAID', paid_at = utc_now_text() WHERE id = ? AND status = 'PENDING'
-    `).run(installmentId);
+      UPDATE installments SET status = 'PAID', paid_at = utc_now_text(), late_days = ? WHERE id = ? AND status = 'PENDING'
+    `).run(lateDays, installmentId);
     if (claimed.changes === 0) return null;
 
     const purchase = await db.prepare('SELECT * FROM credit_purchases WHERE id = ?').get(inst.purchase_id) as any;
     const line = await db.prepare('SELECT * FROM credit_lines WHERE id = ?').get(purchase.line_id) as any;
     const newUsed = Math.max(0, line.used_cents - inst.principal_cents);
-    const newConsecutive = (line.consecutive_on_time || 0) + 1;
-    await db.prepare(`
-      UPDATE credit_lines SET used_cents = ?, consecutive_on_time = ?, updated_at = utc_now_text() WHERE id = ?
-    `).run(newUsed, newConsecutive, line.id);
+    await db.prepare('UPDATE credit_lines SET used_cents = ?, updated_at = utc_now_text() WHERE id = ?').run(newUsed, line.id);
 
     const pending = await db.prepare(`
       SELECT count(*) as count FROM installments WHERE purchase_id = ? AND status = 'PENDING'
@@ -570,12 +570,16 @@ creditRouter.post('/installments/:id/pay', async (req, res) => {
     if (purchaseFinished) {
       await db.prepare(`UPDATE credit_purchases SET status = 'PAID', settled_at = utc_now_text() WHERE id = ?`).run(purchase.id);
     }
-
-    await db.prepare(`
-      INSERT INTO score_events (id, merchant_id, type, points, ref_id) VALUES (?, ?, 'ON_TIME_PAYMENT', 15, ?)
-    `).run('sev_' + uuidv4().substring(0, 10), merchant.id, installmentId);
-    await db.prepare('UPDATE credit_scores SET score = LEAST(850, score + 15) WHERE merchant_id = ?').run(merchant.id);
-    return { line, newUsed, newConsecutive, purchaseFinished };
+    // Solo una cuota pagada a tiempo suma puntos de score.
+    if (lateDays === 0) {
+      await db.prepare(`
+        INSERT INTO score_events (id, merchant_id, type, points, ref_id) VALUES (?, ?, 'ON_TIME_PAYMENT', 15, ?)
+      `).run('sev_' + uuidv4().substring(0, 10), merchant.id, installmentId);
+      await db.prepare('UPDATE credit_scores SET score = LEAST(850, score + 15) WHERE merchant_id = ?').run(merchant.id);
+    }
+    const outcome = purchaseFinished ? await applyPurchaseOutcome(line.id, purchase.id) : null;
+    const lineNow = (await db.prepare('SELECT total_limit_cents, consecutive_on_time, level FROM credit_lines WHERE id = ?').get(line.id)) as any;
+    return { newUsed, purchaseFinished, outcome, lineNow };
   });
 
   if (!result) return res.status(200).json({ success: true, already_paid: true, message: 'Esta cuota ya se encuentra pagada.' });
@@ -583,8 +587,10 @@ creditRouter.post('/installments/:id/pay', async (req, res) => {
     success: true,
     installment_id: installmentId,
     amount_paid_cents: inst.amount_cents,
-    credit_line_available_cents: Math.max(0, result.line.total_limit_cents - result.newUsed),
-    consecutive_on_time: result.newConsecutive,
+    credit_line_available_cents: Math.max(0, Number(result.lineNow.total_limit_cents) - result.newUsed),
+    consecutive_on_time: Number(result.lineNow.consecutive_on_time ?? 0),
+    level: Number(result.lineNow.level ?? 1),
+    level_change: result.outcome?.change ?? 'NONE',
     purchase_settled: result.purchaseFinished,
     rule_3_2_freed: result.purchaseFinished
   });
@@ -612,20 +618,22 @@ creditRouter.post('/purchases/:id/settle', async (req, res) => {
       SELECT coalesce(sum(principal_cents), 0) AS principal FROM installments WHERE purchase_id = ? AND status = 'PAID'
     `).get(purchaseId) as any;
     const pend = { principal: Math.max(0, Number(purchase.financed_cents) - Number(paid.principal)) };
-    await db.prepare(`
-      UPDATE installments SET status = 'PAID', paid_at = utc_now_text() WHERE purchase_id = ? AND status = 'PENDING'
-    `).run(purchaseId);
-    await db.prepare(`
-      UPDATE credit_lines SET used_cents = GREATEST(0, used_cents - ?), consecutive_on_time = consecutive_on_time + 1, updated_at = utc_now_text() WHERE id = ?
-    `).run(Number(pend.principal), purchase.line_id);
-    return true;
+    const today = limaDate();
+    const open = (await db.prepare("SELECT id, due_date FROM installments WHERE purchase_id = ? AND status = 'PENDING'").all(purchaseId)) as { id: string; due_date: string }[];
+    for (const o of open) {
+      await db.prepare("UPDATE installments SET status = 'PAID', paid_at = utc_now_text(), late_days = ? WHERE id = ?").run(lateDaysOf(String(o.due_date), today), o.id);
+    }
+    await db.prepare('UPDATE credit_lines SET used_cents = GREATEST(0, used_cents - ?), updated_at = utc_now_text() WHERE id = ?').run(Number(pend.principal), purchase.line_id);
+    return applyPurchaseOutcome(purchase.line_id, purchaseId);
   });
   if (!settled) return res.status(200).json({ success: true, already_paid: true, purchase_id: purchaseId, status: 'PAID', message: 'Esta compra ya está liquidada.' });
+  const levelChange = settled.change;
 
   res.json({
     success: true,
     purchase_id: purchaseId,
     status: 'PAID',
+    level_change: levelChange,
     message: 'Compra liquidada anticipadamente con éxito. Regla 3.2 liberada para nuevas compras.'
   });
 });

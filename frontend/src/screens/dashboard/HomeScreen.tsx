@@ -299,6 +299,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onNavigateTab, onOpenPro
       </motion.div>
 
       {/* Consejo Kuota Progress */}
+      {progress?.next_level && (
       <motion.div
         variants={itemVariants}
         whileHover={{ scale: 1.01 }}
@@ -322,9 +323,12 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onNavigateTab, onOpenPro
           />
         </div>
         <p className="text-[11px] text-[#4a5f7e]">
-          Al completar 3 compras consecutivas sin retrasos, asciendes a <strong>Nivel 2</strong> y tu inicial baja de 50% a 40%.
+          Al completar {progress.target} compras consecutivas sin retrasos, asciendes al <strong>Nivel {progress.next_level}</strong>
+          {progress.down_payment_pct != null && progress.next_down_payment_pct != null && <> y tu inicial baja de {progress.down_payment_pct}% a {progress.next_down_payment_pct}%</>}.
+          Si pagas una cuota con retraso, bajas un nivel.
         </p>
       </motion.div>
+      )}
 
       {/* Score Kuota — Bloque 1 + 5 */}
       {scoreData && (

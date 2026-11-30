@@ -925,3 +925,55 @@ describe('Remediación P1: PIN reforzado, congelación de cuenta, idempotencia c
     assert.ok((await secTxt.text()).includes('Contact: mailto:seguridad@kuota.pe'));
   });
 });
+
+describe('Crédito: motor de niveles (3 compras puntuales suben, una atrasada baja)', () => {
+  test('reglas puras', async () => {
+    const { decideLevelChange, lateDaysOf } = await import('../src/services/creditLevels.js');
+    const base = { level: 1, consecutive: 0, promoteAfter: 3, maxLevel: 6, late: false };
+    assert.deepEqual(decideLevelChange(base), { level: 1, consecutive: 1, change: 'NONE' });
+    assert.deepEqual(decideLevelChange({ ...base, consecutive: 2 }), { level: 2, consecutive: 0, change: 'PROMOTED' });
+    assert.deepEqual(decideLevelChange({ ...base, level: 6, consecutive: 2 }), { level: 6, consecutive: 3, change: 'NONE' }, 'el nivel máximo no sube');
+    assert.deepEqual(decideLevelChange({ ...base, level: 3, consecutive: 2, late: true }), { level: 2, consecutive: 0, change: 'DEMOTED' });
+    assert.deepEqual(decideLevelChange({ ...base, late: true }), { level: 1, consecutive: 0, change: 'NONE' }, 'el nivel 1 no baja');
+    assert.equal(lateDaysOf('2026-11-10', '2026-11-10'), 0);
+    assert.equal(lateDaysOf('2026-11-10', '2026-11-09'), 0);
+    assert.equal(lateDaysOf('2026-11-10', '2026-11-13'), 3);
+  });
+
+  test('tres compras pagadas a tiempo suben de nivel y cupo; una cuota atrasada baja un nivel', async () => {
+    resetRateLimits();
+    const m = await register('930000071', '73000071', '739164');
+    const h = { 'X-Merchant-Id': m.merchantId };
+    const levels = await call('GET', '/credit/levels');
+    const cap = (n: number) => levels.body.find((l: { level: number }) => l.level === n).max_line_cents;
+
+    const buyAndPayAll = async (n: number, late = false) => {
+      const buy = await call('POST', '/credit/purchases', { provider_id: 'prov_donlucho', total_cents: 20000, installments: 3, pin: '739164', idempotency_key: `idem_levels_${n}_${late}` }, h);
+      assert.equal(buy.status, 201, JSON.stringify(buy.body));
+      const active = (await call('GET', '/credit/purchases/active', undefined, h)).body;
+      if (late) {
+        const { db: coreDb } = await import('../src/db/database.js');
+        await coreDb.prepare("UPDATE installments SET due_date = '2020-01-01' WHERE id = ?").run(active.installments[0].id);
+      }
+      let last: Json = {};
+      for (const inst of active.installments) last = (await call('POST', `/credit/installments/${inst.id}/pay`, undefined, h)).body;
+      return last;
+    };
+
+    const first = await buyAndPayAll(1);
+    assert.equal(first.level, 1);
+    assert.equal(first.consecutive_on_time, 1, 'la racha cuenta compras, no cuotas');
+    await buyAndPayAll(2);
+    const third = await buyAndPayAll(3);
+    assert.equal(third.level_change, 'PROMOTED');
+    assert.equal(third.level, 2);
+    assert.equal(third.consecutive_on_time, 0);
+    assert.equal((await call('GET', '/credit/line', undefined, h)).body.line.total_limit_cents, cap(2), 'el cupo pasa al del nuevo nivel');
+
+    const late = await buyAndPayAll(4, true);
+    assert.equal(late.level_change, 'DEMOTED');
+    assert.equal(late.level, 1);
+    assert.equal(late.consecutive_on_time, 0);
+    assert.equal((await call('GET', '/credit/line', undefined, h)).body.line.total_limit_cents, cap(1));
+  });
+});
