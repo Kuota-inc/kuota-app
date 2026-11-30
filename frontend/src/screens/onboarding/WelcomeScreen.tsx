@@ -100,7 +100,7 @@ export const WelcomeScreen: React.FC<WelcomeScreenProps> = ({ onSelectRole, onLo
               <div className="flex items-center justify-between">
                 <span className="font-bold text-sm text-[#0b2545]">Soy emprendedor</span>
                 <span className="text-[10px] font-bold text-[#1a3bb0] bg-blue-50 px-2 py-0.5 rounded-full">
-                  Línea S/ 1,400
+                  Crédito rotativo
                 </span>
               </div>
               <p className="text-[11px] text-[#4a5f7e] mt-0.5 leading-snug">

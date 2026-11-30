@@ -157,7 +157,7 @@ export const CreditLineScreen: React.FC<CreditLineScreenProps> = ({ onViewInstal
           <div className="p-3.5 bg-white rounded-2xl border border-blue-100 shadow-sm flex items-center justify-between">
             <div>
               <div className="text-xs font-bold text-[#0b2545]">
-                {activePurchase.provider?.name || 'Confecciones Don Lucho & Hnos.'}
+                {activePurchase.provider?.name || 'Proveedor'}
               </div>
               <div className="text-[10px] text-[#4a5f7e]">
                 Cuota {activePurchase.next_installment.number} de {activePurchase.next_installment.total} · {dueText(activePurchase.next_installment.due_date).text}
@@ -273,7 +273,7 @@ export const CreditLineScreen: React.FC<CreditLineScreenProps> = ({ onViewInstal
           >
             <h3 id="credit-explainer-title" className="text-base font-black text-[#0b2545]">¿Cómo funciona tu cupo?</h3>
             <p className="text-xs text-[#4a5f7e] leading-relaxed">
-              Tu línea de <strong>S/ 1,400.00</strong> es un crédito rotativo inteligente: cada vez que pagas una cuota, el capital amortizado se recarga de forma automática en tu saldo disponible para tus próximas compras.
+              Tu línea{line?.total_limit_cents ? <> de <strong>S/ {(line.total_limit_cents / 100).toLocaleString('es-PE', { minimumFractionDigits: 2 })}</strong></> : ''} es un crédito rotativo inteligente: cada vez que pagas una cuota, el capital amortizado se recarga de forma automática en tu saldo disponible para tus próximas compras.
             </p>
             <p className="text-xs text-[#4a5f7e] leading-relaxed">
               Al mantener 3 compras consecutivas sin retrasos, asciendes de nivel, reduciendo el pago inicial requerido hasta llegar al <strong>Nivel 6 (Cosecha) con 0% de inicial</strong>.

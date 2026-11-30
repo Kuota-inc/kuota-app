@@ -5,6 +5,7 @@ Formato libre por fecha, de lo más reciente a lo más antiguo. Los detalles est
 ## 2026-11-30
 - **Listener de Yape/Plin:** ahora solo cuentan los abonos recibidos (los egresos como “Yapeaste” o “pagaste” se ignoran), los montos con separador de miles se leen bien, y el paquete de Yape en Android estaba mal escrito. Los avisos se envían a un endpoint propio (`POST /merchants/me/sales/ingest`), idempotente por aviso y por número de operación, en lugar del “OCR” simulado. Si no hay red o sesión, el aviso espera en una cola del teléfono y se reenvía solo. Siguen siendo ventas declaradas, con tope diario de puntos de score.
 - Pruebas del frontend (`npm test`) y un job de CI para ellas.
+- **Sin datos de ejemplo en pantalla:** Historial de cuotas, Balance del mes y Estado de formalidad (Perfil) ahora usan datos reales (`GET /credit/installments/history`, `GET /merchants/me/sales/monthly`) o dicen con honestidad que aún no hay; Comprobantes avisa que Kuota todavía no emite boletas ni facturas. La vista previa de alertas del Proveedor y el ahorro estimado ya no muestran cifras inventadas, el siguiente nivel de crédito sale de la tabla de niveles y el registro envía el identificador real del dispositivo.
 
 ## 2026-11-12
 - Licencia explícita (todos los derechos reservados), y en GitHub: secret scanning con push protection, actualizaciones de seguridad de Dependabot, reporte privado de vulnerabilidades y etiquetas del repositorio.

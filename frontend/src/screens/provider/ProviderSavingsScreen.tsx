@@ -80,35 +80,35 @@ export const ProviderSavingsScreen: React.FC<ProviderSavingsScreenProps> = ({ on
         >
           <div className="flex items-center justify-between">
             <span className="text-[10px] font-bold uppercase tracking-wider text-blue-200">
-              Ahorro anual proyectado
+              Ejemplo de ahorro anual
             </span>
             <motion.span
               animate={{ scale: [1, 1.06, 1] }}
               transition={{ repeat: Infinity, duration: 2.5 }}
               className="text-xs font-extrabold bg-emerald-400 text-emerald-950 px-2.5 py-0.5 rounded-full shadow-sm"
             >
-              71% de ahorro
+              {savings ? `${savings.savings_pct}% de ahorro` : '…'}
             </motion.span>
           </div>
 
           <div className="text-3xl font-black tracking-tight text-white flex items-baseline">
             <span className="text-2xl mr-1 text-emerald-300">S/</span>
-            <AnimatedNumber value={(savings?.savings_cents || 58800) / 100} decimals={2} />
+            {savings ? <AnimatedNumber value={savings.savings_cents / 100} decimals={2} /> : <span className="opacity-60">…</span>}
             <span className="text-xs font-semibold text-blue-200 ml-1.5">al año</span>
           </div>
           <p className="text-[10px] text-blue-100">
-            Calculado sobre una facturación estimada de S/ 24,000.00 al año.
+            {savings ? `Ejemplo calculado sobre una facturación de S/ ${(savings.annual_revenue_cents / 100).toLocaleString('es-PE', { minimumFractionDigits: 2 })} al año; tu ahorro real depende de lo que vendas.` : 'Calculando el ejemplo…'}
           </p>
 
           {/* Comparison Table */}
           <div className="grid grid-cols-2 gap-2 pt-2 border-t border-white/10 text-xs">
             <div className="p-2.5 bg-white/10 rounded-xl space-y-0.5">
-              <span className="text-[10px] text-blue-200">Mercado tradicional (3.45%)</span>
-              <div className="text-sm font-bold text-red-300">Pagas S/ 828.00</div>
+              <span className="text-[10px] text-blue-200">Mercado tradicional ({savings ? savings.market_rate_pct : '…'}%)</span>
+              <div className="text-sm font-bold text-red-300">Pagas S/ {savings ? (savings.market_cost_cents / 100).toFixed(2) : '…'}</div>
             </div>
             <div className="p-2.5 bg-white/15 rounded-xl border border-white/20 space-y-0.5">
-              <span className="text-[10px] text-emerald-300 font-bold">Kuota Proveedor (1.00%)</span>
-              <div className="text-sm font-black text-emerald-300">Solo pagas S/ 240.00</div>
+              <span className="text-[10px] text-emerald-300 font-bold">Kuota Proveedor ({savings ? savings.kuota_rate_pct.toFixed(2) : '…'}%)</span>
+              <div className="text-sm font-black text-emerald-300">Solo pagas S/ {savings ? (savings.kuota_cost_cents / 100).toFixed(2) : '…'}</div>
             </div>
           </div>
         </motion.div>

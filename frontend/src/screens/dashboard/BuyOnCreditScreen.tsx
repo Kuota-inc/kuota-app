@@ -627,7 +627,7 @@ export const BuyOnCreditScreen: React.FC<BuyOnCreditScreenProps> = ({ onBack }) 
 
             <div>
               <div className="text-sm font-black text-[#0b2545]">
-                {data?.provider?.name || 'Confecciones Don Lucho & Hnos. S.A.C.'}
+                {data?.provider?.name || 'Proveedor'}
               </div>
               <div className="text-xs text-[#4a5f7e] flex items-center gap-1 mt-0.5">
                 <MapPin size={12} className="text-[#1a3bb0]" />
@@ -714,7 +714,7 @@ export const BuyOnCreditScreen: React.FC<BuyOnCreditScreenProps> = ({ onBack }) 
           <div className="p-3 bg-amber-50 rounded-2xl border border-amber-200 flex items-start gap-2.5 text-[11px] text-amber-900">
             <AlertCircle size={16} className="text-amber-700 shrink-0 mt-0.5" />
             <div>
-              <strong>Regla 3.2 de Crédito Responsable:</strong> Solo puedes mantener 1 compra activa a la vez. Al saldar tus cuotas, tu cupo de hasta S/ 1,400 se libera inmediatamente.
+              <strong>Regla 3.2 de Crédito Responsable:</strong> Solo puedes mantener 1 compra activa a la vez. Al saldar tus cuotas, tu cupo se libera inmediatamente.
             </div>
           </div>
         </>

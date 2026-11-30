@@ -196,15 +196,20 @@ export const MerchantWelcomeSummaryScreen: React.FC<MerchantWelcomeSummaryScreen
               <CheckCircle2 size={16} className="text-emerald-700 shrink-0" />
               <span>Cobros con link y QR a comisión fija del 1.00%.</span>
             </motion.div>
-            <motion.div
-              whileHover={{ x: 2 }}
-              className="p-2.5 bg-white rounded-xl border border-blue-100 flex items-center gap-2 shadow-xs"
-            >
-              <Sparkles size={16} className="text-amber-500 shrink-0" />
-              <span>
-                <strong>Sube a Nivel 2 (S/ 3,500)</strong> en 60 días con 3 compras puntuales.
-              </span>
-            </motion.div>
+            {data?.next_level && (
+              <motion.div
+                whileHover={{ x: 2 }}
+                className="p-2.5 bg-white rounded-xl border border-blue-100 flex items-center gap-2 shadow-xs"
+              >
+                <Sparkles size={16} className="text-amber-500 shrink-0" />
+                <span>
+                  <strong>
+                    Sube a Nivel {data.next_level.level} (S/ {(data.next_level.limit_cents / 100).toLocaleString('es-PE')})
+                  </strong>
+                  {data.next_level.promote_after_on_time ? ` tras ${data.next_level.promote_after_on_time} compras pagadas a tiempo.` : ' pagando a tiempo.'}
+                </span>
+              </motion.div>
+            )}
           </div>
         </div>
 

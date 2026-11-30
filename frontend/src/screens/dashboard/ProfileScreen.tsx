@@ -26,7 +26,7 @@ import {
   BellRing,
   LogOut
 } from 'lucide-react';
-import { API_ORIGIN, api } from '../../api/client';
+import { API_ORIGIN, api, type PaidInstallment, type SalesMonthly } from '../../api/client';
 import { supportDisplay, whatsappLink } from '../../config/support';
 import { KuotaBiometric } from '../../plugins/kuotaBiometric';
 import { BiometricSetupSheet } from '../../components/BiometricSetupSheet';
@@ -49,7 +49,7 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({ onBack, onLogout }
   const [activeModal, setActiveModal] = useState<string | null>(null);
 
   // Profile data states
-  const [selectedRucType, setSelectedRucType] = useState<'10' | '20' | 'NONE'>('10');
+  const [selectedRucType, setSelectedRucType] = useState<'10' | '20' | 'NONE'>('NONE');
   const [rucNumber, setRucNumber] = useState<string>('');
   const [businessName, setBusinessName] = useState<string>('');
   const [rubro, setRubro] = useState<string>('');
@@ -110,9 +110,19 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({ onBack, onLogout }
 
   const listenerLabel = { ACTIVE: 'Activo', OFF: 'Inactivo', NO_PERMISSION: 'Sin permiso', UNSUPPORTED: 'No disponible' }[listenerState];
   const [catalogProducts, setCatalogProducts] = useState<any[] | null>(null);
+  const [history, setHistory] = useState<PaidInstallment[] | 'error' | null>(null);
+  const [monthly, setMonthly] = useState<SalesMonthly | 'error' | null>(null);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
 
   useEffect(() => {
+    if (activeModal === 'modal-pagos') {
+      setHistory(null);
+      api.getInstallmentHistory().then((d) => setHistory(d.installments)).catch(() => setHistory('error'));
+    }
+    if (activeModal === 'modal-dashboard') {
+      setMonthly(null);
+      api.getSalesMonthly().then(setMonthly).catch(() => setMonthly('error'));
+    }
     if (activeModal === 'modal-productos' && catalogProducts === null) {
       api.getProducts().then((data: any) => setCatalogProducts(data?.products ?? data ?? [])).catch(() => setCatalogProducts([]));
     }
@@ -277,12 +287,12 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({ onBack, onLogout }
                   <p className="text-xs font-bold text-[#151c27] truncate">
                     {selectedRucType === '10' && `RUC 10 · ${rucNumber || '—'}`}
                     {selectedRucType === '20' && `RUC 20 · ${rucNumber || '—'}`}
-                    {selectedRucType === 'NONE' && 'Sin RUC (En proceso)'}
+                    {selectedRucType === 'NONE' && 'Sin RUC registrado'}
                   </p>
                 </div>
               </div>
               <div className="flex items-center gap-1 shrink-0 text-[#4a5f7e]">
-                <span className="text-[11px] text-[#00248b] font-bold">Editar</span>
+                <span className="text-[11px] text-[#00248b] font-bold">Ver</span>
                 <ChevronRight size={16} />
               </div>
             </button>
@@ -665,79 +675,21 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({ onBack, onLogout }
                       <X size={16} />
                     </button>
                   </div>
-                  <p className="text-xs text-[#4a5f7e]">
-                    Selecciona tu régimen fiscal ante SUNAT para sincronizar tus comprobantes electrónicos en Kuota.
-                  </p>
-                  <div className="space-y-2">
-                    <label
-                      onClick={() => setSelectedRucType('10')}
-                      className={`flex items-center justify-between p-3.5 rounded-2xl cursor-pointer border transition ${
-                        selectedRucType === '10'
-                          ? 'bg-[#d8e2ff]/50 border-[#1a3bb0]'
-                          : 'bg-[#eff3ff] border-transparent'
-                      }`}
-                    >
-                      <div className="flex items-center gap-3">
-                        <span className="material-symbols-outlined text-[#00248b]">person</span>
-                        <div>
-                          <p className="text-xs font-bold text-[#151c27]">RUC 10 (Persona con Negocio)</p>
-                          <p className="text-[10px] text-[#4a5f7e]">10428791024 · Don Lucho</p>
-                        </div>
-                      </div>
-                      <span className="material-symbols-outlined text-[#00248b]">
-                        {selectedRucType === '10' ? 'radio_button_checked' : 'radio_button_unchecked'}
-                      </span>
-                    </label>
-
-                    <label
-                      onClick={() => setSelectedRucType('20')}
-                      className={`flex items-center justify-between p-3.5 rounded-2xl cursor-pointer border transition ${
-                        selectedRucType === '20'
-                          ? 'bg-[#d8e2ff]/50 border-[#1a3bb0]'
-                          : 'bg-[#eff3ff] border-transparent'
-                      }`}
-                    >
-                      <div className="flex items-center gap-3">
-                        <span className="material-symbols-outlined text-[#4a5f7e]">business</span>
-                        <div>
-                          <p className="text-xs font-bold text-[#151c27]">RUC 20 (Empresa / SAC / EIRL)</p>
-                          <p className="text-[10px] text-[#4a5f7e]">Requiere ficha RUC y DNI del representante</p>
-                        </div>
-                      </div>
-                      <span className="material-symbols-outlined text-[#00248b]">
-                        {selectedRucType === '20' ? 'radio_button_checked' : 'radio_button_unchecked'}
-                      </span>
-                    </label>
-
-                    <label
-                      onClick={() => setSelectedRucType('NONE')}
-                      className={`flex items-center justify-between p-3.5 rounded-2xl cursor-pointer border transition ${
-                        selectedRucType === 'NONE'
-                          ? 'bg-[#d8e2ff]/50 border-[#1a3bb0]'
-                          : 'bg-[#eff3ff] border-transparent'
-                      }`}
-                    >
-                      <div className="flex items-center gap-3">
-                        <span className="material-symbols-outlined text-[#4a5f7e]">store</span>
-                        <div>
-                          <p className="text-xs font-bold text-[#151c27]">Sin RUC (En proceso)</p>
-                          <p className="text-[10px] text-[#4a5f7e]">Límite operativo de S/ 2,000 mensuales</p>
-                        </div>
-                      </div>
-                      <span className="material-symbols-outlined text-[#00248b]">
-                        {selectedRucType === 'NONE' ? 'radio_button_checked' : 'radio_button_unchecked'}
-                      </span>
-                    </label>
+                  <div className="p-4 rounded-2xl bg-[#eff3ff] space-y-1">
+                    <p className="text-[11px] text-[#4a5f7e]">Tu RUC</p>
+                    <p className="text-sm font-black text-[#151c27]">
+                      {selectedRucType === 'NONE' ? 'Sin RUC registrado' : `RUC ${selectedRucType} · ${rucNumber}`}
+                    </p>
                   </div>
+                  <p className="text-[11px] text-[#4a5f7e] leading-relaxed">
+                    Tu RUC se valida con SUNAT al crear tu cuenta y no se puede cambiar desde la app. Si necesitas corregirlo, escríbenos desde Ayuda.
+                  </p>
                   <button
                     type="button"
-                    onClick={() => {
-                      showToast('Estado de formalidad actualizado');
-                      closeModal();
-                    }}
+                    onClick={closeModal}
                     className="w-full h-12 rounded-full bg-[#1a3bb0] hover:bg-[#00248b] text-white text-xs font-bold shadow-md active:scale-95 transition cursor-pointer"
                   >
-                    Guardar cambios
+                    Entendido
                   </button>
                 </div>
               )}
@@ -854,33 +806,24 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({ onBack, onLogout }
                       <X size={16} />
                     </button>
                   </div>
-                  <p className="text-xs text-[#4a5f7e]">
-                    Tus pagos puntuales han aumentado tu línea en S/ 400 este trimestre.
-                  </p>
                   <div className="space-y-2">
-                    <div className="p-3 rounded-2xl bg-[#eff3ff] flex justify-between items-center">
-                      <div>
-                        <p className="text-xs font-bold text-[#151c27]">Cuota 3/3 - Hilados del Sur</p>
-                        <p className="text-[10px] text-[#4a5f7e]">Pagado el 15 Oct · Débito automático</p>
+                    {history === null && <p className="text-xs text-[#4a5f7e] text-center py-4">Cargando…</p>}
+                    {history === 'error' && <p className="text-xs text-red-600 text-center py-4">No pudimos cargar tu historial. Inténtalo de nuevo.</p>}
+                    {Array.isArray(history) && history.length === 0 && (
+                      <p className="text-xs text-[#4a5f7e] text-center py-4">Todavía no has pagado ninguna cuota.</p>
+                    )}
+                    {Array.isArray(history) && history.map((h) => (
+                      <div key={h.id} className="p-3 rounded-2xl bg-[#eff3ff] flex justify-between items-center">
+                        <div>
+                          <p className="text-xs font-bold text-[#151c27]">Cuota {h.number}/{h.total}{h.provider_name ? ` - ${h.provider_name}` : ''}</p>
+                          <p className="text-[10px] text-[#4a5f7e]">
+                            {h.paid_at ? `Pagada el ${new Date(`${h.paid_at.replace(' ', 'T')}Z`).toLocaleDateString('es-PE', { day: 'numeric', month: 'short', timeZone: 'America/Lima' })}` : 'Pagada'}
+                            {h.late_days > 0 ? ` · ${h.late_days} día${h.late_days === 1 ? '' : 's'} de atraso` : ' · A tiempo'}
+                          </p>
+                        </div>
+                        <span className="text-xs font-extrabold text-[#00248b]">S/ {(h.amount_cents / 100).toFixed(2)}</span>
                       </div>
-                      <span className="text-xs font-extrabold text-[#00248b]">S/ 350.00</span>
-                    </div>
-
-                    <div className="p-3 rounded-2xl bg-[#eff3ff] flex justify-between items-center">
-                      <div>
-                        <p className="text-xs font-bold text-[#151c27]">Cuota 2/3 - Hilados del Sur</p>
-                        <p className="text-[10px] text-[#4a5f7e]">Pagado el 15 Sep · Débito automático</p>
-                      </div>
-                      <span className="text-xs font-extrabold text-[#00248b]">S/ 350.00</span>
-                    </div>
-
-                    <div className="p-3 rounded-2xl bg-[#eff3ff] flex justify-between items-center">
-                      <div>
-                        <p className="text-xs font-bold text-[#151c27]">Cuota 1/3 - Hilados del Sur</p>
-                        <p className="text-[10px] text-[#4a5f7e]">Pagado el 15 Ago · Débito automático</p>
-                      </div>
-                      <span className="text-xs font-extrabold text-[#00248b]">S/ 350.00</span>
-                    </div>
+                    ))}
                   </div>
                   <button
                     type="button"
@@ -904,25 +847,29 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({ onBack, onLogout }
                       <X size={16} />
                     </button>
                   </div>
-                  <div className="space-y-2.5">
-                    <div className="p-3.5 rounded-2xl bg-[#eff3ff]">
-                      <p className="text-[11px] text-[#4a5f7e]">Ingresos Kuota Payments</p>
-                      <p className="text-xl font-black text-[#00248b] mt-0.5">S/ 8,420.50</p>
-                      <p className="text-[10px] text-[#4a5f7e] mt-0.5">Cobros con tarjeta y links directos</p>
+                  {monthly === null && <p className="text-xs text-[#4a5f7e] text-center py-4">Cargando…</p>}
+                  {monthly === 'error' && <p className="text-xs text-red-600 text-center py-4">No pudimos cargar tu balance. Inténtalo de nuevo.</p>}
+                  {monthly && monthly !== 'error' && (
+                    <div className="space-y-2.5">
+                      {([
+                        ['Cobros con link o tarjeta', 'Kuota Payments', monthly.payment_link],
+                        ['Abonos Yape y Plin', 'Detectados por Kuota', monthly.wallet],
+                        ['Ventas anotadas a mano', 'Registradas por ti', monthly.manual]
+                      ] as const).map(([title, hint, c]) => {
+                        const count = c.verified.count + c.declared.count;
+                        const total = c.verified.total_cents + c.declared.total_cents;
+                        return (
+                          <div key={title} className="p-3.5 rounded-2xl bg-[#eff3ff]">
+                            <p className="text-[11px] text-[#4a5f7e]">{title}</p>
+                            <p className="text-xl font-black text-[#00248b] mt-0.5">S/ {(total / 100).toFixed(2)}</p>
+                            <p className="text-[10px] text-[#4a5f7e] mt-0.5">
+                              {count === 0 ? 'Sin movimientos este mes' : `${count} venta${count === 1 ? '' : 's'} · ${hint}${c.declared.count > 0 ? ` · ${c.declared.count} sin comprobar` : ''}`}
+                            </p>
+                          </div>
+                        );
+                      })}
                     </div>
-
-                    <div className="p-3.5 rounded-2xl bg-[#eff3ff]">
-                      <p className="text-[11px] text-[#4a5f7e]">Abonos Yape &amp; Plin (Listener)</p>
-                      <p className="text-xl font-black text-[#151c27] mt-0.5">S/ 5,110.00</p>
-                      <p className="text-[10px] text-[#4a5f7e] mt-0.5">142 transacciones validadas en tienda</p>
-                    </div>
-
-                    <div className="p-3.5 rounded-2xl bg-[#eff3ff]">
-                      <p className="text-[11px] text-[#4a5f7e]">Compras aKuotas! Insumos</p>
-                      <p className="text-xl font-black text-[#495e89] mt-0.5">S/ 1,050.00</p>
-                      <p className="text-[10px] text-[#4a5f7e] mt-0.5">Telas y cierres financiados</p>
-                    </div>
-                  </div>
+                  )}
                   <button
                     type="button"
                     onClick={closeModal}
@@ -981,21 +928,8 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({ onBack, onLogout }
                       <X size={16} />
                     </button>
                   </div>
-                  <div className="space-y-2.5">
-                    <div className="p-3.5 rounded-2xl bg-[#eff3ff] flex justify-between items-center">
-                      <div>
-                        <p className="text-xs font-bold text-[#151c27]">Boleta B001-00248</p>
-                        <p className="text-[10px] text-[#4a5f7e]">Hoy 11:32 AM · Validada SUNAT</p>
-                      </div>
-                      <span className="text-xs font-black text-[#00248b]">S/ 120.00</span>
-                    </div>
-                    <div className="p-3.5 rounded-2xl bg-[#eff3ff] flex justify-between items-center">
-                      <div>
-                        <p className="text-xs font-bold text-[#151c27]">Factura F001-00084</p>
-                        <p className="text-[10px] text-[#4a5f7e]">Ayer 04:15 PM · Validada SUNAT</p>
-                      </div>
-                      <span className="text-xs font-black text-[#00248b]">S/ 640.00</span>
-                    </div>
+                  <div className="p-4 rounded-2xl bg-[#eff3ff] text-xs text-[#4a5f7e] leading-relaxed">
+                    Kuota todavía no emite boletas ni facturas electrónicas. Cuando esté disponible, tus comprobantes aparecerán aquí.
                   </div>
                   <button
                     type="button"

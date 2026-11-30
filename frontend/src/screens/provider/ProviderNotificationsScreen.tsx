@@ -57,35 +57,17 @@ export const ProviderNotificationsScreen: React.FC<ProviderNotificationsScreenPr
           </p>
         </div>
 
-        {/* Live Provider Dashboard Preview (PRD 15) */}
-        <div className="p-4 bg-gradient-to-br from-[#0b2545] to-[#1a3bb0] rounded-3xl text-white shadow-xl space-y-3 relative overflow-hidden">
-          <div className="flex items-center justify-between">
-            <div className="flex items-center gap-2">
-              <Building2 size={18} className="text-blue-300" />
-              <span className="text-xs font-bold truncate max-w-[170px]">
-                Distribuidora Textil Andina
-              </span>
-            </div>
-            <span className="px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 text-[10px] font-bold border border-emerald-400/30">
-              Sincronizando 95%
-            </span>
+        {/* Qué avisos recibirá: descripción, sin cifras de ejemplo (no se muestran datos que no son reales) */}
+        <div className="p-4 bg-gradient-to-br from-[#0b2545] to-[#1a3bb0] rounded-3xl text-white shadow-xl space-y-2.5">
+          <div className="flex items-center gap-2">
+            <Building2 size={18} className="text-blue-300" />
+            <span className="text-xs font-bold">Recibirás un aviso cuando…</span>
           </div>
-
-          <div className="grid grid-cols-2 gap-2 pt-1">
-            <div className="p-2.5 bg-white/10 rounded-2xl backdrop-blur">
-              <div className="text-[10px] text-blue-200">Límite Aprobado</div>
-              <div className="text-base font-black text-white mt-0.5">S/ 45,000.00</div>
-            </div>
-            <div className="p-2.5 bg-white/10 rounded-2xl backdrop-blur">
-              <div className="text-[10px] text-blue-200">Comercios Asociados</div>
-              <div className="text-base font-black text-white mt-0.5">38 clientes</div>
-            </div>
-          </div>
-
-          <div className="p-2.5 bg-white/5 rounded-2xl border border-white/10 text-[10px] flex items-center justify-between">
-            <span className="truncate">Abarrotes San Juan · Orden #KQ-8912</span>
-            <span className="font-bold text-emerald-300 shrink-0 ml-1">S/ 340.00</span>
-          </div>
+          <ul className="space-y-1.5 text-[11px] text-blue-100">
+            <li className="p-2.5 bg-white/10 rounded-2xl">Un comercio te haga un pedido con crédito Kuota.</li>
+            <li className="p-2.5 bg-white/10 rounded-2xl">Se acredite un pago o una cuota de tus clientes.</li>
+            <li className="p-2.5 bg-white/10 rounded-2xl">Tu cuenta de abono necesite una acción.</li>
+          </ul>
         </div>
 
         {/* 3 Pillars */}

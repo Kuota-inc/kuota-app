@@ -373,6 +373,35 @@ creditRouter.post('/purchases', async (req, res) => {
 });
 
 // PRD 09: Compra activa en curso
+/** Cuotas ya pagadas (las 50 más recientes) con su proveedor, para el historial de pagos. */
+creditRouter.get('/installments/history', async (req, res) => {
+  const merchant = await getMerchantProfile(req);
+  const rows = (await db
+    .prepare(
+      `SELECT i.id, i.number, i.amount_cents, i.paid_at, i.due_date, i.late_days,
+              p.installments_count AS total, p.receipt_number, pr.legal_name AS provider_name
+       FROM installments i
+       JOIN credit_purchases p ON p.id = i.purchase_id
+       LEFT JOIN provider_profiles pr ON pr.id = p.provider_id
+       WHERE p.merchant_id = ? AND i.status = 'PAID'
+       ORDER BY i.paid_at DESC LIMIT 50`
+    )
+    .all(merchant.id)) as any[];
+  res.json({
+    installments: rows.map((r) => ({
+      id: r.id,
+      number: Number(r.number),
+      total: Number(r.total),
+      amount_cents: Number(r.amount_cents),
+      paid_at: r.paid_at,
+      due_date: r.due_date,
+      late_days: Number(r.late_days || 0),
+      receipt_number: r.receipt_number,
+      provider_name: r.provider_name || null
+    }))
+  });
+});
+
 creditRouter.get('/purchases/active', async (req, res) => {
   const merchant = await getMerchantProfile(req);
 

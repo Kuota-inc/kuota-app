@@ -56,7 +56,7 @@ export const ProviderValidatingScreen: React.FC<ProviderValidatingScreenProps> =
     {
       id: 'scoring_provider',
       title: 'Capacidad de Facturación y Liquidación Inmediata',
-      subtitle: 'Habilitando cobranza garantizada al 1.00% hasta S/ 45,000.00 PEN',
+      subtitle: 'Revisando tu capacidad de facturación para habilitar la cobranza garantizada',
       icon: ShieldCheck
     }
   ];

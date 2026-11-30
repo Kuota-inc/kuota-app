@@ -1,0 +1,112 @@
+// Ingesta del listener de Yape/Plin: idempotente, con tope de score y sin crear ventas verificadas.
+import { after, before, describe, test } from 'node:test';
+import assert from 'node:assert/strict';
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import type { AddressInfo } from 'node:net';
+
+const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'kuota-profdata-'));
+process.env.KUOTA_DEV_SECRETS_FILE = path.join(tmp, 'secrets.json');
+process.env.NODE_ENV = 'test';
+process.env.KUOTA_REQUIRE_MERCHANT_TOKEN = '1';
+
+const { useTestDatabase } = await import('./helpers.js');
+const dropTestDatabase = await useTestDatabase();
+const { createApp } = await import('../src/app.js');
+const { closeDatabases, db } = await import('../src/db/database.js');
+const { resetRateLimits } = await import('../src/security/guards.js');
+
+let base = '';
+let server: ReturnType<Awaited<ReturnType<typeof createApp>>['listen']>;
+before(async () => {
+  const app = await createApp();
+  await new Promise<void>((resolve) => { server = app.listen(0, () => resolve()); });
+  base = `http://127.0.0.1:${(server.address() as AddressInfo).port}/api/v1`;
+});
+after(async () => {
+  server?.close();
+  await closeDatabases();
+  await dropTestDatabase();
+  fs.rmSync(tmp, { recursive: true, force: true });
+});
+
+type Json = Record<string, any>;
+async function call(method: string, url: string, body?: unknown, extra: Record<string, string> = {}) {
+  const res = await fetch(`${base}${url}`, { method, headers: { 'Content-Type': 'application/json', ...extra }, body: body === undefined ? undefined : JSON.stringify(body) });
+  const text = await res.text();
+  return { status: res.status, body: (text ? JSON.parse(text) : {}) as Json };
+}
+const PIN = '582947';
+async function merchant(dni: string, fullName: string, phone: string) {
+  const device = 'profdata_dev_' + crypto.randomBytes(4).toString('hex');
+  const sid = (await call('POST', '/onboarding/sessions', { role: 'MERCHANT', device_id: device, accepted_terms_version: '2026.1', accepted_privacy_version: '2026.1' })).body.session_id;
+  await call('POST', `/onboarding/sessions/${sid}/merchant-identity`, { account_type: 'PERSONAL', dni, full_name: fullName, phone, whatsapp_opt_in: true });
+  await call('PUT', `/onboarding/sessions/${sid}/merchant-activity`, { category: 'FOOD', seniority_range: 'CONSOLIDATED', business_name: 'Tienda ' + dni });
+  await call('PUT', `/onboarding/sessions/${sid}/products`, { products: [{ name: 'Pan', price_cents: 50, is_frequent: true }] });
+  assert.equal((await call('POST', `/onboarding/sessions/${sid}/complete`, { business_name: 'Tienda ' + dni, phone })).status, 201);
+  assert.equal((await call('POST', `/onboarding/sessions/${sid}/security-pin`, { pin: PIN })).status, 200);
+  const login = await call('POST', '/auth/sessions', { pin: PIN, phone: `+51${phone}`, device_id: device });
+  assert.equal(login.status, 201, JSON.stringify(login.body));
+  return { 'X-Merchant-Id': login.body.merchant_id, 'X-Merchant-Token': login.body.identity_token, 'X-Device-Id': device } as Record<string, string>;
+}
+
+describe('Datos reales del perfil', () => {
+  test('balance del mes: suma por canal y deja fuera lo de meses anteriores', async () => {
+    resetRateLimits();
+    const me = await merchant('73300001', 'TORRES PAZ LUCIA', '930300001');
+    const id = me['X-Merchant-Id'];
+    const empty = await call('GET', '/merchants/me/sales/monthly', undefined, me);
+    assert.equal(empty.status, 200);
+    assert.deepEqual(empty.body.wallet, { verified: { count: 0, total_cents: 0 }, declared: { count: 0, total_cents: 0 } });
+    assert.match(empty.body.month, /^\d{4}-\d{2}$/);
+
+    await call('POST', '/merchants/me/sales/ingest', { events: [
+      { client_id: 'ntf_aaaaaaaa_1', source: 'YAPE', amount_cents: 1000, payer_name: 'Ana', operation_ref: null, device_ts: new Date().toISOString() },
+      { client_id: 'ntf_bbbbbbbb_2', source: 'PLIN', amount_cents: 2500, payer_name: 'Luis', operation_ref: null, device_ts: new Date().toISOString() }
+    ] }, me);
+    await call('POST', '/merchants/me/sales', { amount_cents: 700, concept: 'Venta de mostrador' }, me);
+    await db.prepare("INSERT INTO sales (id, merchant_id, source, amount_cents, concept, verified, occurred_at, created_at) VALUES (?, ?, 'YAPE', 99900, 'viejo', 0, '2020-01-15 12:00:00', '2020-01-15 12:00:00')").run('sale_old_1', id);
+
+    const r = await call('GET', '/merchants/me/sales/monthly', undefined, me);
+    assert.deepEqual(r.body.wallet.declared, { count: 2, total_cents: 3500 });
+    assert.deepEqual(r.body.manual.declared, { count: 1, total_cents: 700 });
+    assert.deepEqual(r.body.payment_link.declared, { count: 0, total_cents: 0 });
+    assert.equal((await call('GET', '/merchants/me/sales/monthly', undefined, { ...me, 'X-Merchant-Token': 'A'.repeat(43) })).status, 401);
+  });
+
+  test('historial de cuotas: vacío al inicio y solo las cuotas pagadas del propio comercio', async () => {
+    resetRateLimits();
+    const me = await merchant('73300002', 'MEJIA ROJAS PABLO', '930300002');
+    const other = await merchant('73300003', 'CRUZ VEGA INES', '930300003');
+    const none = await call('GET', '/credit/installments/history', undefined, me);
+    assert.equal(none.status, 200);
+    assert.deepEqual(none.body.installments, []);
+
+    for (const [who, tag] of [[me, 'a'], [other, 'b']] as const) {
+      const mid = who['X-Merchant-Id'];
+      const line = (await db.prepare('SELECT id FROM credit_lines WHERE merchant_id = ?').get(mid)) as { id: string } | undefined;
+      assert.ok(line, 'el comercio ya tiene su línea');
+      await db.prepare("INSERT INTO credit_purchases (id, merchant_id, line_id, provider_id, total_cents, down_payment_pct, down_payment_cents, financed_cents, installments_count, receipt_number) VALUES (?, ?, ?, 'prov_x', 90000, 50, 45000, 45000, 3, ?)").run(`pur_${tag}`, mid, line.id, `REC-${tag}-1`);
+      await db.prepare("INSERT INTO installments (id, purchase_id, number, amount_cents, principal_cents, interest_cents, due_date, status, paid_at, late_days) VALUES (?, ?, 1, 15000, 14000, 1000, '2026-10-15', 'PAID', '2026-10-14 15:00:00', 0)").run(`ins_${tag}_1`, `pur_${tag}`);
+      await db.prepare("INSERT INTO installments (id, purchase_id, number, amount_cents, principal_cents, interest_cents, due_date, status) VALUES (?, ?, 2, 15000, 14000, 1000, '2026-11-15', 'PENDING')").run(`ins_${tag}_2`, `pur_${tag}`);
+    }
+    const mine = await call('GET', '/credit/installments/history', undefined, me);
+    assert.equal(mine.body.installments.length, 1, 'la cuota pendiente y la del otro comercio no aparecen');
+    assert.equal(mine.body.installments[0].id, 'ins_a_1');
+    assert.equal(mine.body.installments[0].number, 1);
+    assert.equal(mine.body.installments[0].total, 3);
+    assert.equal(mine.body.installments[0].amount_cents, 15000);
+  });
+
+  test('resumen de bienvenida: el siguiente nivel sale de la tabla de niveles', async () => {
+    resetRateLimits();
+    const me = await merchant('73300004', 'LOPEZ RIOS SARA', '930300004');
+    const r = await call('GET', '/merchants/me/welcome-summary', undefined, me);
+    const next = (await db.prepare('SELECT level, max_line_cents FROM credit_levels WHERE level = ?').get(Number(r.body.credit_line.level) + 1)) as { level: number; max_line_cents: number } | undefined;
+    assert.ok(next, 'existe un nivel siguiente en la tabla');
+    assert.equal(r.body.next_level.level, next.level);
+    assert.equal(r.body.next_level.limit_cents, next.max_line_cents);
+  });
+});

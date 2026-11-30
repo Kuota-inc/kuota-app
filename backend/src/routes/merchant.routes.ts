@@ -297,6 +297,7 @@ merchantRouter.get('/welcome-summary', async (req, res) => {
   const merchant = await getMerchantProfile(req);
   const line = await db.prepare('SELECT * FROM credit_lines WHERE merchant_id = ?').get(merchant.id) as any;
   const level = await db.prepare('SELECT * FROM credit_levels WHERE level = ?').get(line?.level || 1) as any;
+  const nextLevel = (await db.prepare('SELECT * FROM credit_levels WHERE level = ?').get((line?.level || 1) + 1)) as any;
   const avatar = (await db.prepare('SELECT token FROM merchant_avatars WHERE merchant_id = ?').get(merchant.id)) as { token: string } | undefined;
 
   res.json({
@@ -315,11 +316,14 @@ merchantRouter.get('/welcome-summary', async (req, res) => {
       level_name: level?.name || 'Brote',
       down_payment_pct: level?.down_payment_pct || 50
     },
-    next_level: {
-      level: 2,
-      limit_cents: 350000,
-      hint: 'en 60 días con pagos puntuales'
-    }
+    next_level: nextLevel
+      ? {
+          level: nextLevel.level,
+          name: nextLevel.name,
+          limit_cents: nextLevel.max_line_cents,
+          promote_after_on_time: Number(level?.promote_after_on_time ?? 0) || null
+        }
+      : null
   });
 });
 
@@ -384,6 +388,38 @@ merchantRouter.get('/sales/summary', async (req, res) => {
   });
 });
 
+
+/** Inicio del mes calendario en Lima (UTC-5, sin horario de verano) expresado en el texto UTC de la base. */
+function limaMonthStartUtc(now = new Date()): { start: string; label: string } {
+  const lima = new Date(now.getTime() - 5 * 3_600_000);
+  const y = lima.getUTCFullYear();
+  const m = lima.getUTCMonth();
+  const startUtc = new Date(Date.UTC(y, m, 1, 5, 0, 0));
+  return { start: startUtc.toISOString().slice(0, 19).replace('T', ' '), label: `${y}-${String(m + 1).padStart(2, '0')}` };
+}
+
+/** Balance del mes (hora de Lima) por canal. Solo suma lo registrado: nada estimado. */
+merchantRouter.get('/sales/monthly', async (req, res) => {
+  const merchant = await getMerchantProfile(req);
+  const { start, label } = limaMonthStartUtc();
+  const rows = (await db
+    .prepare(
+      `SELECT source, verified, count(*) AS n, coalesce(sum(amount_cents), 0) AS total
+       FROM sales WHERE merchant_id = ? AND occurred_at >= ? GROUP BY source, verified`
+    )
+    .all(merchant.id, start)) as Array<{ source: string; verified: number; n: number | string; total: number | string }>;
+  const channel = (sources: string[]) => {
+    const mine = rows.filter((r) => sources.includes(r.source));
+    const sum = (v: number) => mine.filter((r) => Number(r.verified) === v).reduce((a, r) => ({ count: a.count + Number(r.n), total_cents: a.total_cents + Number(r.total) }), { count: 0, total_cents: 0 });
+    return { verified: sum(1), declared: sum(0) };
+  };
+  res.json({
+    month: label,
+    payment_link: channel(['PAYMENT_LINK']),
+    wallet: channel(['YAPE', 'PLIN']),
+    manual: channel(['MANUAL', 'OCR'])
+  });
+});
 
 /** Las ventas declaradas suman poco y con tope: 20 avisos por día. Evita inflar el score con avisos repetidos. */
 const DECLARED_POINTS = 2;

@@ -48,7 +48,7 @@ export const MerchantValidatingScreen: React.FC<MerchantValidatingScreenProps> =
     {
       id: 'scoring',
       title: 'Scoring de Microcrédito Ágil Kuota',
-      subtitle: 'Aprobando línea rotativa inicial de S/ 1,400 para compras a proveedores',
+      subtitle: 'Definiendo tu línea rotativa inicial para compras a proveedores',
       icon: ShieldCheck,
     },
   ];

@@ -27,6 +27,13 @@ function httpMessage(status: number): string {
 }
 
 /** Error de la API con el código del backend ({ error: { code, message } }). */
+export interface ChannelTotals { verified: { count: number; total_cents: number }; declared: { count: number; total_cents: number } }
+export interface SalesMonthly { month: string; payment_link: ChannelTotals; wallet: ChannelTotals; manual: ChannelTotals }
+export interface PaidInstallment {
+  id: string; number: number; total: number; amount_cents: number; paid_at: string | null; due_date: string;
+  late_days: number; receipt_number: string | null; provider_name: string | null;
+}
+
 export class ApiError extends Error {
   readonly status: number;
   readonly code: string;
@@ -242,7 +249,7 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({
         role,
-        device_id: 'web_simulator_01',
+        device_id: deviceId(),
         accepted_terms_version: '2026.1',
         accepted_privacy_version: '2026.1'
       })
@@ -308,6 +315,7 @@ export const api = {
 
   // Sales
   getSalesSummary: () => apiRequest('/merchants/me/sales/summary'),
+  getSalesMonthly: () => apiRequest<SalesMonthly>('/merchants/me/sales/monthly'),
   getSalesList: (filter?: string, query?: string) => {
     const params = new URLSearchParams();
     if (filter) params.append('source', filter);
@@ -342,6 +350,7 @@ export const api = {
   getCreditLine: () => apiRequest('/credit/line'),
   getCreditLevels: () => apiRequest('/credit/levels'),
   getActivePurchase: () => apiRequest('/credit/purchases/active'),
+  getInstallmentHistory: () => apiRequest<{ installments: PaidInstallment[] }>('/credit/installments/history'),
   simulatePlan: (purchase_cents: number, installments: number = 3) =>
     apiRequest('/credit/simulations', {
       method: 'POST',
