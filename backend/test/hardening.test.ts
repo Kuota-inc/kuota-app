@@ -153,6 +153,29 @@ describe('Crédito: dueño y validación', () => {
     assert.equal(results.filter((r) => r.status === 201).length, 1);
   });
 
+  test('regla 3.2: segunda compra rechazada con RULE_3_2 y, al liquidar, el cupo se recarga y se puede comprar de nuevo', async () => {
+    const m = await register('930000061', '73000061', '739164');
+    const h = { 'X-Merchant-Id': m.merchantId };
+    const buy = (key: string) => call('POST', '/credit/purchases', { provider_id: 'prov_donlucho', total_cents: 10000, installments: 3, pin: '739164', idempotency_key: key }, h);
+
+    assert.equal((await buy('idem_r32_a')).status, 201);
+    const usedAfterFirst = (await call('GET', '/credit/line', undefined, h)).body.line.used_cents;
+    assert.ok(usedAfterFirst > 0);
+
+    const second = await buy('idem_r32_b');
+    assert.equal(second.status, 422);
+    assert.equal(second.body.error.code, 'RULE_3_2');
+    // El rechazo no consume cupo.
+    assert.equal((await call('GET', '/credit/line', undefined, h)).body.line.used_cents, usedAfterFirst);
+    // Repetir la primera con su misma clave es idempotente, no cuenta como segunda compra.
+    assert.equal((await buy('idem_r32_a')).status, 201);
+
+    const active = (await call('GET', '/credit/purchases/active', undefined, h)).body;
+    assert.equal((await call('POST', `/credit/purchases/${active.id}/settle`, undefined, h)).status, 200);
+    assert.equal((await call('GET', '/credit/line', undefined, h)).body.line.used_cents, 0);
+    assert.equal((await buy('idem_r32_c')).status, 201);
+  });
+
   test('un proveedor inexistente no recibe compras', async () => {
     const m = await register('930000013', '73000013', '739164');
     const r = await call('POST', '/credit/purchases', { provider_id: 'prov_fantasma01', total_cents: 10000, installments: 3, pin: '739164', idempotency_key: 'idem_ghost_01' }, { 'X-Merchant-Id': m.merchantId });

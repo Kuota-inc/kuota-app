@@ -3,6 +3,7 @@
 Formato libre por fecha, de lo más reciente a lo más antiguo. Los detalles están en `git log`.
 
 ## 2026-11-30
+- **Regla 3.2 con prueba:** una sola compra a crédito activa a la vez ya se exigía en el servidor (`RULE_3_2`, con candado por comercio); ahora hay una prueba que cubre el rechazo de la segunda compra sin consumir cupo, la idempotencia de la primera y que al liquidar el cupo se libera y se puede comprar de nuevo.
 - **Listener de Yape/Plin:** ahora solo cuentan los abonos recibidos (los egresos como “Yapeaste” o “pagaste” se ignoran), los montos con separador de miles se leen bien, y el paquete de Yape en Android estaba mal escrito. Los avisos se envían a un endpoint propio (`POST /merchants/me/sales/ingest`), idempotente por aviso y por número de operación, en lugar del “OCR” simulado. Si no hay red o sesión, el aviso espera en una cola del teléfono y se reenvía solo. Siguen siendo ventas declaradas, con tope diario de puntos de score.
 - Pruebas del frontend (`npm test`) y un job de CI para ellas.
 - **Sin datos de ejemplo en pantalla:** Historial de cuotas, Balance del mes y Estado de formalidad (Perfil) ahora usan datos reales (`GET /credit/installments/history`, `GET /merchants/me/sales/monthly`) o dicen con honestidad que aún no hay; Comprobantes avisa que Kuota todavía no emite boletas ni facturas. La vista previa de alertas del Proveedor y el ahorro estimado ya no muestran cifras inventadas, el siguiente nivel de crédito sale de la tabla de niveles y el registro envía el identificador real del dispositivo.
