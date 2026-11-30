@@ -1,4 +1,5 @@
 import { FaqList } from '../../components/FaqList';
+import { receiptText } from '../../services/purchaseReceipt';
 import React, { useEffect, useRef, useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
@@ -186,6 +187,18 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({ onBack, onLogout }
   };
 
   const closeModal = () => setActiveModal(null);
+  const shareReceipt = async (p: CreditPurchaseSummary) => {
+    const text = receiptText(p);
+    try {
+      if (navigator.share) await navigator.share({ title: 'Recibo Kuota', text });
+      else {
+        await navigator.clipboard.writeText(text);
+        showToast('Recibo copiado');
+      }
+    } catch {
+      /* la persona cerró el menú de compartir */
+    }
+  };
   const modalRef = useRef<HTMLDivElement>(null);
   useDialog(modalRef, closeModal, { enabled: !!activeModal });
 
@@ -868,7 +881,17 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({ onBack, onLogout }
                             {' · '}{p.settled_at ? 'Pagada' : `${p.paid_installments}/${p.installments_count} cuotas pagadas`}
                           </p>
                         </div>
-                        <span className="text-xs font-extrabold text-[#00248b] shrink-0 ml-2">S/ {(p.total_cents / 100).toFixed(2)}</span>
+                        <div className="flex items-center gap-2 shrink-0 ml-2">
+                          <span className="text-xs font-extrabold text-[#00248b]">S/ {(p.total_cents / 100).toFixed(2)}</span>
+                          <button
+                            type="button"
+                            aria-label={`Compartir recibo ${p.receipt_number ?? ''}`.trim()}
+                            onClick={() => void shareReceipt(p)}
+                            className="w-7 h-7 rounded-full bg-white text-[#1a3bb0] flex items-center justify-center cursor-pointer"
+                          >
+                            <span className="material-symbols-outlined text-[16px]" aria-hidden="true">share</span>
+                          </button>
+                        </div>
                       </div>
                     ))}
                   </div>
