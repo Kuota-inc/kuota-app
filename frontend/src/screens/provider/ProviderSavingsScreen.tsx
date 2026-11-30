@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { FEE_PCT } from '../../config/fee';
 import { motion } from 'framer-motion';
 import { api } from '../../api/client';
 import { AnimatedNumber } from '../../components/AnimatedNumber';
@@ -35,7 +36,7 @@ export const ProviderSavingsScreen: React.FC<ProviderSavingsScreenProps> = ({ on
     setActivating(true);
     try {
       await api.activateProvider();
-      toast.success('¡Cuenta de Proveedor Verificado activada con éxito! Ya puedes emitir links con tarifa 1.00%.');
+      toast.success('¡Cuenta de Proveedor Verificado activada con éxito! Ya puedes emitir links de cobro.');
       onFinish();
     } catch (err: any) {
       toast.error(err.message || 'Error al activar');
@@ -117,7 +118,7 @@ export const ProviderSavingsScreen: React.FC<ProviderSavingsScreenProps> = ({ on
         <div className="space-y-1.5 text-xs text-[#0b2545]">
           <motion.div whileHover={{ x: 2 }} className="p-2.5 bg-white rounded-xl border border-blue-100 flex items-center gap-2 shadow-xs">
             <CheckCircle2 size={16} className="text-emerald-700 shrink-0" />
-            <span>Comisión fija de 1.00% garantizada por contrato.</span>
+            <span>Comisión de {FEE_PCT}% + IGV por cobro (mínimo S/ 4.50 + IGV).</span>
           </motion.div>
           <motion.div whileHover={{ x: 2 }} className="p-2.5 bg-white rounded-xl border border-blue-100 flex items-center gap-2 shadow-xs">
             <CheckCircle2 size={16} className="text-emerald-700 shrink-0" />

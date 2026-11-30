@@ -60,7 +60,7 @@ export const WelcomeScreen: React.FC<WelcomeScreenProps> = ({ onSelectRole, onLo
             El crédito inteligente para tu comercio
           </h1>
           <p className="text-xs text-[#4a5f7e] mt-1.5 leading-relaxed">
-            Financia mercadería con proveedores aliados, cobra a tus clientes al {FEE_PCT}% y haz crecer tu capital sin trámites bancarios.
+            Financia mercadería con proveedores aliados, cobra a tus clientes con una comisión de {FEE_PCT}% + IGV y haz crecer tu capital sin trámites bancarios.
           </p>
         </div>
 
@@ -104,7 +104,7 @@ export const WelcomeScreen: React.FC<WelcomeScreenProps> = ({ onSelectRole, onLo
                 </span>
               </div>
               <p className="text-[11px] text-[#4a5f7e] mt-0.5 leading-snug">
-                Compro mercadería al crédito y cobro con link al {FEE_PCT}%
+                Compro mercadería al crédito y cobro con link ({FEE_PCT}% + IGV)
               </p>
             </div>
           </div>

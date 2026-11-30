@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { FEE_PCT } from '../../config/fee';
 import { motion } from 'framer-motion';
 import { api } from '../../api/client';
 import { AnimatedNumber } from '../../components/AnimatedNumber';
@@ -194,7 +195,7 @@ export const MerchantWelcomeSummaryScreen: React.FC<MerchantWelcomeSummaryScreen
               className="p-2.5 bg-white rounded-xl border border-blue-100 flex items-center gap-2 shadow-xs"
             >
               <CheckCircle2 size={16} className="text-emerald-700 shrink-0" />
-              <span>Cobros con link y QR a comisión fija del 1.00%.</span>
+              <span>Cobros con link y QR: {FEE_PCT}% + IGV (mínimo S/ 4.50 + IGV).</span>
             </motion.div>
             {data?.next_level && (
               <motion.div
