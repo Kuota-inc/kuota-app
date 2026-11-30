@@ -51,6 +51,8 @@ La app (APK) usa `VITE_API_BASE`, `VITE_SUPPORT_WHATSAPP` y `VITE_FEE_PCT` al co
 3. Compilar: `cd frontend && npm run apk:release` → `frontend/android/app/build/outputs/apk/release/app-release.apk`
    (R8 activado, no depurable, tokens en el Keystore).
 4. Auditar: `node security-tests/apk-audit.mjs` (firma, depuración, HTTP plano, secretos, política de red, pinning).
+**Atajo:** `npm run apk:publicar` (o `node scripts/publicar-apk.mjs --subir`) hace los pasos 3 a 5 de una vez.
+
 5. Publicar: copiar a `releases/Kuota.apk`, actualizar el SHA-256 en `releases/README.md` y subirlo al release de GitHub:
 
    ```bash

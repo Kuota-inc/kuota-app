@@ -16,7 +16,8 @@
     "test:frontend": "npm --prefix frontend test",
     "check": "npm run typecheck:backend && npm run test:backend && npm run typecheck:frontend && npm run test:frontend && npm run lint:frontend",
     "security:local": "bash security-tests/run-local.sh",
-    "apk:release": "npm --prefix frontend run apk:release"
+    "apk:release": "npm --prefix frontend run apk:release",
+    "apk:publicar": "node scripts/publicar-apk.mjs"
   },
   "keywords": [
     "fintech",
