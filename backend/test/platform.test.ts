@@ -100,12 +100,13 @@ describe('Migraciones', () => {
         '0034_expenses.sql',
         '0035_provider_notifications.sql',
         '0036_provider_products.sql',
-        '0037_settlement_change_delay.sql'
+        '0037_settlement_change_delay.sql',
+        '0038_provider_kyc_review.sql'
       ]
     );
     await migrate(db);
     const again = await db.get<{ n: number }>('SELECT COUNT(*) AS n FROM public.schema_migrations');
-    assert.equal(again!.n, 37);
+    assert.equal(again!.n, 38);
   });
 
   test('las tablas de dinero viven en el esquema payments', async () => {

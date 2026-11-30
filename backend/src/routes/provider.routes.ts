@@ -928,7 +928,7 @@ providerRouter.get('/me', async (req, res) => {
   }
   await activateDueSettlementChange(id);
   const p = (await db.prepare(
-    'SELECT id, legal_name, ruc, category, kyc_status, fee_bps, approved_limit_cents, settlement_bank, settlement_cci, settlement_pending_bank, settlement_pending_cci, settlement_pending_at, whatsapp, created_at FROM provider_profiles WHERE id = ?'
+    'SELECT id, legal_name, ruc, category, kyc_status, fee_bps, approved_limit_cents, settlement_bank, settlement_cci, settlement_pending_bank, settlement_pending_cci, settlement_pending_at, kyc_reject_reason, whatsapp, created_at FROM provider_profiles WHERE id = ?'
   ).get(id)) as Record<string, any> | undefined;
   if (!p) return res.status(404).json({ error: { code: 'PROVIDER_NOT_FOUND', message: 'Proveedor no encontrado.' } });
   const mask = (v: unknown, keep: number) => (typeof v === 'string' && v.length > keep ? '•'.repeat(v.length - keep) + v.slice(-keep) : v ?? null);
@@ -940,6 +940,7 @@ providerRouter.get('/me', async (req, res) => {
     ruc_masked: mask(p.ruc, 3),
     category: p.category,
     kyc_status: p.kyc_status,
+    kyc_reject_reason: p.kyc_status === 'REJECTED' ? p.kyc_reject_reason ?? null : null,
     fee_bps: p.fee_bps,
     approved_limit_cents: p.approved_limit_cents,
     settlement: p.settlement_cci ? { bank: p.settlement_bank, account_masked: mask(p.settlement_cci, 4) } : null,
@@ -949,6 +950,19 @@ providerRouter.get('/me', async (req, res) => {
     whatsapp_masked: mask(p.whatsapp, 3),
     created_at: p.created_at
   });
+});
+
+// Reintento tras un rechazo: vuelve a «En revisión» para que operaciones lo evalúe de nuevo.
+providerRouter.post('/kyc/retry', rateLimit({ name: 'provider-kyc-retry', windowMs: 3_600_000, max: 5 }), async (req, res) => {
+  const id = await authProvider(req, res);
+  if (id === undefined) return;
+  if (!id) return res.status(401).json({ error: { code: 'PROVIDER_AUTH_REQUIRED', message: 'Inicia sesión para continuar.' } });
+  const done = await db.prepare(
+    "UPDATE provider_profiles SET kyc_status = 'IN_REVIEW', kyc_reject_reason = NULL, updated_at = utc_now_text() WHERE id = ? AND kyc_status = 'REJECTED'"
+  ).run(id);
+  if (!done.changes) return res.status(409).json({ error: { code: 'NOT_REJECTED', message: 'Tu verificación no está rechazada.' } });
+  await audit({ actorType: 'MERCHANT', actorId: id, action: 'PROVIDER_KYC_RETRY', result: 'OK', ip: typeof req.ip === 'string' ? req.ip : null, details: { role: 'PROVIDER' } });
+  res.json({ kyc_status: 'IN_REVIEW' });
 });
 
 // Cierra la sesión del proveedor (el token deja de valer en todos los dispositivos).

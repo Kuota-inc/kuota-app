@@ -20,6 +20,7 @@ interface ProviderProfile {
   ruc_masked: string | null;
   category: string | null;
   kyc_status: string | null;
+  kyc_reject_reason?: string | null;
   fee_bps: number | null;
   approved_limit_cents: number | null;
   settlement: { bank: string | null; account_masked: string | null } | null;
@@ -65,6 +66,7 @@ const PERIODS: [Period, string][] = [['week', 'Semana'], ['month', 'Mes'], ['all
 
 const STATUS: Record<string, { label: string; tone: string; icon: React.ReactNode; hint: string }> = {
   APPROVED: { label: 'Verificado', tone: 'bg-emerald-100 text-emerald-800', icon: <CheckCircle2 size={14} />, hint: 'Tu empresa ya puede recibir pedidos de comercios afiliados.' },
+  REJECTED: { label: 'No aprobada', tone: 'bg-rose-100 text-rose-800', icon: <Clock size={14} />, hint: 'No pudimos aprobar tu verificación.' },
   IN_REVIEW: { label: 'En revisión', tone: 'bg-amber-100 text-amber-900', icon: <Clock size={14} />, hint: 'Estamos validando tu empresa. Te avisaremos por WhatsApp cuando termine.' }
 };
 
@@ -255,6 +257,16 @@ export const ProviderHomeScreen: React.FC<{ onLogout: () => void; onSell: () => 
       setSettError(e?.message || 'No pudimos guardar la cuenta.');
     } finally {
       setSettSaving(false);
+    }
+  };
+
+  const retryKyc = async () => {
+    try {
+      await api.retryProviderKyc();
+      setProfile((p) => (p ? { ...p, kyc_status: 'IN_REVIEW', kyc_reject_reason: null } : p));
+      toast.success('Listo, volvimos a poner tu empresa en revisión.');
+    } catch (e: any) {
+      toast.error(e?.message || 'No pudimos pedir la revisión.');
     }
   };
 
@@ -810,6 +822,14 @@ export const ProviderHomeScreen: React.FC<{ onLogout: () => void; onSell: () => 
               <Row label="WhatsApp" value={profile?.whatsapp_masked} />
               <Row label="Tarifa por cobro" value={profile?.fee_bps != null ? `${profile.fee_bps / 100} % + IGV (mín. S/ 4.50)` : null} />
               <p className="text-[11px] text-[#4a5f7e]">{st.hint}</p>
+              {profile?.kyc_status === 'REJECTED' && (
+                <div className="mt-2 space-y-1.5">
+                  {profile.kyc_reject_reason && <p className="text-[11px] text-rose-800">Motivo: {profile.kyc_reject_reason}</p>}
+                  <button type="button" onClick={retryKyc} className="text-[11px] font-bold text-[#1a3bb0] underline cursor-pointer">
+                    Corregir y pedir una nueva revisión
+                  </button>
+                </div>
+              )}
             </Card>
             <Card title="Cuenta de abono" icon={<Landmark size={14} />}>
               <div className="flex items-center justify-between">
@@ -890,6 +910,14 @@ export const ProviderHomeScreen: React.FC<{ onLogout: () => void; onSell: () => 
               <Row label="WhatsApp" value={profile?.whatsapp_masked} />
               <Row label="Tarifa por cobro" value={profile?.fee_bps != null ? `${profile.fee_bps / 100} % + IGV (mín. S/ 4.50)` : null} />
               <p className="text-[11px] text-[#4a5f7e]">{st.hint}</p>
+              {profile?.kyc_status === 'REJECTED' && (
+                <div className="mt-2 space-y-1.5">
+                  {profile.kyc_reject_reason && <p className="text-[11px] text-rose-800">Motivo: {profile.kyc_reject_reason}</p>}
+                  <button type="button" onClick={retryKyc} className="text-[11px] font-bold text-[#1a3bb0] underline cursor-pointer">
+                    Corregir y pedir una nueva revisión
+                  </button>
+                </div>
+              )}
             </Card>
             <Card title="Cuenta de abono" icon={<Landmark size={14} />}>
               <div className="flex items-center justify-between">

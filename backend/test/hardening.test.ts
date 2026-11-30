@@ -977,3 +977,45 @@ describe('Crédito: motor de niveles (3 compras puntuales suben, una atrasada ba
     assert.equal((await call('GET', '/credit/line', undefined, h)).body.line.total_limit_cents, cap(1));
   });
 });
+
+describe('Proveedor: revisión manual de la verificación', () => {
+  test('operaciones aprueba o rechaza con motivo; el proveedor ve el motivo y puede pedir otra revisión', async () => {
+    resetRateLimits();
+    const { db: coreDb } = await import('../src/db/database.js');
+    await coreDb.prepare("INSERT INTO sunat_contribuyentes (ruc, nombre_razon_social, tipo_contribuyente, estado_contribuyente, condicion_domicilio, created_at) VALUES ('20555000139', 'IMPORTADORA ANDES S.A.C.', 'SOCIEDAD ANONIMA CERRADA', 'ACTIVO', 'HABIDO', utc_now_text()) ON CONFLICT (ruc) DO NOTHING").run();
+    const sid = 'ses_provider_kyc_' + Date.now();
+    const conf = await call('POST', '/businesses/confirm', { session_id: sid, ruc: '20555000139', legal_rep_dni: '47891234', whatsapp: '984000777' });
+    assert.equal(conf.status, 201, JSON.stringify(conf.body));
+    assert.equal((await call('POST', `/onboarding/sessions/${sid}/security-pin`, { pin: '739164' })).status, 200);
+    const mine = { 'X-Provider-Id': conf.body.provider_id, 'X-Provider-Token': conf.body.provider_token };
+    const { secrets } = await import('../src/security/config.js');
+    const admin = { Authorization: `Bearer ${secrets.adminToken}` };
+    const pid = conf.body.provider_id as string;
+
+    assert.equal((await call('GET', '/internal/provider-reviews')).status, 401);
+    const queue = await call('GET', '/internal/provider-reviews', undefined, admin);
+    assert.ok(queue.body.data.some((r: { id: string }) => r.id === pid), 'aparece en la cola de revisión');
+    assert.ok(!JSON.stringify(queue.body).includes('984000777'), 'la cola no expone el WhatsApp');
+
+    assert.equal((await call('POST', `/internal/provider-reviews/${pid}/reject`, {}, admin)).body.error.code, 'REASON_REQUIRED');
+    assert.equal((await call('POST', `/internal/provider-reviews/${pid}/approve`, { approved_limit_cents: 450.5 }, admin)).body.error.code, 'LIMIT_REQUIRED');
+    assert.equal((await call('POST', `/internal/provider-reviews/${pid}/quizas`, {}, admin)).status, 422);
+
+    assert.equal((await call('POST', `/internal/provider-reviews/${pid}/reject`, { reason: 'El RUC no coincide con el representante.' }, admin)).status, 200);
+    const rejected = await call('GET', '/providers/me', undefined, mine);
+    assert.equal(rejected.body.kyc_status, 'REJECTED');
+    assert.equal(rejected.body.kyc_reject_reason, 'El RUC no coincide con el representante.');
+    assert.equal((await call('POST', `/internal/provider-reviews/${pid}/reject`, { reason: 'Otra vez' }, admin)).status, 404, 'ya no está en revisión');
+
+    assert.equal((await call('POST', '/providers/kyc/retry')).status, 401);
+    assert.equal((await call('POST', '/providers/kyc/retry', undefined, mine)).body.kyc_status, 'IN_REVIEW');
+    assert.equal((await call('POST', '/providers/kyc/retry', undefined, mine)).body.error.code, 'NOT_REJECTED');
+
+    const ok = await call('POST', `/internal/provider-reviews/${pid}/approve`, { approved_limit_cents: 3_000_000 }, admin);
+    assert.equal(ok.status, 200, JSON.stringify(ok.body));
+    const approved = await call('GET', '/providers/me', undefined, mine);
+    assert.equal(approved.body.kyc_status, 'APPROVED');
+    assert.equal(approved.body.approved_limit_cents, 3_000_000);
+    assert.equal(approved.body.kyc_reject_reason, null);
+  });
+});

@@ -221,6 +221,40 @@ internalRouter.get('/kyc', async (req, res) => {
   res.json({ data: rows.map(({ decision_summary_json, ...r }: any) => ({ ...r, summary: decision_summary_json ? JSON.parse(decision_summary_json) : null })) });
 });
 
+// ------------------------------------------- verificación manual del proveedor
+// Proveedores que siguen «En revisión» (en producción nadie los aprueba solo): operaciones decide.
+internalRouter.get('/provider-reviews', async (_req, res) => {
+  const rows = await coreDb.all(
+    `SELECT id, legal_name, ruc, category, created_at FROM provider_profiles WHERE kyc_status = 'IN_REVIEW' ORDER BY created_at ASC LIMIT 100`
+  );
+  res.json({ data: rows });
+});
+
+internalRouter.post('/provider-reviews/:providerId/:decision', async (req, res) => {
+  const decision = req.params.decision === 'approve' ? 'APPROVED' : req.params.decision === 'reject' ? 'REJECTED' : null;
+  if (!decision) return fail(res, 422, 'DECISION_INVALID', 'Usa approve o reject.');
+  const reason = typeof req.body?.reason === 'string' ? req.body.reason.trim().slice(0, 200) : '';
+  const limit = req.body?.approved_limit_cents;
+  if (decision === 'REJECTED' && reason.length < 5) return fail(res, 422, 'REASON_REQUIRED', 'Indica el motivo del rechazo (se le muestra al proveedor).');
+  if (decision === 'APPROVED' && !(Number.isInteger(limit) && limit > 0 && limit <= 100_000_000)) {
+    return fail(res, 422, 'LIMIT_REQUIRED', 'Indica approved_limit_cents: el límite autorizado en céntimos enteros.');
+  }
+  const done = await coreDb.run(
+    `UPDATE provider_profiles
+        SET kyc_status = ?, kyc_reject_reason = ?, kyc_reviewed_at = ?, approved_limit_cents = CASE WHEN ? THEN ? ELSE approved_limit_cents END
+      WHERE id = ? AND kyc_status = 'IN_REVIEW'`,
+    decision,
+    decision === 'REJECTED' ? reason : null,
+    nowIso(),
+    decision === 'APPROVED',
+    decision === 'APPROVED' ? limit : null,
+    req.params.providerId
+  );
+  if (!done.changes) return fail(res, 404, 'REVIEW_NOT_FOUND', 'No hay una revisión pendiente para ese proveedor.');
+  await audit({ actorType: 'ADMIN', actorId: actor(req), action: 'PROVIDER_KYC_REVIEW', target: req.params.providerId, result: 'OK', ip: clientIp(req), details: { decision } });
+  res.json({ provider_id: req.params.providerId, kyc_status: decision });
+});
+
 // ------------------------------------------------- titularidad del RUC (KYB manual)
 internalRouter.get('/ruc-reviews', async (_req, res) => {
   const rows = await coreDb.all(

@@ -572,6 +572,7 @@ export const api = {
       method: 'PUT',
       body: JSON.stringify(data)
     }),
+  retryProviderKyc: () => apiRequest<{ kyc_status: string }>('/providers/kyc/retry', { method: 'POST' }),
   cancelSettlementChange: () => apiRequest<{ success: boolean }>('/providers/settlement-account/pending', { method: 'DELETE' }),
   getProviderOrders: () => apiRequest('/providers/orders'),
   getSavingsEstimate: () => apiRequest('/providers/savings-estimate'),
