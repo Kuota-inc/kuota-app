@@ -14,6 +14,7 @@ import { runReconciliation, validProviderReport } from '../security/reconciliati
 import { KNOWN_RULES, riskMetrics } from '../security/risk.js';
 import { formatSoles, nowIso } from '../security/time.js';
 import { notifyComplaintResponded } from '../services/complaints.js';
+import { opsHealth } from '../services/opsHealth.js';
 
 export const internalRouter = Router();
 internalRouter.use(requireAdmin(secrets.adminToken));
@@ -54,6 +55,14 @@ internalRouter.get('/reconciliation/runs', async (_req, res) => {
   res.json({
     data: rows.map(({ summary_json, exceptions_json, ...r }) => ({ ...r, summary: JSON.parse(summary_json), exceptions: JSON.parse(exceptions_json) }))
   });
+});
+
+// ------------------------------------------------------- salud operativa
+// Siempre 200 con el detalle. Con ?strict=1 responde 503 si hay una alerta crítica, para que un
+// monitor de disponibilidad (UptimeRobot, Better Stack…) avise sin interpretar el cuerpo.
+internalRouter.get('/ops/health', async (req, res) => {
+  const health = await opsHealth();
+  res.status(req.query.strict === '1' && health.status === 'CRITICAL' ? 503 : 200).json(health);
 });
 
 // ------------------------------------------------- Libro de Reclamaciones

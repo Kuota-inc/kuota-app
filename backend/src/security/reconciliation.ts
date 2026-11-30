@@ -21,7 +21,7 @@ export interface ReconException {
 
 // Rechazos de webhooks de cobros capturados por 360pay que Kuota no abonó:
 // el dinero existe en el proveedor y requiere devolución o revisión manual.
-const CAPTURED_NOT_CREDITED = new Set([
+export const CAPTURED_NOT_CREDITED = new Set([
   'AMOUNT_MISMATCH',
   'ALREADY_PAID',
   'LINK_EXPIRED',
