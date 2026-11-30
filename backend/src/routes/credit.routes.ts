@@ -372,6 +372,41 @@ creditRouter.post('/purchases', async (req, res) => {
   });
 });
 
+// Calendario: todas las cuotas de todas las compras (pendientes y pagadas). "Vencida" lo decide el servidor con el día de Lima.
+creditRouter.get('/installments/calendar', async (req, res) => {
+  const merchant = await getMerchantProfile(req);
+  const today = new Date().toLocaleDateString('en-CA', { timeZone: 'America/Lima' });
+  const rows = (await db
+    .prepare(
+      `SELECT i.id, i.number, i.amount_cents, i.due_date, i.status, i.paid_at,
+              p.installments_count AS total, pr.legal_name AS provider_name
+       FROM installments i
+       JOIN credit_purchases p ON p.id = i.purchase_id
+       LEFT JOIN provider_profiles pr ON pr.id = p.provider_id
+       WHERE p.merchant_id = ?
+       ORDER BY i.due_date DESC, i.number DESC LIMIT 200`
+    )
+    .all(merchant.id)) as any[];
+  res.json({
+    today,
+    installments: rows.map((r) => {
+      const due = String(r.due_date).slice(0, 10);
+      const paid = r.status === 'PAID';
+      return {
+        id: r.id,
+        number: Number(r.number),
+        total: Number(r.total),
+        amount_cents: Number(r.amount_cents),
+        due_date: due,
+        status: paid ? 'PAID' : 'PENDING',
+        overdue: !paid && due < today,
+        paid_at: r.paid_at,
+        provider_name: r.provider_name || null
+      };
+    })
+  });
+});
+
 // PRD 09: Compra activa en curso
 /** Cuotas ya pagadas (las 50 más recientes) con su proveedor, para el historial de pagos. */
 creditRouter.get('/installments/history', async (req, res) => {

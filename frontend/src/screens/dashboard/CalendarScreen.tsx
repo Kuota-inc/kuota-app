@@ -36,26 +36,30 @@ export const CalendarScreen: React.FC<{ onBack: () => void }> = ({ onBack }) => 
   const [filter, setFilter] = useState<'TODO' | Kind>('TODO');
   const [items, setItems] = useState<Item[]>([]);
   const [loading, setLoading] = useState(true);
+  const [installmentsFailed, setInstallmentsFailed] = useState(false);
+  const [linksUnavailable, setLinksUnavailable] = useState(false);
 
   useEffect(() => {
     let alive = true;
     const out: Item[] = [];
     const load = async () => {
+      let failed = false;
+      let noLinks = false;
       try {
-        const purchase: any = await api.getActivePurchase();
-        for (const i of purchase?.installments ?? []) {
-          const overdue = i.status !== 'PAID' && i.due_date < today;
+        // Todas las cuotas de todas tus compras; el servidor decide cuáles están vencidas.
+        const cal = await api.getInstallmentCalendar();
+        for (const i of cal.installments) {
           out.push({
             id: `i_${i.id}`,
-            date: String(i.due_date).slice(0, 10),
+            date: i.due_date,
             kind: 'PAGO',
-            title: `Cuota ${i.number} de ${purchase.installments_count ?? purchase.installments.length}`,
+            title: `Cuota ${i.number} de ${i.total}${i.provider_name ? ` · ${i.provider_name}` : ''}`,
             amount_cents: i.amount_cents,
-            status: i.status === 'PAID' ? 'PAGADO' : overdue ? 'VENCIDO' : 'PENDIENTE'
+            status: i.status === 'PAID' ? 'PAGADO' : i.overdue ? 'VENCIDO' : 'PENDIENTE'
           });
         }
       } catch {
-        /* sin compra activa */
+        failed = true; // no es lo mismo que "no tienes cuotas": se avisa abajo
       }
       try {
         // Cobros: solo si hay sesión de cobros abierta (no se pide el PIN desde aquí).
@@ -73,10 +77,12 @@ export const CalendarScreen: React.FC<{ onBack: () => void }> = ({ onBack }) => 
           });
         }
       } catch {
-        /* sin sesión de cobros: se muestran solo los pagos */
+        noLinks = true;
       }
       if (alive) {
         setItems(out);
+        setInstallmentsFailed(failed);
+        setLinksUnavailable(noLinks);
         setLoading(false);
       }
     };
@@ -84,7 +90,7 @@ export const CalendarScreen: React.FC<{ onBack: () => void }> = ({ onBack }) => 
     return () => {
       alive = false;
     };
-  }, [today]);
+  }, []);
 
   const visible = useMemo(() => items.filter((i) => filter === 'TODO' || i.kind === filter), [items, filter]);
   const prefix = `${cursor.y}-${pad(cursor.m + 1)}`;
@@ -178,6 +184,17 @@ export const CalendarScreen: React.FC<{ onBack: () => void }> = ({ onBack }) => 
       </div>
 
       {loading && <p className="text-xs text-[#4a5f7e] text-center py-6">Cargando…</p>}
+
+      {!loading && installmentsFailed && (
+        <p role="alert" className="text-xs text-[#93000a] bg-[#ffdad6] rounded-2xl p-3 text-center">
+          No pudimos cargar tus cuotas. Revisa tu conexión: lo que ves aquí puede estar incompleto.
+        </p>
+      )}
+      {!loading && !installmentsFailed && linksUnavailable && filter !== 'PAGO' && (
+        <p role="status" className="text-[11px] text-[#4a5f7e] text-center">
+          Tus cobros por link aparecen aquí cuando abres la sesión de cobros.
+        </p>
+      )}
 
       {!loading && view === 'calendario' && (
         <>

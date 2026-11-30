@@ -205,4 +205,37 @@ describe('Datos reales del perfil', () => {
     assert.equal((await call('POST', '/auth/token/revoke', { refresh_token: 'inexistente' })).status, 204);
     assert.equal((await call('POST', '/auth/token/revoke', {})).status, 204);
   });
+
+  test('calendario de cuotas: todas las compras, vencidas decididas por el servidor y aislado por comercio', async () => {
+    resetRateLimits();
+    const me = await merchant('73300060', 'SOTO NIETO CARLA', '930300060');
+    const other = await merchant('73300061', 'LEON VARGAS HUGO', '930300061');
+    const mid = me['X-Merchant-Id'];
+    const empty = await call('GET', '/credit/installments/calendar', undefined, me);
+    assert.equal(empty.status, 200);
+    assert.deepEqual(empty.body.installments, []);
+    assert.match(empty.body.today, /^\d{4}-\d{2}-\d{2}$/);
+
+    const line = (await db.prepare('SELECT id FROM credit_lines WHERE merchant_id = ?').get(mid)) as { id: string };
+    const day = (n: number) => new Date(Date.now() + n * 86_400_000).toISOString().slice(0, 10);
+    for (const [pid, rec] of [['pur_cal1', 'REC-CAL-1'], ['pur_cal2', 'REC-CAL-2']]) {
+      await db.prepare("INSERT INTO credit_purchases (id, merchant_id, line_id, provider_id, total_cents, down_payment_pct, down_payment_cents, financed_cents, installments_count, receipt_number) VALUES (?, ?, ?, 'prov_x', 90000, 50, 45000, 45000, 2, ?)").run(pid, mid, line.id, rec);
+    }
+    const ins = (id: string, pur: string, n: number, due: string, status: string) =>
+      db.prepare("INSERT INTO installments (id, purchase_id, number, amount_cents, principal_cents, interest_cents, due_date, status, paid_at) VALUES (?, ?, ?, 15000, 14000, 1000, ?, ?, ?)")
+        .run(id, pur, n, due, status, status === 'PAID' ? due : null);
+    await ins('cal_a', 'pur_cal1', 1, day(-20), 'PAID');
+    await ins('cal_b', 'pur_cal1', 2, day(-5), 'PENDING');
+    await ins('cal_c', 'pur_cal2', 1, day(10), 'PENDING');
+
+    const r = await call('GET', '/credit/installments/calendar', undefined, me);
+    const byId = Object.fromEntries(r.body.installments.map((i: Json) => [i.id, i]));
+    assert.equal(r.body.installments.length, 3, 'incluye cuotas de más de una compra');
+    assert.equal(byId.cal_a.status, 'PAID');
+    assert.equal(byId.cal_a.overdue, false);
+    assert.equal(byId.cal_b.overdue, true, 'pendiente con fecha pasada = vencida');
+    assert.equal(byId.cal_c.overdue, false);
+    assert.equal(byId.cal_c.total, 2);
+    assert.deepEqual((await call('GET', '/credit/installments/calendar', undefined, other)).body.installments, []);
+  });
 });

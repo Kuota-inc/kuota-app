@@ -239,6 +239,18 @@ export interface NotificationState {
   workshop: Workshop;
 }
 
+export interface CalendarInstallment {
+  id: string;
+  number: number;
+  total: number;
+  amount_cents: number;
+  due_date: string; // YYYY-MM-DD
+  status: 'PAID' | 'PENDING';
+  overdue: boolean;
+  paid_at: string | null;
+  provider_name: string | null;
+}
+
 export interface NotificationFeedItem {
   id: string;
   kind: 'INSTALLMENT_DUE' | 'INSTALLMENT_OVERDUE' | 'INSTALLMENT_PAID' | 'PURCHASE_ISSUED';
@@ -377,6 +389,8 @@ export const api = {
   getCreditLevels: () => apiRequest('/credit/levels'),
   getActivePurchase: () => apiRequest('/credit/purchases/active'),
   getCreditPurchases: () => apiRequest<{ purchases: CreditPurchaseSummary[] }>('/credit/purchases'),
+  getInstallmentCalendar: () =>
+    apiRequest<{ today: string; installments: CalendarInstallment[] }>('/credit/installments/calendar'),
   getInstallmentHistory: () => apiRequest<{ installments: PaidInstallment[] }>('/credit/installments/history'),
   simulatePlan: (purchase_cents: number, installments: number = 3) =>
     apiRequest('/credit/simulations', {
