@@ -150,3 +150,38 @@ export async function persistScore(merchantId: string, breakdown: ScoreBreakdown
     WHERE merchant_id = ?
   `).run(breakdown.total, breakdown.level, JSON.stringify(breakdown), breakdown.scoring_level, merchantId);
 }
+
+export interface ScoreComponent {
+  key: keyof ScoreBreakdown;
+  label: string;
+  points: number;
+  max: number;
+  /** Cómo mejorarlo. Vacío cuando ya está al máximo. */
+  hint: string;
+}
+
+const LEVEL_FLOORS = [
+  { level: 1, min: 450, label: 'Básico' },
+  { level: 2, min: 600, label: 'Intermedio' },
+  { level: 3, min: 750, label: 'Avanzado' }
+];
+
+/** Explica el score: cuánto aporta cada señal, qué falta y cuántos puntos faltan para el siguiente nivel. */
+export function explainScore(b: ScoreBreakdown): { components: ScoreComponent[]; next_level: { label: string; min_total: number; points_missing: number } | null } {
+  const rows: Array<Omit<ScoreComponent, 'points'> & { hintFull: string }> = [
+    { key: 'payment_behavior', label: 'Puntualidad en tus cuotas', max: 200, hint: '', hintFull: 'Paga cada cuota antes de su fecha de vencimiento.' },
+    { key: 'sales_regularity', label: 'Regularidad de ventas', max: 150, hint: '', hintFull: 'Vende en más semanas de las últimas 12. Solo cuentan ventas verificadas: las que tú anotas o detecta el listener no suman aquí.' },
+    { key: 'payer_diversity', label: 'Clientes distintos', max: 100, hint: '', hintFull: 'Cada cliente distinto con venta verificada suma 10 puntos, hasta 100.' },
+    { key: 'geo_stability', label: 'Ubicación del negocio', max: 50, hint: '', hintFull: 'Completa la dirección o el distrito de tu negocio.' },
+    { key: 'kyc_bonus', label: 'Identidad verificada', max: 100, hint: '', hintFull: 'Completa la verificación de identidad.' },
+    { key: 'sunat_activo', label: 'RUC activo y habido en SUNAT', max: 80, hint: '', hintFull: 'Registra un RUC activo y con domicilio habido.' },
+    { key: 'formalizacion', label: 'Formalización', max: 70, hint: '', hintFull: 'Un RUC de empresa formal suma más que uno de persona natural.' },
+    { key: 'captura_pagos', label: 'Pagos Yape/Plin comprobados', max: 50, hint: '', hintFull: 'Aún no suma: los avisos de Yape y Plin del celular no son comprobantes. Se activará cuando se comprueben con el banco o con el cobro por link.' }
+  ];
+  const components = rows.map(({ hintFull, ...r }) => {
+    const points = Math.max(0, Number(b[r.key]) || 0);
+    return { ...r, points, hint: points >= r.max ? '' : hintFull };
+  });
+  const next = LEVEL_FLOORS.find((l) => b.total < l.min);
+  return { components, next_level: next ? { label: next.label, min_total: next.min, points_missing: next.min - b.total } : null };
+}

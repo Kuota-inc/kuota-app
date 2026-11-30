@@ -3,7 +3,7 @@ import { v4 as uuidv4 } from 'uuid';
 import { db } from '../db/database.js';
 import { getMerchantProfile } from '../security/merchantContext.js';
 import { createOpenpayCharge } from '../integrations/openpay.js';
-import { computeScore, persistScore } from '../services/scoring.service.js';
+import { computeScore, explainScore, persistScore } from '../services/scoring.service.js';
 import { config } from '../security/config.js';
 import { verifyIntegrityToken } from '../security/playIntegrity.js';
 import { checkPin } from '../security/auth.js';
@@ -584,7 +584,7 @@ creditRouter.get('/score/me', async (req, res) => {
   const merchant = await getMerchantProfile(req);
   const breakdown = await computeScore(merchant.id);
   await persistScore(merchant.id, breakdown);
-  res.json(breakdown);
+  res.json({ ...breakdown, ...explainScore(breakdown) });
 });
 
 // POST /scoring/signals — registra una señal de comportamiento

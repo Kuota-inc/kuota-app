@@ -136,4 +136,21 @@ describe('Datos reales del perfil', () => {
     assert.equal(r.body.purchases[0].paid_installments, 1);
     assert.equal(r.body.purchases[0].financed_cents, 45000);
   });
+
+  test('detalle del score: cada señal con su aporte, su máximo y cómo mejorarla', async () => {
+    resetRateLimits();
+    const me = await merchant('73300007', 'SALAS PINTO RENATO', '930300007');
+    const r = await call('GET', '/credit/score/me', undefined, me);
+    assert.equal(r.status, 200);
+    assert.equal(r.body.components.length, 8);
+    const sum = r.body.components.reduce((a: number, c: Json) => a + c.points, 0);
+    assert.equal(r.body.total, Math.min(900, 300 + sum), 'el total es la base más lo que aporta cada señal');
+    for (const c of r.body.components) {
+      assert.ok(c.points >= 0 && c.points <= c.max, `${c.key} dentro de su rango`);
+      assert.equal(c.hint === '', c.points >= c.max, `${c.key}: la pista aparece solo si falta puntaje`);
+    }
+    const capt = r.body.components.find((c: Json) => c.key === 'captura_pagos');
+    assert.match(capt.hint, /no son comprobantes/);
+    if (r.body.next_level) assert.equal(r.body.next_level.points_missing, r.body.next_level.min_total - r.body.total);
+  });
 });

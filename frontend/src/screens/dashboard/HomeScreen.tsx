@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { ScoreDetailDialog } from './ScoreDetailDialog';
 import { motion, AnimatePresence, type Variants } from 'framer-motion';
 import { api } from '../../api/client';
 import { AnimatedNumber } from '../../components/AnimatedNumber';
@@ -41,6 +42,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onNavigateTab, onOpenPro
   const toast = useToast();
   const [data, setData] = useState<any>(null);
   const [scoreData, setScoreData] = useState<any>(null);
+  const [showScoreDetail, setShowScoreDetail] = useState(false);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState(false);
   const [paying, setPaying] = useState(false);
@@ -401,8 +403,18 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onNavigateTab, onOpenPro
               ))}
             </div>
           )}
+          {Array.isArray(scoreData.components) && (
+            <button
+              type="button"
+              onClick={() => setShowScoreDetail(true)}
+              className="w-full pt-1 text-[11px] font-bold text-[#1a3bb0] text-center cursor-pointer"
+            >
+              Ver detalle y cómo subirlo
+            </button>
+          )}
         </motion.div>
       )}
+      {showScoreDetail && scoreData && <ScoreDetailDialog score={scoreData} onClose={() => setShowScoreDetail(false)} />}
 
       {/* Beneficios: solo con promociones reales cargadas */}
       {data?.promotions?.length > 0 && (
