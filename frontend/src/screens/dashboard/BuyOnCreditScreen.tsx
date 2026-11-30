@@ -11,6 +11,7 @@ import {
   Search, Star, ChevronRight, Package, ArrowRight, Check, QrCode, ScanLine
 } from 'lucide-react';
 import { useToast } from '../../components/toast-context';
+import { InstallmentSimulatorDialog } from './InstallmentSimulatorDialog';
 
 interface BuyOnCreditScreenProps {
   onBack: () => void;
@@ -32,6 +33,7 @@ export const BuyOnCreditScreen: React.FC<BuyOnCreditScreenProps> = ({ onBack }) 
   const [selectedProvider, setSelectedProvider] = useState<any>(null);
   const [amountInput, setAmountInput] = useState('');
   const [simulation, setSimulation] = useState<any>(null);
+  const [showSimulator, setShowSimulator] = useState(false);
   const [loadingSim, setLoadingSim] = useState(false);
   const [creating, setCreating] = useState(false);
   const [paying, setPaying] = useState<boolean>(false);
@@ -726,7 +728,7 @@ export const BuyOnCreditScreen: React.FC<BuyOnCreditScreenProps> = ({ onBack }) 
           <div>
             <h2 className="text-base font-black text-[#0b2545]">¡Tu línea está lista!</h2>
             <p className="text-xs text-[#4a5f7e] mt-1">
-              Escanea el QR de tu proveedor para comprar al crédito: 50% ahora y el resto en 3 cuotas.
+              Escanea el QR de tu proveedor para comprar al crédito: pagas una parte ahora y el resto en 3 cuotas.
               Solo puedes tener 1 compra activa a la vez.
             </p>
           </div>
@@ -738,8 +740,16 @@ export const BuyOnCreditScreen: React.FC<BuyOnCreditScreenProps> = ({ onBack }) 
             <QrCode size={16} />
             <span>Escanear QR del proveedor</span>
           </button>
+          <button
+            type="button"
+            onClick={() => setShowSimulator(true)}
+            className="w-full py-3 bg-white border border-[#c5c5d6] text-[#0b2545] rounded-2xl text-sm font-black transition cursor-pointer"
+          >
+            Simular una compra
+          </button>
         </div>
       )}
+      {showSimulator && <InstallmentSimulatorDialog onClose={() => setShowSimulator(false)} />}
     </div>
   );
 };

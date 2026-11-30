@@ -275,3 +275,37 @@ describe('Datos reales del perfil', () => {
     assert.ok('error' in limaRangeToUtc('2026-03-01', '2026-06-30'));
   });
 });
+
+describe('Simulador de cuotas', () => {
+  test('usa el nivel real del comercio (la misma cuota inicial que se cobrará) y sin sesión el nivel inicial', async () => {
+    resetRateLimits();
+    const me = await merchant('73300080', 'SALAS PINTO RENATO', '930300080');
+    const body = { purchase_cents: 30000, installments: 3 };
+
+    const anonymous = await call('POST', '/credit/simulations', body);
+    assert.equal(anonymous.body.level, 1);
+    assert.equal(anonymous.body.down_payment_pct, 50);
+
+    const initial = await call('POST', '/credit/simulations', body, me);
+    assert.equal(initial.body.level, 1);
+
+    await db.prepare('UPDATE credit_lines SET level = 3 WHERE merchant_id = ?').run(me['X-Merchant-Id']);
+    const lvl3 = await call('POST', '/credit/simulations', body, me);
+    assert.equal(lvl3.body.level, 3);
+    assert.equal(lvl3.body.down_payment_pct, 30);
+    assert.equal(lvl3.body.down_payment_cents, 9000);
+    assert.equal(lvl3.body.financed_cents, 21000);
+    assert.equal(lvl3.body.schedule.length, 3);
+    assert.equal(lvl3.body.schedule.reduce((a: number, s: { amount_cents: number }) => a + s.amount_cents, 0), lvl3.body.total_repayment_cents);
+
+    // Un nivel explícito sigue mandando, y uno inválido se rechaza.
+    assert.equal((await call('POST', '/credit/simulations', { ...body, level: 5 }, me)).body.down_payment_pct, 10);
+    assert.equal((await call('POST', '/credit/simulations', { ...body, level: 9 }, me)).status, 422);
+
+    // La compra real cobra la misma cuota inicial que mostró el simulador.
+    const buy = await call('POST', '/credit/purchases', { provider_id: 'prov_donlucho', total_cents: 30000, installments: 3, pin: PIN, idempotency_key: 'idem_sim_lvl3' }, me);
+    assert.equal(buy.status, 201, JSON.stringify(buy.body));
+    const active = (await call('GET', '/credit/purchases/active', undefined, me)).body;
+    assert.equal(active.down_payment_cents, lvl3.body.down_payment_cents);
+  });
+});

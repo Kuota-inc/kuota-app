@@ -264,6 +264,21 @@ export interface SalesReport {
   by_day: Array<{ day: string; count: number; total_cents: number }>;
 }
 
+export interface PlanSimulation {
+  purchase_cents: number;
+  level: number;
+  down_payment_pct: number;
+  down_payment_cents: number;
+  financed_cents: number;
+  installments_count: number;
+  installment_cents: number;
+  interest_cents: number;
+  total_repayment_cents: number;
+  tea_pct: number | null;
+  tcea_pct: number | null;
+  schedule: { number: number; due_date: string; amount_cents: number }[];
+}
+
 export interface CalendarInstallment {
   id: string;
   number: number;
@@ -428,7 +443,7 @@ export const api = {
     apiRequest<{ today: string; installments: CalendarInstallment[] }>('/credit/installments/calendar'),
   getInstallmentHistory: () => apiRequest<{ installments: PaidInstallment[] }>('/credit/installments/history'),
   simulatePlan: (purchase_cents: number, installments: number = 3) =>
-    apiRequest('/credit/simulations', {
+    apiRequest<PlanSimulation>('/credit/simulations', {
       method: 'POST',
       body: JSON.stringify({ purchase_cents, installments })
     }),

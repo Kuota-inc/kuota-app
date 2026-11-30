@@ -124,7 +124,22 @@ creditRouter.get('/levels', async (req, res) => {
 
 // PRD 07: Simulador de cuotas
 creditRouter.post('/simulations', async (req, res) => {
-  const { purchase_cents, installments = 3, level = 1 } = req.body ?? {};
+  const { purchase_cents, installments = 3 } = req.body ?? {};
+  let level = req.body?.level;
+  if (level === undefined) {
+    // Sin nivel explícito se simula con el nivel real del comercio (el mismo que usará la compra);
+    // sin comercio identificable se muestra el nivel inicial.
+    level = 1;
+    if (headerString(req, 'x-merchant-id')) {
+      try {
+        const merchant = await getMerchantProfile(req);
+        const line = (await db.prepare('SELECT level FROM credit_lines WHERE merchant_id = ?').get(merchant.id)) as { level: number | null } | undefined;
+        if (line?.level) level = line.level;
+      } catch {
+        /* la simulación es informativa: sin sesión válida se usa el nivel inicial */
+      }
+    }
+  }
 
   if (!Number.isInteger(purchase_cents) || purchase_cents <= 0 || purchase_cents > MAX_PURCHASE_CENTS) {
     return res.status(422).json({ error: { code: 'AMOUNT_INVALID', message: 'Ingresa un monto de compra válido.' } });
@@ -163,6 +178,7 @@ creditRouter.post('/simulations', async (req, res) => {
     purchase_cents,
     down_payment_cents: downPaymentCents,
     down_payment_pct: downPaymentPct,
+    level,
     financed_cents: financedCents,
     installments_count: installments,
     installment_cents: installmentCents,
