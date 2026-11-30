@@ -8,6 +8,7 @@ import { PLANS, planOf, withIgv } from '../security/pricing.js';
 import { RUC_IN_REVIEW, RUC_NOT_YOURS, rucOwnership } from '../security/rucOwnership.js';
 import { getMerchantProfile } from '../security/merchantContext.js';
 import { audit } from '../security/audit.js';
+import { MAX_NAME_LENGTH, MAX_PRICE_CENTS, MAX_PRODUCTS, MAX_CSV_CHARS, parseCatalogCsv } from '../services/productCatalog.js';
 import { computeScore } from '../services/scoring.service.js';
 import { rateLimit } from '../security/guards.js';
 import { clientIp } from '../security/http.js';
@@ -333,6 +334,11 @@ merchantRouter.get('/welcome-summary', async (req, res) => {
 });
 
 // PRD 03: CRUD de Productos
+const productCount = async (merchantId: string) =>
+  Number(((await db.prepare('SELECT count(*) AS n FROM products WHERE merchant_id = ? AND deleted_at IS NULL').get(merchantId)) as any).n);
+const limitError = (res: any) =>
+  res.status(409).json({ error: { code: 'PRODUCT_LIMIT_REACHED', message: `Tu catálogo admite hasta ${MAX_PRODUCTS} productos.` } });
+
 merchantRouter.get('/products', async (req, res) => {
   const merchant = await getMerchantProfile(req);
   const products = await db.prepare(`
@@ -345,22 +351,55 @@ merchantRouter.get('/products', async (req, res) => {
 
 merchantRouter.post('/products', async (req, res) => {
   const merchant = await getMerchantProfile(req);
-  const { name, price_cents, is_frequent } = req.body;
+  const { name, price_cents, is_frequent } = req.body ?? {};
 
-  if (!name || name.trim().length < 2) {
+  if (typeof name !== 'string' || name.trim().length < 2 || name.trim().length > MAX_NAME_LENGTH) {
     return res.status(422).json({ error: { code: 'PRODUCT_NAME_REQUIRED', message: 'Escribe el nombre del producto.' } });
   }
-  if (!price_cents || price_cents <= 0) {
+  if (!Number.isInteger(price_cents) || price_cents <= 0 || price_cents > MAX_PRICE_CENTS) {
     return res.status(422).json({ error: { code: 'PRODUCT_PRICE_INVALID', message: 'Ingresa un precio mayor a S/ 0.' } });
   }
+  if ((await productCount(merchant.id)) >= MAX_PRODUCTS) return limitError(res);
 
   const id = 'prod_' + uuidv4().substring(0, 10);
   await db.prepare(`
     INSERT INTO products (id, merchant_id, name, price_cents, is_frequent, sort_order)
     VALUES (?, ?, ?, ?, ?, (SELECT coalesce(max(sort_order), 0) + 1 FROM products WHERE merchant_id = ?))
-  `).run(id, merchant.id, name.trim(), Math.round(price_cents), is_frequent ? 1 : 0, merchant.id);
+  `).run(id, merchant.id, name.trim(), price_cents, is_frequent ? 1 : 0, merchant.id);
 
-  res.status(201).json({ id, name, price_cents, is_frequent });
+  res.status(201).json({ id, name: name.trim(), price_cents, is_frequent: !!is_frequent });
+});
+
+// Importación masiva: el cliente solo manda el texto; el servidor valida y decide qué entra.
+merchantRouter.post('/products/import', async (req, res) => {
+  const merchant = await getMerchantProfile(req);
+  const csv = req.body?.csv;
+  if (typeof csv !== 'string' || !csv.trim()) {
+    return res.status(422).json({ error: { code: 'CSV_REQUIRED', message: 'Elige un archivo con tus productos.' } });
+  }
+  if (csv.length > MAX_CSV_CHARS) {
+    return res.status(413).json({ error: { code: 'CSV_TOO_LARGE', message: 'El archivo es demasiado grande. Divídelo en partes.' } });
+  }
+  const parsed = parseCatalogCsv(csv);
+  const rows = (await db.prepare('SELECT name FROM products WHERE merchant_id = ? AND deleted_at IS NULL').all(merchant.id)) as any[];
+  const existing = new Set(rows.map((r) => String(r.name).trim().toLowerCase()));
+  const room = Math.max(0, MAX_PRODUCTS - rows.length);
+  const toInsert: typeof parsed.products = [];
+  const skipped = [...parsed.skipped];
+  for (const p of parsed.products) {
+    if (existing.has(p.name.toLowerCase())) skipped.push({ line: 0, reason: `«${p.name}» ya está en tu catálogo.` });
+    else if (toInsert.length >= room) skipped.push({ line: 0, reason: `«${p.name}»: tu catálogo admite hasta ${MAX_PRODUCTS} productos.` });
+    else toInsert.push(p);
+  }
+  await db.transaction(async () => {
+    for (const p of toInsert) {
+      await db.prepare(`
+        INSERT INTO products (id, merchant_id, name, price_cents, is_frequent, sort_order)
+        VALUES (?, ?, ?, ?, 0, (SELECT coalesce(max(sort_order), 0) + 1 FROM products WHERE merchant_id = ?))
+      `).run('prod_' + uuidv4().substring(0, 10), merchant.id, p.name, p.price_cents, merchant.id);
+    }
+  })();
+  res.status(toInsert.length ? 201 : 200).json({ imported: toInsert.length, skipped, total: rows.length + toInsert.length, limit: MAX_PRODUCTS });
 });
 
 // PRD 06: Ventas de mi negocio

@@ -1,3 +1,4 @@
+import { MAX_PRODUCTS } from '../services/productCatalog.js';
 import { Router } from 'express';
 import { v4 as uuidv4 } from 'uuid';
 import { db } from '../db/database.js';
@@ -522,6 +523,10 @@ onboardingRouter.put('/sessions/:id/products', async (req, res) => {
 
   if (!Array.isArray(products)) {
     return res.status(422).json({ error: { code: 'INVALID_PAYLOAD', message: 'La lista de productos es requerida.' } });
+  }
+
+  if (products.length > MAX_PRODUCTS) {
+    return res.status(422).json({ error: { code: 'PRODUCT_LIMIT_REACHED', message: `Puedes registrar hasta ${MAX_PRODUCTS} productos.` } });
   }
 
   // Soft-delete previous products for this session

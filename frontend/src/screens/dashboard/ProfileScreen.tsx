@@ -111,6 +111,9 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({ onBack, onLogout }
 
   const listenerLabel = { ACTIVE: 'Activo', OFF: 'Inactivo', NO_PERMISSION: 'Sin permiso', UNSUPPORTED: 'No disponible' }[listenerState];
   const [catalogProducts, setCatalogProducts] = useState<any[] | null>(null);
+  const [importState, setImportState] = useState<
+    { kind: 'idle' } | { kind: 'busy' } | { kind: 'done'; imported: number; skipped: string[] } | { kind: 'error'; message: string }
+  >({ kind: 'idle' });
   const [history, setHistory] = useState<PaidInstallment[] | 'error' | null>(null);
   const [purchases, setPurchases] = useState<CreditPurchaseSummary[] | 'error' | null>(null);
   const [monthly, setMonthly] = useState<SalesMonthly | 'error' | null>(null);
@@ -925,7 +928,10 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({ onBack, onLogout }
               {activeModal === 'modal-productos' && (
                 <div className="space-y-4">
                   <div className="flex items-center justify-between">
-                    <h4 className="text-base font-black text-[#151c27]">Catálogo de Productos</h4>
+                    <h4 className="text-base font-black text-[#151c27]">
+                      Catálogo de Productos
+                      {catalogProducts !== null && <span className="ml-2 text-xs font-bold text-[#4a5f7e]">{catalogProducts.length}/50</span>}
+                    </h4>
                     <button
                       onClick={closeModal}
                       className="w-7 h-7 rounded-full bg-[#eff3ff] flex items-center justify-center text-[#4a5f7e]"
@@ -946,6 +952,42 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({ onBack, onLogout }
                         <span className="text-xs font-black text-[#00248b]">S/ {(p.price_cents / 100).toFixed(2)}</span>
                       </div>
                     ))}
+                  </div>
+                  <div className="space-y-2">
+                    <label className={`block w-full h-11 rounded-full border border-[#1a3bb0] text-[#1a3bb0] text-xs font-bold flex items-center justify-center cursor-pointer ${importState.kind === 'busy' ? 'opacity-60 pointer-events-none' : ''}`}>
+                      {importState.kind === 'busy' ? 'Importando…' : 'Importar desde archivo CSV'}
+                      <input
+                        type="file"
+                        accept=".csv,text/csv,text/plain"
+                        className="sr-only"
+                        onChange={async (e) => {
+                          const file = e.target.files?.[0];
+                          e.target.value = '';
+                          if (!file) return;
+                          setImportState({ kind: 'busy' });
+                          try {
+                            const r = await api.importProducts(await file.text());
+                            setImportState({ kind: 'done', imported: r.imported, skipped: r.skipped.map((x) => (x.line ? `Línea ${x.line}: ${x.reason}` : x.reason)) });
+                            setCatalogProducts(null);
+                          } catch (err: any) {
+                            setImportState({ kind: 'error', message: err?.message || 'No pudimos importar el archivo.' });
+                          }
+                        }}
+                      />
+                    </label>
+                    <p className="text-[11px] text-[#4a5f7e] text-center">Una línea por producto: nombre;precio (ej. Pan;1.50). Hasta 50 productos.</p>
+                    {importState.kind === 'error' && <p role="alert" className="text-xs text-[#93000a] text-center">{importState.message}</p>}
+                    {importState.kind === 'done' && (
+                      <div role="status" className="text-xs text-[#151c27] bg-[#eff3ff] rounded-2xl p-3">
+                        <p className="font-bold">{importState.imported === 0 ? 'No se importó ningún producto.' : `Importamos ${importState.imported} producto${importState.imported === 1 ? '' : 's'}.`}</p>
+                        {importState.skipped.length > 0 && (
+                          <ul className="mt-1 list-disc pl-4 text-[#4a5f7e]">
+                            {importState.skipped.slice(0, 5).map((m) => <li key={m}>{m}</li>)}
+                            {importState.skipped.length > 5 && <li>y {importState.skipped.length - 5} más</li>}
+                          </ul>
+                        )}
+                      </div>
+                    )}
                   </div>
                   <button
                     type="button"

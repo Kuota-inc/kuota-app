@@ -318,6 +318,11 @@ export const api = {
   getPlan: () => apiRequest('/merchants/me/plan'),
   setPlan: (plan: 'BASIC' | 'PRO') => apiRequest('/merchants/me/plan', { method: 'POST', body: JSON.stringify({ plan }) }),
   getProducts: () => apiRequest('/merchants/me/products'),
+  importProducts: (csv: string) =>
+    apiRequest<{ imported: number; skipped: Array<{ line: number; reason: string }>; total: number; limit: number }>(
+      '/merchants/me/products/import',
+      { method: 'POST', body: JSON.stringify({ csv }) }
+    ),
   addProduct: (product: { name: string; price_cents: number; is_frequent?: boolean }) =>
     apiRequest('/merchants/me/products', {
       method: 'POST',
