@@ -291,6 +291,22 @@ export interface CalendarInstallment {
   provider_name: string | null;
 }
 
+export interface CatalogProduct {
+  id: string;
+  name: string;
+  price_cents: number;
+  min_qty: number;
+  status?: 'ACTIVE' | 'PAUSED';
+  variants: { id: string; name: string }[];
+}
+export interface ProductDraft {
+  name: string;
+  price_cents: number;
+  min_qty: number;
+  status: 'ACTIVE' | 'PAUSED';
+  variants: string[];
+}
+
 export interface ProviderFeedItem {
   id: string;
   kind: 'NEW_ORDER' | 'ORDER_SETTLED';
@@ -537,6 +553,13 @@ export const api = {
   getNotificationFeed: () => apiRequest<{ items: NotificationFeedItem[] }>('/merchants/me/notifications/feed'),
   markNotificationsSeen: () =>
     apiRequest<{ unread_count: number }>('/merchants/me/notifications/seen', { method: 'POST' }),
+  getMyProducts: () => apiRequest<{ products: CatalogProduct[]; limit: number }>('/providers/products'),
+  createMyProduct: (p: ProductDraft) => apiRequest<CatalogProduct>('/providers/products', { method: 'POST', body: JSON.stringify(p) }),
+  updateMyProduct: (id: string, p: Partial<ProductDraft>) =>
+    apiRequest<CatalogProduct>(`/providers/products/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify(p) }),
+  deleteMyProduct: (id: string) => apiRequest(`/providers/products/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  getProviderCatalog: (providerId: string) =>
+    apiRequest<{ provider_id: string; name: string; category: string; products: CatalogProduct[] }>(`/providers/${encodeURIComponent(providerId)}/catalog`),
   getProviderNotificationFeed: () => apiRequest<{ items: ProviderFeedItem[]; unread_count: number }>('/providers/notifications/feed'),
   markProviderNotificationsSeen: () => apiRequest<{ unread_count: number }>('/providers/notifications/seen', { method: 'POST' }),
   saveProviderNotifications: (consent: string = 'GRANTED') =>

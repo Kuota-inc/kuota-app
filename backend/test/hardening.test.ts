@@ -494,6 +494,70 @@ describe('Avisos del Proveedor', () => {
   });
 });
 
+describe('Catálogo del Proveedor (Mis productos)', () => {
+  test('crear, editar, pausar y borrar; validaciones; aislamiento entre proveedores; vista del comprador solo con activos', async () => {
+    resetRateLimits();
+    const { db: coreDb } = await import('../src/db/database.js');
+    await coreDb.prepare("INSERT INTO sunat_contribuyentes (ruc, nombre_razon_social, tipo_contribuyente, estado_contribuyente, condicion_domicilio, created_at) VALUES ('20555000121', 'DISTRIBUIDORA NORTE S.A.C.', 'SOCIEDAD ANONIMA CERRADA', 'ACTIVO', 'HABIDO', utc_now_text()) ON CONFLICT (ruc) DO NOTHING").run();
+    const sid = 'ses_provider_cat_' + Date.now();
+    const conf = await call('POST', '/businesses/confirm', { session_id: sid, ruc: '20555000121', legal_rep_dni: '47891234', whatsapp: '984000666' });
+    assert.equal(conf.status, 201, JSON.stringify(conf.body));
+    assert.equal((await call('POST', `/onboarding/sessions/${sid}/security-pin`, { pin: '739164' })).status, 200);
+    const mine = { 'X-Provider-Id': conf.body.provider_id, 'X-Provider-Token': conf.body.provider_token };
+
+    assert.equal((await call('GET', '/providers/products')).status, 401, 'sin sesión de proveedor no se ve ni se edita');
+    assert.deepEqual((await call('GET', '/providers/products', undefined, mine)).body.products, []);
+
+    // Validaciones.
+    for (const bad of [{}, { name: '', price_cents: 100 }, { name: 'Arroz', price_cents: 12.5 }, { name: 'Arroz', price_cents: 0 }, { name: 'Arroz', price_cents: 100, min_qty: 0 }, { name: 'Arroz', price_cents: 100, variants: ['A', 'a'] }, { name: 'Arroz', price_cents: 100, status: 'BORRADO' }]) {
+      assert.equal((await call('POST', '/providers/products', bad, mine)).status, 422, JSON.stringify(bad));
+    }
+
+    const created = await call('POST', '/providers/products', { name: '  Arroz   costeño 50 kg ', price_cents: 18500, min_qty: 10, variants: ['Extra', 'Superior'] }, mine);
+    assert.equal(created.status, 201, JSON.stringify(created.body));
+    assert.equal(created.body.name, 'Arroz costeño 50 kg');
+    assert.equal(created.body.status, 'ACTIVE');
+    assert.deepEqual(created.body.variants.map((v: { name: string }) => v.name), ['Extra', 'Superior']);
+    const pid = created.body.id as string;
+    const paused = await call('POST', '/providers/products', { name: 'Azúcar 50 kg', price_cents: 21000, status: 'PAUSED' }, mine);
+    assert.equal(paused.status, 201);
+
+    // Editar: parcial, sin tocar lo demás; reemplazar variantes.
+    const edited = await call('PATCH', `/providers/products/${pid}`, { price_cents: 19000, variants: ['Extra'] }, mine);
+    assert.equal(edited.status, 200);
+    assert.equal(edited.body.price_cents, 19000);
+    assert.equal(edited.body.min_qty, 10);
+    assert.equal(edited.body.variants.length, 1);
+    assert.equal((await call('PATCH', `/providers/products/${pid}`, { price_cents: -5 }, mine)).status, 422);
+
+    // Vista del comprador: solo activos, sin estado ni datos fiscales.
+    const buyer = await register('930000063', '73000063', '739164');
+    const view = await call('GET', `/providers/${conf.body.provider_id}/catalog`, undefined, { 'X-Merchant-Id': buyer.merchantId });
+    assert.equal(view.status, 200, JSON.stringify(view.body));
+    assert.deepEqual(view.body.products.map((p: { name: string }) => p.name), ['Arroz costeño 50 kg']);
+    assert.ok(!JSON.stringify(view.body).includes('20555000121'), 'sin RUC');
+    assert.equal((await call('PATCH', `/providers/products/${pid}`, { status: 'PAUSED' }, mine)).status, 200);
+    assert.deepEqual((await call('GET', `/providers/${conf.body.provider_id}/catalog`, undefined, { 'X-Merchant-Id': buyer.merchantId })).body.products, []);
+    assert.equal((await call('GET', '/providers/prov_no_existe/catalog', undefined, { 'X-Merchant-Id': buyer.merchantId })).status, 404);
+
+    // Otro proveedor no ve ni toca estos productos.
+    await coreDb.prepare("INSERT INTO sunat_contribuyentes (ruc, nombre_razon_social, tipo_contribuyente, estado_contribuyente, condicion_domicilio, created_at) VALUES ('20555000122', 'ABARROTES SUR S.A.C.', 'SOCIEDAD ANONIMA CERRADA', 'ACTIVO', 'HABIDO', utc_now_text()) ON CONFLICT (ruc) DO NOTHING").run();
+    const sid2 = 'ses_provider_cat2_' + Date.now();
+    const conf2 = await call('POST', '/businesses/confirm', { session_id: sid2, ruc: '20555000122', legal_rep_dni: '47891234', whatsapp: '984000777' });
+    assert.equal(conf2.status, 201, JSON.stringify(conf2.body));
+    assert.equal((await call('POST', `/onboarding/sessions/${sid2}/security-pin`, { pin: '739164' })).status, 200);
+    const other = { 'X-Provider-Id': conf2.body.provider_id, 'X-Provider-Token': conf2.body.provider_token };
+    assert.deepEqual((await call('GET', '/providers/products', undefined, other)).body.products, []);
+    assert.equal((await call('PATCH', `/providers/products/${pid}`, { name: 'Robado' }, other)).status, 404);
+    assert.equal((await call('DELETE', `/providers/products/${pid}`, undefined, other)).status, 404);
+
+    // Borrar es lógico y deja de aparecer.
+    assert.equal((await call('DELETE', `/providers/products/${pid}`, undefined, mine)).status, 204);
+    assert.equal((await call('DELETE', `/providers/products/${pid}`, undefined, mine)).status, 404);
+    assert.deepEqual((await call('GET', '/providers/products', undefined, mine)).body.products.map((p: { name: string }) => p.name), ['Azúcar 50 kg']);
+  });
+});
+
 describe('PRD BUG-01 y BUG-02: acceso', () => {
   test('BUG-01: un proveedor crea su PIN con el id de sesión del celular, inicia sesión y ve su panel', async () => {
     resetRateLimits();

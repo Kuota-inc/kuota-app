@@ -4,11 +4,13 @@ import { db } from '../db/database.js';
 import { paymentsDb } from '../db/client.js';
 import { sunatService } from '../services/sunat.service.js';
 import { markProviderSeen, providerFeed } from '../services/providerNotifications.js';
+import { MAX_PROVIDER_PRODUCTS, createProduct, deleteProduct, getProduct, listProducts, parseProduct, updateProduct, type ProductInput } from '../services/providerCatalog.js';
 import { docError, isValidDoc, normalizeDoc, parseDocType } from '../security/identityDoc.js';
 import { startVerification } from '../services/kyc.service.js';
 import { diditEnabled } from '../integrations/didit.js';
 import crypto from 'node:crypto';
 import type { Request, Response } from 'express';
+import { getMerchantProfile } from '../security/merchantContext.js';
 import { config } from '../security/config.js';
 import { audit } from '../security/audit.js';
 import { merchantTokenRequired, verifyIdentityToken } from '../security/auth.js';
@@ -643,6 +645,58 @@ providerRouter.post('/notifications/seen', async (req, res) => {
   if (!id) return res.status(401).json({ error: { code: 'PROVIDER_AUTH_REQUIRED', message: 'Inicia sesión para continuar.' } });
   await markProviderSeen(id);
   res.json({ unread_count: 0 });
+});
+
+// «Mis productos» del Proveedor.
+async function productsAuth(req: Request, res: Response): Promise<string | undefined> {
+  const id = await authProvider(req, res);
+  if (id === undefined) return undefined;
+  if (!id) { res.status(401).json({ error: { code: 'PROVIDER_AUTH_REQUIRED', message: 'Inicia sesión para continuar.' } }); return undefined; }
+  return id;
+}
+
+providerRouter.get('/products', async (req, res) => {
+  const id = await productsAuth(req, res);
+  if (!id) return;
+  res.json({ products: await listProducts(id), limit: MAX_PROVIDER_PRODUCTS });
+});
+
+providerRouter.post('/products', async (req, res) => {
+  const id = await productsAuth(req, res);
+  if (!id) return;
+  const parsed = parseProduct(req.body, false);
+  if (!parsed.ok) return res.status(422).json({ error: { code: 'PRODUCT_INVALID', message: parsed.message } });
+  const created = await createProduct(id, parsed.value as ProductInput);
+  if (!created) return res.status(422).json({ error: { code: 'PRODUCT_LIMIT', message: `Puedes tener hasta ${MAX_PROVIDER_PRODUCTS} productos.` } });
+  res.status(201).json(created);
+});
+
+providerRouter.patch('/products/:productId', async (req, res) => {
+  const id = await productsAuth(req, res);
+  if (!id) return;
+  const parsed = parseProduct(req.body, true);
+  if (!parsed.ok) return res.status(422).json({ error: { code: 'PRODUCT_INVALID', message: parsed.message } });
+  const updated = await updateProduct(id, req.params.productId, parsed.value);
+  if (!updated) return res.status(404).json({ error: { code: 'PRODUCT_NOT_FOUND', message: 'Producto no encontrado.' } });
+  res.json(updated);
+});
+
+providerRouter.delete('/products/:productId', async (req, res) => {
+  const id = await productsAuth(req, res);
+  if (!id) return;
+  if (!(await deleteProduct(id, req.params.productId))) return res.status(404).json({ error: { code: 'PRODUCT_NOT_FOUND', message: 'Producto no encontrado.' } });
+  res.status(204).end();
+});
+
+const catalogLimiter = rateLimit({ name: 'provider-catalog', windowMs: 60_000, max: 60, key: (req) => clientIp(req) });
+
+// Lo que un comercio ve de un proveedor antes de comprarle: solo productos activos, sin datos fiscales ni de contacto.
+providerRouter.get('/:providerId/catalog', catalogLimiter, async (req, res) => {
+  await getMerchantProfile(req); // exige un comercio identificado
+  const prov = (await db.prepare("SELECT id, legal_name, category FROM provider_profiles WHERE id = ? AND kyc_status IN ('APPROVED', 'IN_REVIEW')").get(req.params.providerId)) as { id: string; legal_name: string | null; category: string | null } | undefined;
+  if (!prov) return res.status(404).json({ error: { code: 'PROVIDER_NOT_FOUND', message: 'Proveedor no encontrado.' } });
+  const products = (await listProducts(prov.id, true)).map(({ status: _status, ...p }) => p);
+  res.json({ provider_id: prov.id, name: prov.legal_name || 'Proveedor Kuota', category: prov.category || 'General', products });
 });
 
 // PRD 16: Cálculo del ahorro del 71%

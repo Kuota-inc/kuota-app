@@ -12,6 +12,7 @@ import {
 } from 'lucide-react';
 import { useToast } from '../../components/toast-context';
 import { InstallmentSimulatorDialog } from './InstallmentSimulatorDialog';
+import { ProviderCatalogSheet } from './ProviderCatalogSheet';
 
 interface BuyOnCreditScreenProps {
   onBack: () => void;
@@ -34,6 +35,7 @@ export const BuyOnCreditScreen: React.FC<BuyOnCreditScreenProps> = ({ onBack }) 
   const [amountInput, setAmountInput] = useState('');
   const [simulation, setSimulation] = useState<any>(null);
   const [showSimulator, setShowSimulator] = useState(false);
+  const [showCatalog, setShowCatalog] = useState(false);
   const [loadingSim, setLoadingSim] = useState(false);
   const [creating, setCreating] = useState(false);
   const [paying, setPaying] = useState<boolean>(false);
@@ -365,7 +367,9 @@ export const BuyOnCreditScreen: React.FC<BuyOnCreditScreenProps> = ({ onBack }) 
           </div>
           <span className="text-base font-black text-[#0b2545]">{selectedProvider.name}</span>
           <span className="text-[10px] text-[#4a5f7e] mt-0.5">{selectedProvider.zone}</span>
+          <button type="button" onClick={() => setShowCatalog(true)} className="mt-2 text-xs font-bold text-[#1a3bb0] underline cursor-pointer">Ver sus productos</button>
         </div>
+        {showCatalog && <ProviderCatalogSheet providerId={selectedProvider.id} providerName={selectedProvider.name} onClose={() => setShowCatalog(false)} />}
 
         {/* Big amount center */}
         <div className="flex flex-col items-center px-4 py-4">

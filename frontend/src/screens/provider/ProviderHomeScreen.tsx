@@ -8,6 +8,7 @@ import { useDialog } from '../../hooks/useDialog';
 import { VenderSheet } from '../../components/VenderSheet';
 import { Avatar } from '../../components/Avatar';
 import { ProviderFeedSheet } from './ProviderFeedSheet';
+import { ProviderProductsDialog } from './ProviderProductsDialog';
 import { PhotoSourceSheet } from '../../components/PhotoSourceSheet';
 import { photoToAvatar } from '../../utils/image';
 import { biometricPinAvailable, pinFromBiometric } from '../../services/biometricPin';
@@ -98,6 +99,7 @@ export const ProviderHomeScreen: React.FC<{ onLogout: () => void; onSell: () => 
   const [error, setError] = useState<string | null>(null);
   const [orders, setOrders] = useState<Order[] | null>(null);
   const [feedOpen, setFeedOpen] = useState(false);
+  const [productsOpen, setProductsOpen] = useState(false);
   const [unreadFeed, setUnreadFeed] = useState(0);
   // Cuántos avisos nuevos hay (si falla, no se muestra contador; la hoja igual avisa del error al abrirla).
   useEffect(() => {
@@ -467,6 +469,7 @@ export const ProviderHomeScreen: React.FC<{ onLogout: () => void; onSell: () => 
         <button type="button" onClick={() => setTab('cuenta')} aria-label="Mi cuenta"
           className="w-10 h-10 rounded-full bg-[#00248b] text-white flex items-center justify-center cursor-pointer shrink-0 overflow-hidden">{profile?.avatar_url ? <Avatar url={profile.avatar_url} name={name} size={40} /> : <User size={18} aria-hidden="true" />}</button>
       </header>
+      {productsOpen && <ProviderProductsDialog onClose={() => setProductsOpen(false)} />}
       {feedOpen && <ProviderFeedSheet onClose={() => setFeedOpen(false)} onSeen={() => setUnreadFeed(0)} />}
 
       <div className="flex-1 overflow-y-auto px-4.5 pb-4 space-y-3">
@@ -770,6 +773,10 @@ export const ProviderHomeScreen: React.FC<{ onLogout: () => void; onSell: () => 
 
         {tab === 'perfil' && (
           <>
+            <button type="button" onClick={() => setProductsOpen(true)} className="w-full p-3.5 bg-white rounded-2xl border border-[#e1e8f8] text-left text-sm font-bold text-[#0b2545] flex items-center justify-between cursor-pointer">
+              <span>Mis productos</span>
+              <ChevronRight size={16} aria-hidden="true" className="text-[#4a5f7e]" />
+            </button>
             <Card title="Foto de perfil">
               <div className="flex items-center gap-3.5">
                 <Avatar url={profile?.avatar_url} name={name} size={64} />
