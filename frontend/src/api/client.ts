@@ -319,6 +319,19 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ amount_cents, concept, source: 'MANUAL' })
     }),
+  /** Avisos de Yape/Plin detectados por el listener. Idempotente por client_id; siempre ventas declaradas. */
+  ingestSales: (events: Array<{
+    client_id: string;
+    source: 'YAPE' | 'PLIN';
+    amount_cents: number;
+    payer_name: string | null;
+    operation_ref: string | null;
+    device_ts: string;
+  }>) =>
+    apiRequest<{ results: Array<{ client_id: string; status: 'CREATED' | 'DUPLICATE' | 'REJECTED'; sale_id?: string | null; reason?: string }>; created: number }>(
+      '/merchants/me/sales/ingest',
+      { method: 'POST', body: JSON.stringify({ events }) }
+    ),
   simulateOcr: (data?: { amount_cents?: number; concept?: string; operation_ref?: string; source?: string }) =>
     apiRequest('/merchants/me/sales/ocr', {
       method: 'POST',

@@ -5,7 +5,7 @@ export interface KuotaNotificationsPlugin {
   openSettings(): Promise<void>;
   addListener(
     event: 'notificationCaptured',
-    handler: (data: { appPackage: string; title: string; text: string; amountCents: number }) => void
+    handler: (data: { appPackage: string; title: string; text: string; amountCents: number; postTime?: number }) => void
   ): Promise<{ remove: () => void }>;
 }
 

@@ -6,17 +6,53 @@
 // Cada notificación de pago reconocida registra una venta DECLARADA (no verificada) en la cuenta:
 // una notificación no es un comprobante, así que no suma como venta verificada.
 import { Capacitor } from '@capacitor/core';
-import { api } from '../api/client';
+import { ApiError, api } from '../api/client';
 import { KuotaNotifications } from '../plugins/kuotaNotifications';
+import { parsePaymentNotification, noticeClientId } from './paymentNotification';
+import { createSalesQueue, type QueuedSale } from './salesQueue';
 import { isListenerPreferred, onSettingsChange, setListenerPreferred } from './appSettings';
 
 export type ListenerStatus = 'UNSUPPORTED' | 'NO_PERMISSION' | 'OFF' | 'ACTIVE';
 
 let granted = false;
 let handle: { remove: () => void } | null = null;
-let onCaptured: ((info: { amountCents: number; source: 'YAPE' | 'PLIN' }) => void) | null = null;
+let onCaptured: ((info: { count: number }) => void) | null = null;
 const subscribers = new Set<() => void>();
-const SEEN_KEY = 'kuota.listener.seen';
+
+
+// Cola en el teléfono: si no hay red o sesión, el aviso espera y se reenvía solo. La deduplicación real la hace el
+// servidor por client_id (estable por aviso), no el teléfono.
+const queue = createSalesQueue({
+  storage: {
+    getItem: (k) => {
+      try { return localStorage.getItem(k); } catch { return null; }
+    },
+    setItem: (k, v) => {
+      try { localStorage.setItem(k, v); } catch { /* sin almacenamiento: se reintenta con lo que haya en memoria */ }
+    }
+  },
+  send: async (batch: Omit<QueuedSale, 'queued_at' | 'attempts'>[]) => {
+    try {
+      const res = await api.ingestSales(
+        batch.map(({ client_id, source, amount_cents, payer_name, operation_ref, device_ts }) => ({
+          client_id, source, amount_cents, payer_name, operation_ref, device_ts
+        }))
+      );
+      return res.results;
+    } catch (e) {
+      // 4xx de formato (no 401/408/429): el lote nunca va a ser válido, se descarta para no atascar la cola.
+      if (e instanceof ApiError && e.status >= 400 && e.status < 500 && ![401, 403, 408, 429].includes(e.status)) {
+        throw Object.assign(e, { retry: false });
+      }
+      throw e;
+    }
+  }
+});
+
+async function flushQueue() {
+  const report = await queue.flush().catch(() => null);
+  if (report && report.created > 0) onCaptured?.({ count: report.created });
+}
 
 const emit = () => subscribers.forEach((fn) => fn());
 export const onListenerChange = (fn: () => void) => {
@@ -35,18 +71,6 @@ export function listenerStatus(): ListenerStatus {
   return isListenerPreferred() ? 'ACTIVE' : 'OFF';
 }
 
-function seenBefore(key: string): boolean {
-  try {
-    const list: string[] = JSON.parse(localStorage.getItem(SEEN_KEY) ?? '[]');
-    if (list.includes(key)) return true;
-    list.push(key);
-    localStorage.setItem(SEEN_KEY, JSON.stringify(list.slice(-100)));
-  } catch {
-    /* sin almacenamiento: se registra igual */
-  }
-  return false;
-}
-
 function detach() {
   handle?.remove();
   handle = null;
@@ -55,24 +79,34 @@ function detach() {
 async function attach() {
   if (handle) return;
   handle = await KuotaNotifications.addListener('notificationCaptured', (data) => {
-    if (!isListenerPreferred() || !data.amountCents || data.amountCents <= 0) return;
-    // Android repite una notificación al actualizarla: se ignora la misma en el mismo minuto.
-    const minute = Math.floor(Date.now() / 60_000);
-    const key = `${data.appPackage}|${data.amountCents}|${(data.text ?? '').slice(0, 40)}|${minute}`;
-    if (seenBefore(key)) return;
-    const source: 'YAPE' | 'PLIN' = /yape/i.test(data.appPackage ?? '') ? 'YAPE' : 'PLIN';
-    api
-      .simulateOcr({
-        amount_cents: data.amountCents,
-        source,
-        concept: `Abono ${source === 'YAPE' ? 'Yape' : 'Plin'} detectado${data.title ? ` · ${data.title}`.slice(0, 60) : ''}`,
-        operation_ref: `NTF-${Date.now().toString(36).toUpperCase()}`
-      })
-      .then(() => onCaptured?.({ amountCents: data.amountCents, source }))
-      .catch(() => {
-        /* sin sesión o sin red: la venta se puede registrar a mano */
-      });
+    if (!isListenerPreferred()) return;
+    const parsed = parsePaymentNotification({ appPackage: data.appPackage, title: data.title, text: data.text });
+    // Solo abonos recibidos. Egresos (Yapeaste, pagaste…) y avisos ambiguos no son ventas: se ignoran.
+    if (parsed.kind !== 'INCOMING' || parsed.amountCents <= 0) return;
+    const postTime = data.postTime && data.postTime > 0 ? data.postTime : Date.now();
+    queue.enqueue({
+      client_id: noticeClientId(data.appPackage ?? '', postTime, data.title ?? '', data.text ?? ''),
+      source: parsed.source,
+      amount_cents: parsed.amountCents,
+      payer_name: parsed.payerName,
+      operation_ref: parsed.operationRef,
+      app_package: data.appPackage ?? null,
+      device_ts: new Date(postTime).toISOString()
+    });
+    void flushQueue();
   });
+  startFlushTriggers();
+}
+
+let triggersOn = false;
+function startFlushTriggers() {
+  if (triggersOn || typeof window === 'undefined') return;
+  triggersOn = true;
+  window.addEventListener('online', () => void flushQueue());
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') void flushQueue();
+  });
+  setInterval(() => void flushQueue(), 60_000);
 }
 
 /** Vuelve a leer el permiso del sistema y ajusta la suscripción. Llamar al abrir y al volver a la app. */
@@ -83,8 +117,10 @@ export async function refreshListener(): Promise<ListenerStatus> {
   } catch {
     granted = false;
   }
-  if (granted && isListenerPreferred()) await attach();
-  else detach();
+  if (granted && isListenerPreferred()) {
+    await attach();
+    void flushQueue();
+  } else detach();
   emit();
   return listenerStatus();
 }

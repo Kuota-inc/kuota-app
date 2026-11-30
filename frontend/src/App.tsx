@@ -433,8 +433,8 @@ function AppShell() {
   const toastRef = useRef(appToast);
   toastRef.current = appToast;
   useEffect(() => {
-    setCaptureHandler(({ amountCents, source }) =>
-      toastRef.current.success(`Abono ${source === 'YAPE' ? 'Yape' : 'Plin'} de S/ ${(amountCents / 100).toFixed(2)} registrado`)
+    setCaptureHandler(({ count }) =>
+      toastRef.current.success(count === 1 ? 'Abono detectado y registrado' : `${count} abonos detectados y registrados`)
     );
     void refreshListener();
     const sub = Capacitor.isNativePlatform()

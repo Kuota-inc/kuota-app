@@ -46,3 +46,20 @@ jobs:
 
       - name: Run full security & integration test suite
         run: npm test
+
+  frontend-logic:
+    name: Pruebas de lógica del frontend
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      # Lógica pura (parser de notificaciones, cola de ventas): no necesita instalar dependencias.
+      - name: Pruebas del frontend
+        working-directory: frontend
+        run: npm test

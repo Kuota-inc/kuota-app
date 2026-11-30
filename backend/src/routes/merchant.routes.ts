@@ -384,6 +384,17 @@ merchantRouter.get('/sales/summary', async (req, res) => {
   });
 });
 
+
+/** Las ventas declaradas suman poco y con tope: 20 avisos por día. Evita inflar el score con avisos repetidos. */
+const DECLARED_POINTS = 2;
+const DECLARED_DAILY_CAP = 20;
+async function declaredPointsFor(merchantId: string): Promise<number> {
+  const row = (await db
+    .prepare("SELECT COUNT(*) AS n FROM score_events WHERE merchant_id = ? AND type = 'DECLARED_SALE' AND created_at >= to_char((now() AT TIME ZONE 'UTC') - interval '24 hours', 'YYYY-MM-DD HH24:MI:SS')")
+    .get(merchantId)) as { n: number | string } | undefined;
+  return Number(row?.n ?? 0) >= DECLARED_DAILY_CAP ? 0 : DECLARED_POINTS;
+}
+
 merchantRouter.get('/sales', async (req, res) => {
   const merchant = await getMerchantProfile(req);
   const { source, q } = req.query;
@@ -428,14 +439,15 @@ merchantRouter.post('/sales', async (req, res) => {
     VALUES (?, ?, ?, ?, ?, ?, utc_now_text())
   `).run(id, merchant.id, source, Math.round(amount_cents), (typeof concept === 'string' && concept.trim() ? concept.trim().slice(0, 200) : 'Venta manual'), verified);
 
-  // Increase score points (+2 for declared, +5 for verified)
-  const points = verified ? 5 : 2;
-  await db.prepare(`
-    INSERT INTO score_events (id, merchant_id, type, points, ref_id)
-    VALUES (?, ?, ?, ?, ?)
-  `).run('sev_' + uuidv4().substring(0, 10), merchant.id, verified ? 'VERIFIED_SALE' : 'DECLARED_SALE', points, id);
-
-  await db.prepare('UPDATE credit_scores SET score = LEAST(850, score + ?) WHERE merchant_id = ?').run(points, merchant.id);
+  // Una venta escrita a mano es declarada: suma poco y con tope diario.
+  const points = verified ? 5 : await declaredPointsFor(merchant.id);
+  if (points > 0) {
+    await db.prepare(`
+      INSERT INTO score_events (id, merchant_id, type, points, ref_id)
+      VALUES (?, ?, ?, ?, ?)
+    `).run('sev_' + uuidv4().substring(0, 10), merchant.id, verified ? 'VERIFIED_SALE' : 'DECLARED_SALE', points, id);
+    await db.prepare('UPDATE credit_scores SET score = LEAST(850, score + ?) WHERE merchant_id = ?').run(points, merchant.id);
+  }
 
   res.status(201).json({ id, amount_cents, verified, points_earned: points });
 });
@@ -579,4 +591,88 @@ merchantRouter.delete('/avatar', async (req, res) => {
   await db.prepare('DELETE FROM provider_avatars WHERE provider_id IN (SELECT id FROM provider_profiles WHERE user_id = ?)').run(me.user_id ?? '');
   await audit({ actorType: 'MERCHANT', actorId: me.id, action: 'AVATAR_REMOVE', result: 'OK', ip: clientIp(req) });
   res.json({ avatar_url: null });
+});
+
+// ── Ingesta del listener de Yape/Plin ───────────────────────────────────────────────────────────
+// El teléfono manda lotes de avisos ya leídos. Cada aviso trae un client_id estable: reenviarlo (reintento, cola
+// offline, Android repitiendo la notificación) no duplica la venta. Son ventas DECLARADAS: una notificación la puede
+// fabricar cualquier app, así que nunca se marca como verificada; solo el webhook de pago verifica.
+const ingestLimiter = rateLimit({ name: 'sales-ingest', windowMs: 3_600_000, max: 600, key: lookupKey });
+const INGEST_MAX_BATCH = 50;
+const CLIENT_ID_RE = /^[A-Za-z0-9_-]{8,90}$/;
+const DUPLICATE_WINDOW_SECONDS = 90;
+
+type IngestStatus = { client_id: string; status: 'CREATED' | 'DUPLICATE' | 'REJECTED'; sale_id?: string | null; reason?: string };
+
+merchantRouter.post('/sales/ingest', ingestLimiter, async (req, res) => {
+  const merchant = await getMerchantProfile(req);
+  const events = Array.isArray(req.body?.events) ? req.body.events : null;
+  if (!events || events.length === 0 || events.length > INGEST_MAX_BATCH) {
+    return res.status(422).json({ error: { code: 'EVENTS_INVALID', message: `Envía entre 1 y ${INGEST_MAX_BATCH} avisos.` } });
+  }
+  const results: IngestStatus[] = [];
+  let created = 0;
+  for (const ev of events) {
+    const clientId = typeof ev?.client_id === 'string' ? ev.client_id : '';
+    if (!CLIENT_ID_RE.test(clientId)) {
+      results.push({ client_id: clientId.slice(0, 90), status: 'REJECTED', reason: 'CLIENT_ID_INVALID' });
+      continue;
+    }
+    const source = ev.source === 'YAPE' || ev.source === 'PLIN' ? ev.source : null;
+    const amount = Number(ev.amount_cents);
+    if (!source) { results.push({ client_id: clientId, status: 'REJECTED', reason: 'SOURCE_INVALID' }); continue; }
+    if (!Number.isSafeInteger(amount) || amount <= 0 || amount > 100_000_000) {
+      results.push({ client_id: clientId, status: 'REJECTED', reason: 'AMOUNT_INVALID' });
+      continue;
+    }
+    const payer = typeof ev.payer_name === 'string' && ev.payer_name.trim() ? ev.payer_name.replace(/[\u0000-\u001f]/g, ' ').trim().slice(0, 60) : null;
+    const opRef = typeof ev.operation_ref === 'string' && ev.operation_ref.trim() ? ev.operation_ref.trim().slice(0, 40) : null;
+    // La hora del teléfono sirve para ordenar la venta, pero no se le cree de más: ni futuro ni más de 7 días atrás.
+    const nowMs = Date.now();
+    const parsed = typeof ev.device_ts === 'string' ? Date.parse(ev.device_ts) : NaN;
+    const okTs = Number.isFinite(parsed) && parsed <= nowMs + 5 * 60_000 && parsed >= nowMs - 7 * 24 * 3_600_000;
+    const occurred = new Date(okTs ? Math.min(parsed, nowMs) : nowMs).toISOString().slice(0, 19).replace('T', ' ');
+
+    const sameId = await db.prepare('SELECT id FROM sales WHERE merchant_id = ? AND client_id = ?').get(merchant.id, clientId) as { id: string } | undefined;
+    if (sameId) { results.push({ client_id: clientId, status: 'DUPLICATE', sale_id: sameId.id }); continue; }
+    // Mismo número de operación = mismo pago. Sin número, mismo monto y pagador en pocos segundos = mismo aviso repetido.
+    const sameOp = opRef
+      ? await db.prepare('SELECT id FROM sales WHERE merchant_id = ? AND source = ? AND operation_ref = ?').get(merchant.id, source, opRef) as { id: string } | undefined
+      : undefined;
+    const sameBurst = !opRef
+      ? await db.prepare(
+          `SELECT id FROM sales WHERE merchant_id = ? AND source = ? AND amount_cents = ? AND coalesce(payer_name, '') = ?
+             AND client_id IS NOT NULL AND created_at >= to_char((now() AT TIME ZONE 'UTC') - (? || ' seconds')::interval, 'YYYY-MM-DD HH24:MI:SS')`
+        ).get(merchant.id, source, amount, payer ?? '', String(DUPLICATE_WINDOW_SECONDS)) as { id: string } | undefined
+      : undefined;
+    const dup = sameOp ?? sameBurst;
+    if (dup) { results.push({ client_id: clientId, status: 'DUPLICATE', sale_id: dup.id }); continue; }
+
+    const id = 'sale_' + uuidv4().substring(0, 10);
+    const concept = `Abono ${source === 'YAPE' ? 'Yape' : 'Plin'}${payer ? ` · ${payer}` : ''}`.slice(0, 200);
+    try {
+      await db.prepare(
+        `INSERT INTO sales (id, merchant_id, client_id, source, amount_cents, concept, operation_ref, payer_name, device_ts, verified, occurred_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?)`
+      ).run(id, merchant.id, clientId, source, amount, concept, opRef, payer, okTs ? new Date(parsed).toISOString() : null, occurred);
+    } catch (e: any) {
+      // Dos lotes con el mismo aviso a la vez: gana el índice único y el segundo cuenta como duplicado.
+      if (String(e?.code) === '23505' || /unique|duplicate/i.test(String(e?.message))) {
+        const again = await db.prepare('SELECT id FROM sales WHERE merchant_id = ? AND client_id = ?').get(merchant.id, clientId) as { id: string } | undefined;
+        results.push({ client_id: clientId, status: 'DUPLICATE', sale_id: again?.id ?? null });
+        continue;
+      }
+      throw e;
+    }
+    const points = await declaredPointsFor(merchant.id);
+    if (points > 0) {
+      await db.prepare('INSERT INTO score_events (id, merchant_id, type, points, ref_id) VALUES (?, ?, ?, ?, ?)')
+        .run('sev_' + uuidv4().substring(0, 10), merchant.id, 'DECLARED_SALE', points, id);
+      await db.prepare('UPDATE credit_scores SET score = LEAST(850, score + ?) WHERE merchant_id = ?').run(points, merchant.id);
+    }
+    created++;
+    results.push({ client_id: clientId, status: 'CREATED', sale_id: id });
+  }
+  await audit({ actorType: 'MERCHANT', actorId: merchant.id, action: 'SALES_INGEST', result: 'OK', ip: clientIp(req), details: { received: events.length, created } });
+  res.json({ results, created });
 });

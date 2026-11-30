@@ -14,10 +14,11 @@ class KuotaNotificationService : NotificationListenerService() {
         const val EXTRA_TITLE = "title"
         const val EXTRA_TEXT = "text"
         const val EXTRA_AMOUNT_CENTS = "amount_cents"
+        const val EXTRA_POST_TIME = "post_time"
 
         // Apps de pago peruanas conocidas
         private val PAYMENT_APPS = setOf(
-            "pe.com.yape.android",
+            "com.bcp.innovacxion.yapeapp",
             "pe.bhp.interbank.homebanking",
             "pe.bbva.homebanking",
             "com.bcp.bank.bcp",
@@ -70,6 +71,7 @@ class KuotaNotificationService : NotificationListenerService() {
             putExtra(EXTRA_TITLE, title)
             putExtra(EXTRA_TEXT, text)
             putExtra(EXTRA_AMOUNT_CENTS, amountCents)
+            putExtra(EXTRA_POST_TIME, sbn.postTime)
         }
         sendBroadcast(broadcast)
     }

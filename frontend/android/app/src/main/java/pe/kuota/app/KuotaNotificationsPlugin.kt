@@ -27,6 +27,7 @@ class KuotaNotificationsPlugin : Plugin() {
                     put("title", intent.getStringExtra(KuotaNotificationService.EXTRA_TITLE))
                     put("text", intent.getStringExtra(KuotaNotificationService.EXTRA_TEXT))
                     put("amountCents", intent.getIntExtra(KuotaNotificationService.EXTRA_AMOUNT_CENTS, 0))
+                    put("postTime", intent.getLongExtra(KuotaNotificationService.EXTRA_POST_TIME, 0L))
                 }
                 notifyListeners("notificationCaptured", payload)
             }
