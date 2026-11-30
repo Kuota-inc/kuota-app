@@ -89,7 +89,7 @@ export const PaymentLinkScreen: React.FC<PaymentLinkScreenProps> = ({ onBack, on
         .then((l) => {
           if (l.status === 'PAID') setPaymentSuccess(true);
           else if (l.status === 'EXPIRED' || l.status === 'CANCELLED') {
-            toast.info(l.status === 'EXPIRED' ? 'El link venció sin pago.' : 'El link fue cancelado.');
+            toast.info(l.status === 'EXPIRED' ? 'El link venció sin pago. El monto y el concepto siguen aquí: toca Generar para crear uno nuevo.' : 'El link fue cancelado.');
             setLink(null);
           }
         })

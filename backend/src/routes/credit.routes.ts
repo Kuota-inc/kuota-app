@@ -402,6 +402,37 @@ creditRouter.get('/installments/history', async (req, res) => {
   });
 });
 
+/** Compras a crédito del comercio (las 50 más recientes), con su recibo y cuántas cuotas lleva pagadas. */
+creditRouter.get('/purchases', async (req, res) => {
+  const merchant = await getMerchantProfile(req);
+  const rows = (await db
+    .prepare(
+      `SELECT p.id, p.receipt_number, p.total_cents, p.down_payment_cents, p.financed_cents, p.installments_count, p.status, p.issued_at, p.settled_at,
+              pr.legal_name AS provider_name,
+              (SELECT COUNT(*) FROM installments i WHERE i.purchase_id = p.id AND i.status = 'PAID') AS paid_installments
+       FROM credit_purchases p
+       LEFT JOIN provider_profiles pr ON pr.id = p.provider_id
+       WHERE p.merchant_id = ?
+       ORDER BY p.issued_at DESC LIMIT 50`
+    )
+    .all(merchant.id)) as any[];
+  res.json({
+    purchases: rows.map((r) => ({
+      id: r.id,
+      receipt_number: r.receipt_number,
+      provider_name: r.provider_name || null,
+      total_cents: Number(r.total_cents),
+      down_payment_cents: Number(r.down_payment_cents),
+      financed_cents: Number(r.financed_cents),
+      installments_count: Number(r.installments_count),
+      paid_installments: Number(r.paid_installments),
+      status: r.status,
+      issued_at: r.issued_at,
+      settled_at: r.settled_at
+    }))
+  });
+});
+
 creditRouter.get('/purchases/active', async (req, res) => {
   const merchant = await getMerchantProfile(req);
 

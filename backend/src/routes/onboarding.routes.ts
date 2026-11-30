@@ -34,9 +34,12 @@ async function ensureSession(sessionId: string, role: 'MERCHANT' | 'PROVIDER' = 
   return session;
 }
 
+export const LEGAL_TERMS_VERSION = process.env.KUOTA_TERMS_VERSION || '2026.1';
+export const LEGAL_PRIVACY_VERSION = process.env.KUOTA_PRIVACY_VERSION || '2026.1';
+
 // PRD 01: Crear sesión de onboarding
 onboardingRouter.post('/sessions', async (req, res) => {
-  const { role, device_id, accepted_terms_version, accepted_privacy_version } = req.body;
+  const { role, device_id } = req.body;
 
   if (!role || !['MERCHANT', 'PROVIDER'].includes(role)) {
     return res.status(422).json({
@@ -44,8 +47,9 @@ onboardingRouter.post('/sessions', async (req, res) => {
     });
   }
 
-  const termsVer = accepted_terms_version || '2026.1';
-  const privVer = accepted_privacy_version || '2026.1';
+  // La versión aceptada la decide el servidor (la que publican /legal/terminos y /legal/privacidad), no el cliente.
+  const termsVer = LEGAL_TERMS_VERSION;
+  const privVer = LEGAL_PRIVACY_VERSION;
 
   const sessionId = 'ses_' + uuidv4().substring(0, 12);
   const nextStep = role === 'MERCHANT' ? 'merchant_identity' : 'provider_fiscal';

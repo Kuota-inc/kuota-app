@@ -11,6 +11,9 @@ Formato libre por fecha, de lo más reciente a lo más antiguo. Los detalles est
 
 - **Higiene de release:** el APK ya no incluye la demo web (`demo.html` ni las respuestas grabadas); los textos de comisión dicen lo mismo que el backend (1 % + IGV, mínimo S/ 4.50 + IGV) y ya no prometen una comisión “fija”.
 
+- **Compras a crédito:** Perfil › Historial muestra tus compras con su recibo y cuántas cuotas llevas pagadas (`GET /credit/purchases`).
+- **Consentimientos:** la versión de Términos y Privacidad que se registra al crear la cuenta la decide el servidor (`KUOTA_TERMS_VERSION`, `KUOTA_PRIVACY_VERSION`), no el celular. Si un link vence, el aviso explica que el monto y el concepto siguen en pantalla para generar uno nuevo.
+
 ## 2026-11-12
 - Licencia explícita (todos los derechos reservados), y en GitHub: secret scanning con push protection, actualizaciones de seguridad de Dependabot, reporte privado de vulnerabilidades y etiquetas del repositorio.
 - APK de pruebas versionado en `releases/` con su SHA-256; documentación completa (arquitectura, despliegue, seguridad, contribuir); CI, plantillas y Dependabot; material de diseño ordenado en `docs/diseno/`; menos avisos de lint.

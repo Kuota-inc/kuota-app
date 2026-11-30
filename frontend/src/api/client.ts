@@ -34,6 +34,10 @@ export interface PaidInstallment {
   late_days: number; receipt_number: string | null; provider_name: string | null;
 }
 
+export interface CreditPurchaseSummary {
+  id: string; receipt_number: string | null; provider_name: string | null; total_cents: number; down_payment_cents: number;
+  financed_cents: number; installments_count: number; paid_installments: number; status: string; issued_at: string; settled_at: string | null;
+}
 export class ApiError extends Error {
   readonly status: number;
   readonly code: string;
@@ -249,9 +253,7 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({
         role,
-        device_id: deviceId(),
-        accepted_terms_version: '2026.1',
-        accepted_privacy_version: '2026.1'
+        device_id: deviceId()
       })
     }),
   lookupDni: (dni: string) => apiRequest(`/onboarding/reniec/${dni}`),
@@ -350,6 +352,7 @@ export const api = {
   getCreditLine: () => apiRequest('/credit/line'),
   getCreditLevels: () => apiRequest('/credit/levels'),
   getActivePurchase: () => apiRequest('/credit/purchases/active'),
+  getCreditPurchases: () => apiRequest<{ purchases: CreditPurchaseSummary[] }>('/credit/purchases'),
   getInstallmentHistory: () => apiRequest<{ installments: PaidInstallment[] }>('/credit/installments/history'),
   simulatePlan: (purchase_cents: number, installments: number = 3) =>
     apiRequest('/credit/simulations', {

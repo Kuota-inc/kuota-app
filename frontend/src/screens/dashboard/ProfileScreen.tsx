@@ -26,7 +26,7 @@ import {
   BellRing,
   LogOut
 } from 'lucide-react';
-import { API_ORIGIN, api, type PaidInstallment, type SalesMonthly } from '../../api/client';
+import { API_ORIGIN, api, type CreditPurchaseSummary, type PaidInstallment, type SalesMonthly } from '../../api/client';
 import { supportDisplay, whatsappLink } from '../../config/support';
 import { KuotaBiometric } from '../../plugins/kuotaBiometric';
 import { BiometricSetupSheet } from '../../components/BiometricSetupSheet';
@@ -112,6 +112,7 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({ onBack, onLogout }
   const listenerLabel = { ACTIVE: 'Activo', OFF: 'Inactivo', NO_PERMISSION: 'Sin permiso', UNSUPPORTED: 'No disponible' }[listenerState];
   const [catalogProducts, setCatalogProducts] = useState<any[] | null>(null);
   const [history, setHistory] = useState<PaidInstallment[] | 'error' | null>(null);
+  const [purchases, setPurchases] = useState<CreditPurchaseSummary[] | 'error' | null>(null);
   const [monthly, setMonthly] = useState<SalesMonthly | 'error' | null>(null);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
 
@@ -119,6 +120,8 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({ onBack, onLogout }
     if (activeModal === 'modal-pagos') {
       setHistory(null);
       api.getInstallmentHistory().then((d) => setHistory(d.installments)).catch(() => setHistory('error'));
+      setPurchases(null);
+      api.getCreditPurchases().then((d) => setPurchases(d.purchases)).catch(() => setPurchases('error'));
     }
     if (activeModal === 'modal-dashboard') {
       setMonthly(null);
@@ -840,6 +843,26 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({ onBack, onLogout }
                           </p>
                         </div>
                         <span className="text-xs font-extrabold text-[#00248b]">S/ {(h.amount_cents / 100).toFixed(2)}</span>
+                      </div>
+                    ))}
+                  </div>
+                  <h5 className="text-xs font-black text-[#151c27] pt-1">Mis compras a crédito</h5>
+                  <div className="space-y-2">
+                    {purchases === null && <p className="text-xs text-[#4a5f7e] text-center py-2">Cargando…</p>}
+                    {purchases === 'error' && <p className="text-xs text-red-600 text-center py-2">No pudimos cargar tus compras.</p>}
+                    {Array.isArray(purchases) && purchases.length === 0 && (
+                      <p className="text-xs text-[#4a5f7e] text-center py-2">Todavía no has hecho compras a crédito.</p>
+                    )}
+                    {Array.isArray(purchases) && purchases.map((p) => (
+                      <div key={p.id} className="p-3 rounded-2xl bg-[#eff3ff] flex justify-between items-center">
+                        <div className="min-w-0">
+                          <p className="text-xs font-bold text-[#151c27] truncate">{p.provider_name || 'Proveedor'}{p.receipt_number ? ` · ${p.receipt_number}` : ''}</p>
+                          <p className="text-[10px] text-[#4a5f7e]">
+                            {new Date(`${p.issued_at.replace(' ', 'T')}Z`).toLocaleDateString('es-PE', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'America/Lima' })}
+                            {' · '}{p.settled_at ? 'Pagada' : `${p.paid_installments}/${p.installments_count} cuotas pagadas`}
+                          </p>
+                        </div>
+                        <span className="text-xs font-extrabold text-[#00248b] shrink-0 ml-2">S/ {(p.total_cents / 100).toFixed(2)}</span>
                       </div>
                     ))}
                   </div>

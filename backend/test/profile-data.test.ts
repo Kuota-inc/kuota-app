@@ -109,4 +109,31 @@ describe('Datos reales del perfil', () => {
     assert.equal(r.body.next_level.level, next.level);
     assert.equal(r.body.next_level.limit_cents, next.max_line_cents);
   });
+
+  test('la versión de términos y privacidad la decide el servidor, no el cliente', async () => {
+    resetRateLimits();
+    const r = await call('POST', '/onboarding/sessions', { role: 'MERCHANT', device_id: 'consent_dev_00000001', accepted_terms_version: 'inventada', accepted_privacy_version: '0.0' });
+    assert.equal(r.status, 201);
+    const row = (await db.get('SELECT terms_version, privacy_version FROM onboarding_sessions WHERE id = ?', r.body.session_id)) as { terms_version: string; privacy_version: string };
+    assert.equal(row.terms_version, '2026.1');
+    assert.equal(row.privacy_version, '2026.1');
+  });
+
+  test('historial de compras: trae el recibo y las cuotas pagadas, solo del propio comercio', async () => {
+    resetRateLimits();
+    const me = await merchant('73300005', 'ARCE SOLIS TOMAS', '930300005');
+    const other = await merchant('73300006', 'BRAVO NINA ELSA', '930300006');
+    assert.deepEqual((await call('GET', '/credit/purchases', undefined, me)).body.purchases, []);
+    for (const [who, tag] of [[me, 'p'], [other, 'q']] as const) {
+      const mid = who['X-Merchant-Id'];
+      const line = (await db.get('SELECT id FROM credit_lines WHERE merchant_id = ?', mid)) as { id: string };
+      await db.prepare("INSERT INTO credit_purchases (id, merchant_id, line_id, provider_id, total_cents, down_payment_pct, down_payment_cents, financed_cents, installments_count, status, receipt_number) VALUES (?, ?, ?, 'prov_x', 90000, 50, 45000, 45000, 3, 'ACTIVE_ON_TIME', ?)").run(`pur_h_${tag}`, mid, line.id, `REC-H-${tag}`);
+      await db.prepare("INSERT INTO installments (id, purchase_id, number, amount_cents, principal_cents, interest_cents, due_date, status, paid_at) VALUES (?, ?, 1, 15000, 14000, 1000, '2026-10-15', 'PAID', '2026-10-14 15:00:00')").run(`ins_h_${tag}`, `pur_h_${tag}`);
+    }
+    const r = await call('GET', '/credit/purchases', undefined, me);
+    assert.equal(r.body.purchases.length, 1);
+    assert.equal(r.body.purchases[0].receipt_number, 'REC-H-p');
+    assert.equal(r.body.purchases[0].paid_installments, 1);
+    assert.equal(r.body.purchases[0].financed_cents, 45000);
+  });
 });
