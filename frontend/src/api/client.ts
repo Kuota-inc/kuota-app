@@ -574,6 +574,13 @@ export const api = {
       body: JSON.stringify(data)
     }),
   retryProviderKyc: () => apiRequest<{ kyc_status: string }>('/providers/kyc/retry', { method: 'POST' }),
+  getProviderClosureCheck: () =>
+    apiRequest<{ can_close: boolean; blockers: Array<{ code: string; message: string }> }>('/providers/account/closure-check'),
+  closeProviderAccount: (pin: string, reason?: string) =>
+    apiRequest<{ success: boolean; closed_at: string | null }>('/providers/account/close', {
+      method: 'POST',
+      body: JSON.stringify({ pin, confirm: true, reason: reason || undefined })
+    }),
   cancelSettlementChange: () => apiRequest<{ success: boolean }>('/providers/settlement-account/pending', { method: 'DELETE' }),
   getProviderOrders: () => apiRequest('/providers/orders'),
   getSavingsEstimate: () => apiRequest('/providers/savings-estimate'),

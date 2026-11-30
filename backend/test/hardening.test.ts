@@ -1030,3 +1030,56 @@ describe('FAQ remota (APK-066)', () => {
     assert.match(items.find((i) => i.id === 'comision')!.a, /1 %/);
   });
 });
+
+describe('Evidencia de consentimiento (APK-055)', () => {
+  test('la sesión guarda versión, fecha, huella de IP (no la IP) y versión de la app', async () => {
+    const { db } = await import('../src/db/database.js');
+    const r = await call('POST', '/onboarding/sessions', { role: 'MERCHANT', device_id: DEVICE }, { 'X-App-Version-Code': '6' });
+    assert.equal(r.status, 201);
+    const row = (await db.prepare('SELECT terms_version, privacy_version, accepted_at, accepted_ip_hash, accepted_app_version FROM onboarding_sessions WHERE id = ?').get(r.body.session_id)) as Json;
+    assert.equal(row.terms_version, '2026.1');
+    assert.ok(row.accepted_at);
+    assert.match(row.accepted_ip_hash as string, /^[0-9a-f]{32}$/);
+    assert.ok(!String(row.accepted_ip_hash).includes('127.0.0.1'));
+    assert.equal(row.accepted_app_version, '6');
+  });
+});
+
+describe('Baja de cuenta del proveedor (APK-062)', () => {
+  test('exige sesión, confirmación y PIN; anonimiza y deja la cuenta sin acceso', async () => {
+    resetRateLimits();
+    const { db: coreDb } = await import('../src/db/database.js');
+    await coreDb.prepare("INSERT INTO sunat_contribuyentes (ruc, nombre_razon_social, tipo_contribuyente, estado_contribuyente, condicion_domicilio, created_at) VALUES ('20555000147', 'COMERCIAL SUR S.A.C.', 'SOCIEDAD ANONIMA CERRADA', 'ACTIVO', 'HABIDO', utc_now_text()) ON CONFLICT (ruc) DO NOTHING").run();
+    const sid = 'ses_provider_close_' + Date.now();
+    const conf = await call('POST', '/businesses/confirm', { session_id: sid, ruc: '20555000147', legal_rep_dni: '47891234', whatsapp: '984000444' });
+    assert.equal(conf.status, 201, JSON.stringify(conf.body));
+    assert.equal((await call('POST', `/onboarding/sessions/${sid}/security-pin`, { pin: '739164' })).status, 200);
+    const mine = { 'X-Provider-Id': conf.body.provider_id, 'X-Provider-Token': conf.body.provider_token };
+
+    assert.equal((await call('POST', '/providers/account/close', { confirm: true, pin: '739164' })).status, 401, 'sin sesión no se cierra');
+    assert.equal((await call('POST', '/providers/account/close', { pin: '739164' }, mine)).body.error.code, 'CONFIRM_REQUIRED');
+    assert.equal((await call('POST', '/providers/account/close', { confirm: true, pin: '111111' }, mine)).body.error.code, 'PIN_INVALID');
+    const check = await call('GET', '/providers/account/closure-check', undefined, mine);
+    assert.deepEqual(check.body, { can_close: true, blockers: [] });
+
+    const closed = await call('POST', '/providers/account/close', { confirm: true, pin: '739164', reason: 'Dejé el negocio' }, mine);
+    assert.equal(closed.status, 200, JSON.stringify(closed.body));
+    const row = (await coreDb.prepare('SELECT legal_name, ruc, whatsapp, pin_hash, kyc_status, closed_at FROM provider_profiles WHERE id = ?').get(conf.body.provider_id)) as Json;
+    assert.equal(row.legal_name, 'Cuenta cerrada');
+    assert.equal(row.ruc, null);
+    assert.equal(row.whatsapp, null);
+    assert.equal(row.pin_hash, null);
+    assert.equal(row.kyc_status, 'CLOSED');
+    assert.ok(row.closed_at);
+    assert.equal((await call('GET', '/providers/me', undefined, mine)).status, 401, 'el token ya no sirve');
+  });
+
+  test('con una compra a crédito sin saldar no se puede cerrar', async () => {
+    const { db: coreDb } = await import('../src/db/database.js');
+    const { providerClosureBlockers } = await import('../src/services/providerClosure.js');
+    assert.deepEqual(await providerClosureBlockers('prov_inexistente'), []);
+    const open = (await coreDb.prepare("SELECT provider_id FROM credit_purchases WHERE status IN ('ACTIVE_ON_TIME', 'ACTIVE_OVERDUE') LIMIT 1").get()) as { provider_id: string } | undefined;
+    assert.ok(open, 'el seed trae una compra activa');
+    assert.equal((await providerClosureBlockers(open.provider_id))[0].code, 'OPEN_CREDIT_PURCHASES');
+  });
+});

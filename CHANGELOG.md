@@ -3,6 +3,8 @@
 Formato libre por fecha, de lo más reciente a lo más antiguo. Los detalles están en `git log`.
 
 ## 2026-11-30
+- **Baja de cuenta del Proveedor (APK-062):** «Cerrar mi cuenta y borrar mis datos» en su perfil. Primero muestra qué lo impide (compras a crédito sin saldar), luego pide el PIN; anonimiza razón social, RUC, celular, cuenta de abono, catálogo y logo y conserva las compras. La verificación del PIN del proveedor quedó en un solo lugar (`services/providerPin.ts`). Migración 0040.
+- **Evidencia del consentimiento (APK-055):** al aceptar Términos y Privacidad se guarda además una huella de la IP (nunca la IP) y la versión de la app, junto a la versión y fecha que ya se guardaban. Migración 0039.
 - **Compartir recibo de compra a crédito (APK-034):** en «Mis compras a crédito» cada compra tiene un botón para compartir su recibo en texto (WhatsApp, correo) con proveedor, importes y avance de cuotas. El PDF descargable sigue pendiente.
 - **Integridad del dispositivo (APK-067):** cobrar con link y comprar a crédito exigen un token de Play Integrity ligado a la cuenta y a la acción (`security/integrityPolicy.ts`). Un teléfono rooteado o emulado sigue pudiendo ver su cuenta, pero no comprometer dinero. Sin clave de Google configurada en el servidor, se sigue aceptando (como antes).
 - **Versión de la app en cada petición:** `X-App-Version-Code` salía fija en 5; ahora se toma de `build.gradle` al compilar, para que una versión mínima forzada no bloquee a la app nueva.

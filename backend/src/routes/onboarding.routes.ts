@@ -8,7 +8,8 @@ import { credentialFor, isValidDeviceId, issueIdentityToken, issueRefreshToken, 
 import { clientIp, fail, headerString } from '../security/http.js';
 import { getKycByPublicId, refreshFromProvider, startVerification } from '../services/kyc.service.js';
 import { DiditError, diditEnabled } from '../integrations/didit.js';
-import { config } from '../security/config.js';
+import { config, secrets } from '../security/config.js';
+import { createHmac } from 'node:crypto';
 import { RUC_NOT_YOURS, rucOwnership } from '../security/rucOwnership.js';
 
 // IDs de solicitud KYC: randomToken(16) → 128 bits de entropía, no adivinables.
@@ -56,10 +57,14 @@ onboardingRouter.post('/sessions', async (req, res) => {
   const nextStep = role === 'MERCHANT' ? 'merchant_identity' : 'provider_fiscal';
   const expiresAt = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString();
 
+  // Evidencia de la aceptación: huella de la IP (con la pimienta del servidor, sin guardar la IP) y versión de la app.
+  const ipHash = createHmac('sha256', secrets.pinPepper).update(clientIp(req)).digest('hex').slice(0, 32);
+  const appVersion = String(headerString(req, 'x-app-version-code') || '').slice(0, 10) || null;
+
   await db.prepare(`
-    INSERT INTO onboarding_sessions (id, role, device_id, status, current_step, terms_version, privacy_version, accepted_at, expires_at)
-    VALUES (?, ?, ?, 'IN_PROGRESS', ?, ?, ?, utc_now_text(), ?)
-  `).run(sessionId, role, device_id || 'dev_unknown', nextStep, termsVer, privVer, expiresAt);
+    INSERT INTO onboarding_sessions (id, role, device_id, status, current_step, terms_version, privacy_version, accepted_at, expires_at, accepted_ip_hash, accepted_app_version)
+    VALUES (?, ?, ?, 'IN_PROGRESS', ?, ?, ?, utc_now_text(), ?, ?, ?)
+  `).run(sessionId, role, device_id || 'dev_unknown', nextStep, termsVer, privVer, expiresAt, ipHash, appVersion);
 
   res.status(201).json({
     session_id: sessionId,

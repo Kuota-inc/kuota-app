@@ -20,6 +20,8 @@ import { optionalIdempotent, rateLimit } from '../security/guards.js';
 import { clientIp, fail, headerString } from '../security/http.js';
 import { avatarUrl, ownerView, type LinkRow } from '../security/links.js';
 import { parseAvatar } from './merchant.routes.js';
+import { checkProviderPin } from '../services/providerPin.js';
+import { closeProviderAccount, providerClosureBlockers } from '../services/providerClosure.js';
 import { activateDueSettlementChange, cancelPendingSettlementChange, effectiveAt, SETTLEMENT_CHANGE_DELAY_HOURS } from '../services/providerSettlement.js';
 
 const sha256 = (v: string) => crypto.createHash('sha256').update(v).digest('hex');
@@ -738,32 +740,10 @@ providerRouter.put('/settlement-account', optionalIdempotent, async (req, res) =
   const check = checkCci(req.body?.cci, req.body?.bank);
   if (!check.ok) return res.status(422).json({ error: { code: check.code, message: check.message } });
 
-  const prov = (await db.prepare('SELECT pin_hash, pin_failed_attempts, pin_locked_until FROM provider_profiles WHERE id = ?').get(providerId)) as
-    | { pin_hash: string | null; pin_failed_attempts: number | null; pin_locked_until: string | null }
-    | undefined;
-  if (!prov?.pin_hash) return res.status(409).json({ error: { code: 'PIN_NOT_CONFIGURED', message: 'Primero crea tu PIN.' } });
   const now = new Date();
-  if (prov.pin_locked_until && new Date(prov.pin_locked_until) > now) {
-    const minutes = Math.ceil((new Date(prov.pin_locked_until).getTime() - now.getTime()) / 60_000);
-    return res.status(423).json({ error: { code: 'PIN_LOCKED', message: `Bloqueamos el PIN por varios intentos fallidos. Inténtalo en ${minutes} min.` } });
-  }
-  const pin = req.body?.pin;
   const ip = typeof req.ip === 'string' ? req.ip : null;
-  if (typeof pin !== 'string' || !/^\d{6}$/.test(pin) || !verifyPin(pin, prov.pin_hash)) {
-    // P0-2 / F8: incremento atómico en PostgreSQL para evitar bypass por peticiones paralelas.
-    const inc = (await db.prepare(
-      'UPDATE provider_profiles SET pin_failed_attempts = COALESCE(pin_failed_attempts, 0) + 1 WHERE id = ? RETURNING pin_failed_attempts'
-    ).get(providerId)) as { pin_failed_attempts: number } | undefined;
-    const attempts = inc?.pin_failed_attempts ?? (prov.pin_failed_attempts ?? 0) + 1;
-    if (attempts >= config.pinMaxAttempts) {
-      const lockedUntil = new Date(now.getTime() + config.pinLockMinutes * 60_000).toISOString();
-      await db.prepare('UPDATE provider_profiles SET pin_failed_attempts = 0, pin_locked_until = ? WHERE id = ?').run(lockedUntil, providerId);
-      await audit({ actorType: 'MERCHANT', actorId: providerId, action: 'PIN_LOCKED', result: 'DENIED', ip, details: { role: 'PROVIDER', purpose: 'SETTLEMENT_ACCOUNT' } });
-      return res.status(423).json({ error: { code: 'PIN_LOCKED', message: `Bloqueamos el PIN por ${config.pinLockMinutes} min por varios intentos fallidos.` } });
-    }
-    const left = config.pinMaxAttempts - attempts;
-    return res.status(401).json({ error: { code: 'PIN_INVALID', message: `PIN incorrecto. Te queda${left === 1 ? '' : 'n'} ${left} intento${left === 1 ? '' : 's'}.` } });
-  }
+  const pinCheck = await checkProviderPin(providerId, req.body?.pin, 'SETTLEMENT_ACCOUNT', ip);
+  if (!pinCheck.ok) return res.status(pinCheck.status).json({ error: { code: pinCheck.code, message: pinCheck.message } });
 
   await activateDueSettlementChange(providerId, now);
   const current = (await db.prepare('SELECT settlement_cci FROM provider_profiles WHERE id = ?').get(providerId)) as { settlement_cci: string | null } | undefined;
@@ -950,6 +930,35 @@ providerRouter.get('/me', async (req, res) => {
     whatsapp_masked: mask(p.whatsapp, 3),
     created_at: p.created_at
   });
+});
+
+// Baja de cuenta del proveedor: primero qué la impide…
+providerRouter.get('/account/closure-check', async (req, res) => {
+  const id = await authProvider(req, res);
+  if (id === undefined) return;
+  if (!id) return res.status(401).json({ error: { code: 'PROVIDER_AUTH_REQUIRED', message: 'Inicia sesión para continuar.' } });
+  const blockers = await providerClosureBlockers(id);
+  res.json({ can_close: blockers.length === 0, blockers });
+});
+
+// …y luego el cierre, confirmado con el PIN.
+providerRouter.post('/account/close', rateLimit({ name: 'provider-close', windowMs: 3_600_000, max: 5 }), async (req, res) => {
+  const id = await authProvider(req, res);
+  if (id === undefined) return;
+  if (!id) return res.status(401).json({ error: { code: 'PROVIDER_AUTH_REQUIRED', message: 'Inicia sesión para continuar.' } });
+  if (req.body?.confirm !== true) return res.status(422).json({ error: { code: 'CONFIRM_REQUIRED', message: 'Confirma que quieres cerrar tu cuenta.' } });
+  const ip = typeof req.ip === 'string' ? req.ip : null;
+  const pinCheck = await checkProviderPin(id, req.body?.pin, 'ACCOUNT_CLOSE', ip);
+  if (!pinCheck.ok) return res.status(pinCheck.status).json({ error: { code: pinCheck.code, message: pinCheck.message } });
+  const blockers = await providerClosureBlockers(id);
+  if (blockers.length > 0) {
+    await audit({ actorType: 'MERCHANT', actorId: id, action: 'ACCOUNT_CLOSE', result: 'DENIED', ip, details: { role: 'PROVIDER', blockers: blockers.map((b) => b.code) } });
+    return res.status(409).json({ error: { code: 'ACCOUNT_HAS_OBLIGATIONS', message: 'Todavía no puedes cerrar tu cuenta.', blockers } });
+  }
+  const reason = typeof req.body?.reason === 'string' ? req.body.reason.replace(/[\u0000-\u001f<>]/g, '').trim().slice(0, 200) || null : null;
+  const closed = await closeProviderAccount(id, reason);
+  await audit({ actorType: 'MERCHANT', actorId: id, action: 'ACCOUNT_CLOSE', result: 'OK', ip, details: { role: 'PROVIDER' } });
+  res.json({ success: true, closed_at: closed?.closedAt ?? null });
 });
 
 // Reintento tras un rechazo: vuelve a «En revisión» para que operaciones lo evalúe de nuevo.
