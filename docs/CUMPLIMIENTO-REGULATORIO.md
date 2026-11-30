@@ -152,7 +152,7 @@ DNI, nombres, **teléfono**, **selfie y biometría facial** (vía Didit), **CCI/
 | Consentimiento informado y finalidades | Se aceptan términos/privacidad v2026.1 (enlaces a `kuota.pe`) | Verificar que los textos existan, listen **finalidades, destinatarios, encargados y plazo**; consentimiento **separado** para score y marketing |
 | Inscripción de bancos de datos ante la ANPD | No identificada | Inscribir (clientes, proveedores, KYC) |
 | **Oficial de Datos Personales** | No existe | Designar |
-| **Derechos ARCO + portabilidad** | No hay flujo en la app ni correo definido | Canal y procedimiento con plazos legales; función de **exportar y eliminar cuenta** |
+| **Derechos ARCO + portabilidad** | **Cancelación:** el Emprendedor puede cerrar su cuenta desde Perfil (PIN; anonimiza nombre, DNI, celular, RUC y verificación; conserva ventas, créditos, cobros y bitácora sin datos personales; se bloquea con deuda, cobros por liquidar o perfil de Proveedor). **Pendiente:** exportar los datos (portabilidad), canal y plazos para acceso/rectificación/oposición y cierre del perfil de Proveedor | Canal y procedimiento con plazos legales; exportación de datos |
 | **Notificación de incidentes (48 h)** | Bitácora y alertas existen; **no hay plan de respuesta** | Plan de respuesta a incidentes, plantilla de notificación, contacto ANPD/CNSD |
 | Medidas de seguridad | **Sólido** (hash de PIN, cifrado en tránsito, mínimo privilegio, bitácora) — ver `SEGURIDAD.md` | Cifrado de columnas con PII (R12) |
 | **Transferencias internacionales / encargados** | Datos alojados en **Railway** (región por confirmar), y tratados por **360pay, Didit, Openpay** | Contratos de encargo de tratamiento, mapa de transferencias y cláusulas; confirmar región de hosting |

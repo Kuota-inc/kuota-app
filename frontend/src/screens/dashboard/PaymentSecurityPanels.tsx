@@ -137,6 +137,83 @@ export const ChangePinPanel: React.FC<{ onClose: () => void }> = ({ onClose }) =
   );
 };
 
+// ----------------------------------------------------------- baja de cuenta
+export const CloseAccountPanel: React.FC<{ onClose: () => void; onClosed: () => void }> = ({ onClose, onClosed }) => {
+  const { data, error: loadError } = useSecureLoad(() => paymentsApi.getClosureCheck(), onClose);
+  const [pin, setPin] = useState('');
+  const [reason, setReason] = useState('');
+  const [sure, setSure] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const toast = useToast();
+
+  const submit = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      await paymentsApi.closeAccount(pin, reason.trim());
+      toast.success('Cerramos tu cuenta y borramos tus datos personales.');
+      onClosed();
+    } catch (e) {
+      if (!isCancelled(e)) setError(e instanceof Error ? e.message : 'No pudimos cerrar tu cuenta.');
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="space-y-4">
+      <Header title="Cerrar mi cuenta" onClose={onClose} />
+      {!data && !loadError && <Loading />}
+      {loadError && <ErrorNote message={loadError} />}
+      {data && !data.can_close && (
+        <>
+          <p className="text-xs text-[#4a5f7e]">Todavía no podemos cerrar tu cuenta:</p>
+          <ul className="space-y-2">
+            {data.blockers.map((b) => (
+              <li key={b.code} className="p-3 rounded-2xl bg-amber-50 border border-amber-200 text-[11px] text-amber-900 leading-snug">
+                {b.message}
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
+      {data?.can_close && (
+        <>
+          <div className="p-3 rounded-2xl bg-red-50 border border-red-200 text-[11px] text-red-900 leading-snug space-y-1.5">
+            <p><b>Esto no se puede deshacer.</b> Borramos tu nombre, DNI, celular, RUC y datos de verificación, y cerramos tus sesiones y dispositivos.</p>
+            <p>Por ley conservamos, sin tus datos personales, el registro de tus ventas, créditos y cobros.</p>
+          </div>
+          <div className="space-y-1">
+            <label htmlFor="cierre-motivo" className="text-[11px] font-bold text-[#4a5f7e]">¿Por qué te vas? (opcional)</label>
+            <textarea
+              id="cierre-motivo"
+              maxLength={200}
+              rows={2}
+              value={reason}
+              onChange={(e) => setReason(e.target.value)}
+              className="w-full px-3 py-2 rounded-xl bg-[#eff3ff] border border-[#c5c5d6] focus:border-[#00248b] focus:outline-none text-xs"
+            />
+          </div>
+          <PinField id="pin-cierre" label="Confirma con tu PIN" value={pin} onChange={setPin} />
+          <label className="flex items-start gap-2 text-[11px] text-[#151c27] cursor-pointer">
+            <input type="checkbox" checked={sure} onChange={(e) => setSure(e.target.checked)} className="mt-0.5" />
+            <span>Entiendo que mi cuenta se cerrará y no podré recuperarla.</span>
+          </label>
+          {error && <ErrorNote message={error} />}
+          <button
+            type="button"
+            disabled={pin.length !== 6 || !sure || busy}
+            onClick={submit}
+            className="w-full h-12 rounded-full bg-red-600 hover:bg-red-700 text-white text-xs font-bold shadow-md active:scale-95 transition disabled:opacity-50 cursor-pointer"
+          >
+            {busy ? 'Cerrando…' : 'Cerrar mi cuenta definitivamente'}
+          </button>
+        </>
+      )}
+    </div>
+  );
+};
+
 // ----------------------------------------------------------- dispositivos
 export const DevicesPanel: React.FC<{ onClose: () => void }> = ({ onClose }) => {
   const { data, error, reload, toast } = useSecureLoad(() => paymentsApi.getDevices(), onClose);

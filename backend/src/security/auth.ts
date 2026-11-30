@@ -18,6 +18,7 @@ export interface MerchantRow {
   session_id: string | null;
   ruc: string | null;
   city: string | null;
+  closed_at?: string | null;
 }
 
 /** Token público de la foto de perfil del comercio (null si no tiene). */
@@ -41,7 +42,7 @@ export async function resolveClaimedMerchant(req: Request): Promise<MerchantRow 
   const claimed = headerString(req, 'x-merchant-id') || (typeof req.body?.merchant_id === 'string' ? req.body.merchant_id : '');
   if (claimed) {
     const merchant = await getMerchant(claimed);
-    if (merchant) return merchant;
+    if (merchant && !merchant.closed_at) return merchant;
     // ID obsoleto (DB reseteada, cuenta eliminada): no devolver null, seguir con el teléfono.
   }
 

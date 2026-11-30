@@ -318,6 +318,19 @@ export const paymentsApi = {
     return r;
   },
 
+  /** Qué impide cerrar la cuenta (deudas, cobros por liquidar…). */
+  getClosureCheck: () =>
+    secureRequest<{ can_close: boolean; blockers: Array<{ code: string; message: string }> }>('/auth/account/closure-check'),
+  /** Baja de cuenta: anonimiza tus datos personales. Exige el PIN. */
+  closeAccount: async (current_pin: string, reason?: string) => {
+    const r = await secureRequest<{ success: boolean; closed_at: string | null }>('/auth/account/close', {
+      method: 'POST',
+      body: JSON.stringify({ current_pin, confirm: true, reason: reason || undefined })
+    });
+    await forgetBiometric();
+    return r;
+  },
+
   // Lado del pagador (sin sesión)
   getPublicLink: (code: string) => apiRequest<PublicLink>(`/payment-links/public/${encodeURIComponent(code)}`),
   /** Simulador de la página de pago de 360pay (solo desarrollo). */

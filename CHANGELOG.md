@@ -7,6 +7,8 @@ Formato libre por fecha, de lo más reciente a lo más antiguo. Los detalles est
 - Pruebas del frontend (`npm test`) y un job de CI para ellas.
 - **Sin datos de ejemplo en pantalla:** Historial de cuotas, Balance del mes y Estado de formalidad (Perfil) ahora usan datos reales (`GET /credit/installments/history`, `GET /merchants/me/sales/monthly`) o dicen con honestidad que aún no hay; Comprobantes avisa que Kuota todavía no emite boletas ni facturas. La vista previa de alertas del Proveedor y el ahorro estimado ya no muestran cifras inventadas, el siguiente nivel de crédito sale de la tabla de niveles y el registro envía el identificador real del dispositivo.
 
+- **Baja de cuenta del Emprendedor** (Perfil › Cerrar mi cuenta): confirma con PIN, anonimiza nombre, DNI, celular, RUC y datos de verificación, cierra sesiones, dispositivos y huella, y conserva ventas, créditos, cobros y bitácora sin datos personales. No deja cerrar con compras al crédito activas, cuotas pendientes, links abiertos, cobros por liquidar ni perfil de Proveedor (`GET /auth/account/closure-check`, `POST /auth/account/close`). Los avisos de abono pendientes en el teléfono pertenecen a una cuenta y se descartan si entra otra.
+
 ## 2026-11-12
 - Licencia explícita (todos los derechos reservados), y en GitHub: secret scanning con push protection, actualizaciones de seguridad de Dependabot, reporte privado de vulnerabilidades y etiquetas del repositorio.
 - APK de pruebas versionado en `releases/` con su SHA-256; documentación completa (arquitectura, despliegue, seguridad, contribuir); CI, plantillas y Dependabot; material de diseño ordenado en `docs/diseno/`; menos avisos de lint.

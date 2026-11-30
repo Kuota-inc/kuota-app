@@ -37,7 +37,8 @@ import { PlanPanel } from '../../components/PlanPanel';
 import { Avatar } from '../../components/Avatar';
 import { PhotoSourceSheet } from '../../components/PhotoSourceSheet';
 import { photoToAvatar } from '../../utils/image';
-import { ChangePinPanel, DevicesPanel, LimitsPanel, SecurityActivityPanel } from './PaymentSecurityPanels';
+import { clearPendingSales } from '../../services/paymentListener';
+import { ChangePinPanel, CloseAccountPanel, DevicesPanel, LimitsPanel, SecurityActivityPanel } from './PaymentSecurityPanels';
 
 interface ProfileScreenProps {
   onBack: () => void;
@@ -639,6 +640,13 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({ onBack, onLogout }
               Cerrar sesión
             </button>
           </div>
+          <button
+            type="button"
+            onClick={() => setActiveModal('modal-cierre')}
+            className="w-full pt-2 text-[11px] font-semibold text-[#4a5f7e] underline underline-offset-2 text-center cursor-pointer"
+          >
+            Cerrar mi cuenta y borrar mis datos
+          </button>
         </section>
       </div>
 
@@ -788,6 +796,16 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({ onBack, onLogout }
 
               {/* 4. Cambiar PIN (backend real) */}
               {activeModal === 'modal-pin' && <ChangePinPanel onClose={closeModal} />}
+              {activeModal === 'modal-cierre' && (
+                <CloseAccountPanel
+                  onClose={closeModal}
+                  onClosed={() => {
+                    clearPendingSales();
+                    closeModal();
+                    if (onLogout) { onLogout(); } else { onBack(); }
+                  }}
+                />
+              )}
 
               {/* 5. Dispositivos, límites y actividad de Kuota Payments */}
               {activeModal === 'modal-dispositivos' && <DevicesPanel onClose={closeModal} />}

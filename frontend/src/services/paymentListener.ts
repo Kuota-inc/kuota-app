@@ -6,7 +6,7 @@
 // Cada notificación de pago reconocida registra una venta DECLARADA (no verificada) en la cuenta:
 // una notificación no es un comprobante, así que no suma como venta verificada.
 import { Capacitor } from '@capacitor/core';
-import { ApiError, api } from '../api/client';
+import { ApiError, api, getMerchantId } from '../api/client';
 import { KuotaNotifications } from '../plugins/kuotaNotifications';
 import { parsePaymentNotification, noticeClientId } from './paymentNotification';
 import { createSalesQueue, type QueuedSale } from './salesQueue';
@@ -19,6 +19,33 @@ let handle: { remove: () => void } | null = null;
 let onCaptured: ((info: { count: number }) => void) | null = null;
 const subscribers = new Set<() => void>();
 
+
+// La cola pertenece a una cuenta: si en este teléfono entra otra persona, los avisos pendientes de la anterior se
+// descartan (no se pueden enviar a la cuenta equivocada).
+const QUEUE_KEY = 'kuota.sales.queue';
+const OWNER_KEY = 'kuota.sales.queue.owner';
+function ownQueue(): boolean {
+  const me = getMerchantId();
+  if (!me) return false;
+  try {
+    const owner = localStorage.getItem(OWNER_KEY);
+    if (owner && owner !== me) localStorage.removeItem(QUEUE_KEY);
+    localStorage.setItem(OWNER_KEY, me);
+  } catch {
+    /* sin almacenamiento */
+  }
+  return true;
+}
+
+/** Borra los avisos que esperan envío (al cerrar la cuenta). */
+export function clearPendingSales() {
+  try {
+    localStorage.removeItem(QUEUE_KEY);
+    localStorage.removeItem(OWNER_KEY);
+  } catch {
+    /* sin almacenamiento */
+  }
+}
 
 // Cola en el teléfono: si no hay red o sesión, el aviso espera y se reenvía solo. La deduplicación real la hace el
 // servidor por client_id (estable por aviso), no el teléfono.
@@ -50,6 +77,7 @@ const queue = createSalesQueue({
 });
 
 async function flushQueue() {
+  if (!ownQueue()) return;
   const report = await queue.flush().catch(() => null);
   if (report && report.created > 0) onCaptured?.({ count: report.created });
 }
@@ -83,6 +111,7 @@ async function attach() {
     const parsed = parsePaymentNotification({ appPackage: data.appPackage, title: data.title, text: data.text });
     // Solo abonos recibidos. Egresos (Yapeaste, pagaste…) y avisos ambiguos no son ventas: se ignoran.
     if (parsed.kind !== 'INCOMING' || parsed.amountCents <= 0) return;
+    if (!ownQueue()) return;
     const postTime = data.postTime && data.postTime > 0 ? data.postTime : Date.now();
     queue.enqueue({
       client_id: noticeClientId(data.appPackage ?? '', postTime, data.title ?? '', data.text ?? ''),

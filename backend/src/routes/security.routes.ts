@@ -30,6 +30,7 @@ import {
   verifyIdentityToken,
   stepUpRequired
 } from '../security/auth.js';
+import { closeAccount, closureBlockers } from '../services/accountClosure.js';
 import { didit, diditRecoveryEnabled } from '../integrations/didit.js';
 import { checkAndLogDiditSession } from '../security/diditGuard.js';
 import { alertMerchant, alertProvider, recentAlerts } from '../security/events.js';
@@ -49,7 +50,7 @@ authRouter.get('/me', async (req, res) => {
   const claimed = headerString(req, 'x-merchant-id');
   if (!claimed) return fail(res, 401, 'NOT_AUTHENTICATED', 'No hay sesión activa.');
   const merchant = await getMerchant(claimed);
-  if (!merchant) return fail(res, 404, 'SESSION_EXPIRED', 'La sesión expiró. Vuelve a iniciar sesión.');
+  if (!merchant || merchant.closed_at) return fail(res, 404, 'SESSION_EXPIRED', 'La sesión expiró. Vuelve a iniciar sesión.');
   if (merchantTokenRequired() && !(await verifyIdentityToken(req, merchant.id))) {
     return fail(res, 401, 'MERCHANT_AUTH_REQUIRED', 'Tu sesión no es válida. Vuelve a iniciar sesión.');
   }
@@ -567,6 +568,30 @@ authRouter.post('/pin/change', authLimiter, requireMerchant, async (req, res) =>
     `Cerramos tus otras sesiones y tus límites estarán reducidos por ${config.cooldownHours} horas. Si no fuiste tú, escríbenos de inmediato.`
   );
   res.json({ success: true, sessions_closed: closed, cooldown_until: cooldownUntil });
+});
+
+// Baja de cuenta: primero qué la impide (para mostrarlo antes de pedir el PIN)…
+authRouter.get('/account/closure-check', requireMerchant, async (req, res) => {
+  const blockers = await closureBlockers(req.auth!.merchantId);
+  res.json({ can_close: blockers.length === 0, blockers });
+});
+
+// …y luego el cierre, confirmado con el PIN. Anonimiza los datos personales y conserva lo que la ley obliga.
+authRouter.post('/account/close', authLimiter, requireMerchant, async (req, res) => {
+  const auth = req.auth!;
+  const ip = clientIp(req);
+  if (req.body?.confirm !== true) return fail(res, 422, 'CONFIRM_REQUIRED', 'Confirma que quieres cerrar tu cuenta.');
+  const check = await checkPin(auth.merchantId, req.body?.current_pin, { ip, deviceId: auth.deviceId, purpose: 'ACCOUNT_CLOSE' });
+  if (!check.ok) return fail(res, check.status, check.code, check.message, check.extra);
+  const blockers = await closureBlockers(auth.merchantId);
+  if (blockers.length > 0) {
+    await audit({ actorType: 'MERCHANT', actorId: auth.merchantId, action: 'ACCOUNT_CLOSE', result: 'DENIED', ip, deviceId: auth.deviceId, details: { blockers: blockers.map((b) => b.code) } });
+    return fail(res, 409, 'ACCOUNT_HAS_OBLIGATIONS', 'Todavía no puedes cerrar tu cuenta.', { blockers });
+  }
+  const reason = typeof req.body?.reason === 'string' ? req.body.reason.replace(/[\u0000-\u001f<>]/g, '').trim().slice(0, 200) || null : null;
+  const closed = await closeAccount(auth.merchantId, reason);
+  await audit({ actorType: 'MERCHANT', actorId: auth.merchantId, action: 'ACCOUNT_CLOSE', result: 'OK', ip, deviceId: auth.deviceId });
+  res.json({ success: true, closed_at: closed?.closedAt ?? null });
 });
 
 // P1-3: Congelamiento inmediato de la propia cuenta por el usuario (comercio o proveedor).
