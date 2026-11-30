@@ -14,6 +14,9 @@ import {
   ExternalLink,
 } from 'lucide-react';
 
+// Comisión típica de un POS con tarjeta, solo como referencia comercial frente a la de Kuota.
+const POS_REFERENCE_PCT = 3.45;
+
 interface ProviderValidatingScreenProps {
   requestId: string;
   onNext: () => void;
@@ -29,7 +32,7 @@ export const ProviderValidatingScreen: React.FC<ProviderValidatingScreenProps> =
   const [providerData, setProviderData] = useState<any>({
     razon_social: null,
     rep_legal: null,
-    approved_limit: null as number | null,
+    approved_limit_cents: null as number | null,
     fee_rate: '1.00%'
   });
   const pollRef = useRef<ReturnType<typeof setInterval> | null>(null);
@@ -93,7 +96,7 @@ export const ProviderValidatingScreen: React.FC<ProviderValidatingScreenProps> =
         if (res?.result) {
           setProviderData((prev: any) => ({
             ...prev,
-            approved_limit: res.result.approved_limit_cents ? res.result.approved_limit_cents / 100 : null,
+            approved_limit_cents: Number.isInteger(res.result.approved_limit_cents) && res.result.approved_limit_cents > 0 ? res.result.approved_limit_cents : null,
             razon_social: res.result.razon_social ?? prev.razon_social,
             rep_legal: res.result.legal_rep_dni ?? prev.rep_legal
           }));
@@ -366,15 +369,15 @@ export const ProviderValidatingScreen: React.FC<ProviderValidatingScreenProps> =
                   <div className="flex items-baseline justify-between border-b border-emerald-100 pb-2">
                     <div>
                       <div className="text-2xl font-black text-[#0b2545] tracking-tight">
-                        S/ {providerData.approved_limit != null ? providerData.approved_limit.toLocaleString('es-PE', { minimumFractionDigits: 2 }) : '—'}
+                        {providerData.approved_limit_cents != null ? `S/ ${(providerData.approved_limit_cents / 100).toLocaleString('es-PE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}` : '—'}
                       </div>
                       <div className="text-[10px] text-[#4a5f7e] mt-0.5 font-medium">
                         Límite autorizado para recaudación y liquidación inmediata
                       </div>
                     </div>
                     <div className="text-right">
-                      <span className="text-xs font-black text-emerald-700 block">71% Ahorro</span>
-                      <span className="text-[10px] text-slate-500">vs POS 3.45%</span>
+                      <span className="text-xs font-black text-emerald-700 block">{Math.max(0, Math.round(((POS_REFERENCE_PCT - FEE_PCT) / POS_REFERENCE_PCT) * 100))}% menos</span>
+                      <span className="text-[10px] text-slate-500">que un POS de {POS_REFERENCE_PCT}% (referencial)</span>
                     </div>
                   </div>
 

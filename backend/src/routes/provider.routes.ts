@@ -276,10 +276,11 @@ providerRouter.get('/kyc/requests/:publicId', async (req, res) => {
     return res.status(404).json({ error: { code: 'KYC_NOT_FOUND', message: 'Solicitud de verificación no encontrada.' } });
   }
 
-  const approvedLimit = row?.approved_limit_cents ?? 4500000;
   const razonSocial = row?.legal_name ?? null;
   const repDni = row?.legal_rep_dni ?? null;
   const status = row?.status ?? 'APPROVED';
+  // El límite solo se muestra cuando la verificación está aprobada; antes no hay límite que mostrar.
+  const approvedLimit = status === 'APPROVED' ? (row?.approved_limit_cents ?? 4500000) : null;
 
   res.json({
     request_id: publicId,

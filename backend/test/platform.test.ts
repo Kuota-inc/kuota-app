@@ -201,6 +201,15 @@ describe('Flujos del núcleo sobre Postgres', () => {
     assert.equal((await call('GET', '/kyc/business-lookup/20519482711')).status, 200);
     const kyc = await call('POST', '/kyc/requests', { session_id: id, ruc: '20519482711', legal_rep_dni: '47891234', whatsapp: '984521893' });
     assert.equal(kyc.status, 201);
+    // Mientras la verificación no está aprobada no se muestra ningún límite; aprobada, sí y en céntimos enteros.
+    const publicId = kyc.body.request_id ?? kyc.body.public_id ?? kyc.body.id;
+    await db.prepare("UPDATE kyc_requests SET status = 'IN_REVIEW' WHERE public_id = ?").run(publicId);
+    const pending = await call('GET', `/kyc/requests/${publicId}`);
+    assert.equal(pending.body.status, 'IN_REVIEW');
+    assert.equal(pending.body.result.approved_limit_cents, null);
+    await db.prepare("UPDATE kyc_requests SET status = 'APPROVED' WHERE public_id = ?").run(publicId);
+    const approved = await call('GET', `/kyc/requests/${publicId}`);
+    assert.ok(Number.isInteger(approved.body.result.approved_limit_cents) && approved.body.result.approved_limit_cents > 0);
     for (const [method, url, body] of [
       ['PUT', '/providers/activity', { category: 'TEXTILES', seniority_range: 'GT_3Y' }],
       ['PUT', '/providers/notifications', { consent: 'GRANTED' }],
