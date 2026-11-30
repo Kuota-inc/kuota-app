@@ -8,6 +8,7 @@ import { PLANS, planOf, withIgv } from '../security/pricing.js';
 import { RUC_IN_REVIEW, RUC_NOT_YOURS, rucOwnership } from '../security/rucOwnership.js';
 import { getMerchantProfile } from '../security/merchantContext.js';
 import { audit } from '../security/audit.js';
+import { limaRangeToUtc } from '../services/salesReport.js';
 import { MAX_NAME_LENGTH, MAX_PRICE_CENTS, MAX_PRODUCTS, MAX_CSV_CHARS, parseCatalogCsv } from '../services/productCatalog.js';
 import { computeScore } from '../services/scoring.service.js';
 import { rateLimit } from '../security/guards.js';
@@ -462,6 +463,45 @@ merchantRouter.get('/sales/monthly', async (req, res) => {
     payment_link: channel(['PAYMENT_LINK']),
     wallet: channel(['YAPE', 'PLIN']),
     manual: channel(['MANUAL', 'OCR'])
+  });
+});
+
+/** Reporte por rango (días de Lima): totales, ticket promedio, comprobado vs declarado y detalle por día. */
+merchantRouter.get('/sales/report', async (req, res) => {
+  const merchant = await getMerchantProfile(req);
+  const range = limaRangeToUtc(req.query.from, req.query.to);
+  if ('error' in range) return res.status(422).json({ error: { code: 'REPORT_RANGE_INVALID', message: range.error } });
+  const rows = (await db
+    .prepare(
+      `SELECT to_char(occurred_at::timestamp - interval '5 hours', 'YYYY-MM-DD') AS day, verified, count(*) AS n, coalesce(sum(amount_cents), 0) AS total
+       FROM sales WHERE merchant_id = ? AND occurred_at >= ? AND occurred_at < ?
+       GROUP BY 1, verified ORDER BY 1`
+    )
+    .all(merchant.id, range.start, range.end)) as Array<{ day: string; verified: number; n: number | string; total: number | string }>;
+  const empty = () => ({ count: 0, total_cents: 0 });
+  const verified = empty();
+  const declared = empty();
+  const byDay = new Map<string, { day: string; count: number; total_cents: number }>();
+  for (const r of rows) {
+    const bucket = Number(r.verified) === 1 ? verified : declared;
+    bucket.count += Number(r.n);
+    bucket.total_cents += Number(r.total);
+    const d = byDay.get(r.day) ?? { day: r.day, count: 0, total_cents: 0 };
+    d.count += Number(r.n);
+    d.total_cents += Number(r.total);
+    byDay.set(r.day, d);
+  }
+  const count = verified.count + declared.count;
+  const total = verified.total_cents + declared.total_cents;
+  res.json({
+    from: range.from,
+    to: range.to,
+    count,
+    total_cents: total,
+    avg_ticket_cents: count ? Math.round(total / count) : 0,
+    verified,
+    declared,
+    by_day: [...byDay.values()]
   });
 });
 

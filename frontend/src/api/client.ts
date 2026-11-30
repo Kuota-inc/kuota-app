@@ -239,6 +239,17 @@ export interface NotificationState {
   workshop: Workshop;
 }
 
+export interface SalesReport {
+  from: string;
+  to: string;
+  count: number;
+  total_cents: number;
+  avg_ticket_cents: number;
+  verified: { count: number; total_cents: number };
+  declared: { count: number; total_cents: number };
+  by_day: Array<{ day: string; count: number; total_cents: number }>;
+}
+
 export interface CalendarInstallment {
   id: string;
   number: number;
@@ -389,6 +400,8 @@ export const api = {
   getCreditLevels: () => apiRequest('/credit/levels'),
   getActivePurchase: () => apiRequest('/credit/purchases/active'),
   getCreditPurchases: () => apiRequest<{ purchases: CreditPurchaseSummary[] }>('/credit/purchases'),
+  getSalesReport: (from: string, to: string) =>
+    apiRequest<SalesReport>(`/merchants/me/sales/report?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`),
   getInstallmentCalendar: () =>
     apiRequest<{ today: string; installments: CalendarInstallment[] }>('/credit/installments/calendar'),
   getInstallmentHistory: () => apiRequest<{ installments: PaidInstallment[] }>('/credit/installments/history'),

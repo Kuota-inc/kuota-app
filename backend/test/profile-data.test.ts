@@ -39,6 +39,7 @@ async function call(method: string, url: string, body?: unknown, extra: Record<s
   return { status: res.status, body: (text ? JSON.parse(text) : {}) as Json };
 }
 const PIN = '582947';
+const { limaRangeToUtc } = await import('../src/services/salesReport.js');
 const refreshTokens = new Map<string, string>();
 async function merchant(dni: string, fullName: string, phone: string) {
   const device = 'profdata_dev_' + crypto.randomBytes(4).toString('hex');
@@ -237,5 +238,40 @@ describe('Datos reales del perfil', () => {
     assert.equal(byId.cal_c.overdue, false);
     assert.equal(byId.cal_c.total, 2);
     assert.deepEqual((await call('GET', '/credit/installments/calendar', undefined, other)).body.installments, []);
+  });
+
+  test('reporte de ventas por rango: totales, ticket promedio, comprobado vs declarado y días de Lima', async () => {
+    resetRateLimits();
+    const me = await merchant('73300070', 'ARCE PAZ LUCIA', '930300070');
+    const other = await merchant('73300071', 'BRAVO SOL DIEGO', '930300071');
+    const mid = me['X-Merchant-Id'];
+    // 2026-03-10 02:00 UTC = 9 de marzo 21:00 en Lima; 2026-03-10 06:00 UTC = 10 de marzo 01:00 en Lima.
+    const sale = (id: string, cents: number, verified: number, at: string) =>
+      db.prepare("INSERT INTO sales (id, merchant_id, source, amount_cents, concept, verified, occurred_at) VALUES (?, ?, 'MANUAL', ?, 'x', ?, ?)").run(id, mid, cents, verified, at);
+    await sale('rep_1', 1000, 1, '2026-03-10 02:00:00');
+    await sale('rep_2', 2000, 0, '2026-03-10 06:00:00');
+    await sale('rep_3', 3000, 0, '2026-03-10 15:00:00');
+    await sale('rep_4', 9999, 1, '2026-03-12 15:00:00');
+
+    const r = await call('GET', '/merchants/me/sales/report?from=2026-03-09&to=2026-03-10', undefined, me);
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    assert.equal(r.body.count, 3);
+    assert.equal(r.body.total_cents, 6000);
+    assert.equal(r.body.avg_ticket_cents, 2000);
+    assert.deepEqual(r.body.verified, { count: 1, total_cents: 1000 });
+    assert.deepEqual(r.body.declared, { count: 2, total_cents: 5000 });
+    assert.deepEqual(r.body.by_day, [
+      { day: '2026-03-09', count: 1, total_cents: 1000 },
+      { day: '2026-03-10', count: 2, total_cents: 5000 }
+    ]);
+
+    const none = await call('GET', '/merchants/me/sales/report?from=2026-01-01&to=2026-01-02', undefined, me);
+    assert.equal(none.body.count, 0);
+    assert.equal(none.body.avg_ticket_cents, 0);
+    assert.equal((await call('GET', '/merchants/me/sales/report?from=2026-03-09&to=2026-03-10', undefined, other)).body.count, 0);
+    for (const q of ['from=hoy&to=2026-03-10', 'from=2026-03-10&to=2026-03-09', 'from=2026-02-30&to=2026-03-01', 'from=2026-01-01&to=2026-12-31']) {
+      assert.equal((await call('GET', `/merchants/me/sales/report?${q}`, undefined, me)).status, 422, q);
+    }
+    assert.ok('error' in limaRangeToUtc('2026-03-01', '2026-06-30'));
   });
 });

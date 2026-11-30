@@ -5,6 +5,7 @@ import { useToast } from '../../components/toast-context';
 import { DialogPanel } from '../../components/DialogPanel';
 import { LoadState } from '../../components/LoadState';
 import { monthLabel } from '../../utils/dates';
+import { SalesReportDialog } from './SalesReportDialog';
 
 export const SalesScreen: React.FC = () => {
   const toast = useToast();
@@ -15,6 +16,7 @@ export const SalesScreen: React.FC = () => {
   const [filter, setFilter] = useState<string>('ALL');
   const [search, setSearch] = useState<string>('');
   const [showManualModal, setShowManualModal] = useState<boolean>(false);
+  const [showReport, setShowReport] = useState(false);
   const [manualAmount, setManualAmount] = useState<string>('');
   const [manualConcept, setManualConcept] = useState<string>('');
   const [debouncedSearch, setDebouncedSearch] = useState<string>('');
@@ -82,6 +84,15 @@ export const SalesScreen: React.FC = () => {
           Registra cobros para aumentar tu Score Kuota y ampliar tu línea.
         </p>
       </div>
+
+      <button
+        type="button"
+        onClick={() => setShowReport(true)}
+        className="w-full h-10 rounded-full border border-[#1a3bb0] text-[#1a3bb0] text-xs font-bold"
+      >
+        Ver y compartir reporte de ventas
+      </button>
+      {showReport && <SalesReportDialog onClose={() => setShowReport(false)} />}
 
       {/* Monthly Sales Summary Card */}
       <div className="p-4 bg-white rounded-3xl border border-[#e1e8f8] shadow-sm space-y-3">
