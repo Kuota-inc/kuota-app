@@ -372,6 +372,43 @@ merchantRouter.post('/products', async (req, res) => {
   res.status(201).json({ id, name: name.trim(), price_cents, is_frequent: !!is_frequent });
 });
 
+// Editar: solo cambia lo que se envía; el servidor valida igual que en el alta.
+merchantRouter.patch('/products/:id', async (req, res) => {
+  const merchant = await getMerchantProfile(req);
+  const { name, price_cents, is_frequent } = req.body ?? {};
+  const sets: string[] = [];
+  const params: any[] = [];
+  if (name !== undefined) {
+    if (typeof name !== 'string' || name.trim().length < 2 || name.trim().length > MAX_NAME_LENGTH) {
+      return res.status(422).json({ error: { code: 'PRODUCT_NAME_REQUIRED', message: 'Escribe el nombre del producto.' } });
+    }
+    sets.push('name = ?');
+    params.push(name.trim());
+  }
+  if (price_cents !== undefined) {
+    if (!Number.isInteger(price_cents) || price_cents <= 0 || price_cents > MAX_PRICE_CENTS) {
+      return res.status(422).json({ error: { code: 'PRODUCT_PRICE_INVALID', message: 'Ingresa un precio mayor a S/ 0.' } });
+    }
+    sets.push('price_cents = ?');
+    params.push(price_cents);
+  }
+  if (is_frequent !== undefined) {
+    sets.push('is_frequent = ?');
+    params.push(is_frequent ? 1 : 0);
+  }
+  if (!sets.length) return res.status(422).json({ error: { code: 'NOTHING_TO_UPDATE', message: 'No hay cambios que guardar.' } });
+  const done = await db.prepare(`UPDATE products SET ${sets.join(', ')} WHERE id = ? AND merchant_id = ? AND deleted_at IS NULL`).run(...params, req.params.id, merchant.id);
+  if (!done.changes) return res.status(404).json({ error: { code: 'PRODUCT_NOT_FOUND', message: 'No encontramos ese producto.' } });
+  res.json(await db.prepare('SELECT * FROM products WHERE id = ?').get(req.params.id));
+});
+
+merchantRouter.delete('/products/:id', async (req, res) => {
+  const merchant = await getMerchantProfile(req);
+  const done = await db.prepare('UPDATE products SET deleted_at = utc_now_text() WHERE id = ? AND merchant_id = ? AND deleted_at IS NULL').run(req.params.id, merchant.id);
+  if (!done.changes) return res.status(404).json({ error: { code: 'PRODUCT_NOT_FOUND', message: 'No encontramos ese producto.' } });
+  res.status(204).end();
+});
+
 // Importación masiva: el cliente solo manda el texto; el servidor valida y decide qué entra.
 merchantRouter.post('/products/import', async (req, res) => {
   const merchant = await getMerchantProfile(req);

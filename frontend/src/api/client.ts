@@ -365,6 +365,9 @@ export const api = {
   getPlan: () => apiRequest('/merchants/me/plan'),
   setPlan: (plan: 'BASIC' | 'PRO') => apiRequest('/merchants/me/plan', { method: 'POST', body: JSON.stringify({ plan }) }),
   getProducts: () => apiRequest('/merchants/me/products'),
+  updateProduct: (id: string, patch: { name?: string; price_cents?: number }) =>
+    apiRequest(`/merchants/me/products/${id}`, { method: 'PATCH', body: JSON.stringify(patch) }),
+  deleteProduct: (id: string) => apiRequest(`/merchants/me/products/${id}`, { method: 'DELETE' }),
   importProducts: (csv: string) =>
     apiRequest<{ imported: number; skipped: Array<{ line: number; reason: string }>; total: number; limit: number }>(
       '/merchants/me/products/import',

@@ -27,6 +27,7 @@ import {
   LogOut
 } from 'lucide-react';
 import { API_ORIGIN, api, type CreditPurchaseSummary, type PaidInstallment, type SalesMonthly } from '../../api/client';
+import { CatalogRow } from './CatalogRow';
 import { supportDisplay, whatsappLink } from '../../config/support';
 import { KuotaBiometric } from '../../plugins/kuotaBiometric';
 import { BiometricSetupSheet } from '../../components/BiometricSetupSheet';
@@ -111,6 +112,7 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({ onBack, onLogout }
 
   const listenerLabel = { ACTIVE: 'Activo', OFF: 'Inactivo', NO_PERMISSION: 'Sin permiso', UNSUPPORTED: 'No disponible' }[listenerState];
   const [catalogProducts, setCatalogProducts] = useState<any[] | null>(null);
+  const [catalogError, setCatalogError] = useState(false);
   const [importState, setImportState] = useState<
     { kind: 'idle' } | { kind: 'busy' } | { kind: 'done'; imported: number; skipped: string[] } | { kind: 'error'; message: string }
   >({ kind: 'idle' });
@@ -130,10 +132,10 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({ onBack, onLogout }
       setMonthly(null);
       api.getSalesMonthly().then(setMonthly).catch(() => setMonthly('error'));
     }
-    if (activeModal === 'modal-productos' && catalogProducts === null) {
-      api.getProducts().then((data: any) => setCatalogProducts(data?.products ?? data ?? [])).catch(() => setCatalogProducts([]));
+    if (activeModal === 'modal-productos' && catalogProducts === null && !catalogError) {
+      api.getProducts().then((data: any) => setCatalogProducts(data?.products ?? data ?? [])).catch(() => setCatalogError(true));
     }
-  }, [activeModal, catalogProducts]);
+  }, [activeModal, catalogProducts, catalogError]);
 
   useEffect(() => {
     api.getWelcomeSummary().then((data: any) => {
@@ -940,17 +942,20 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({ onBack, onLogout }
                     </button>
                   </div>
                   <div className="space-y-2">
-                    {catalogProducts === null && (
+                    {catalogError && (
+                      <div role="alert" className="text-xs text-[#93000a] bg-[#ffdad6] rounded-2xl p-3 text-center">
+                        No pudimos cargar tu catálogo.{' '}
+                        <button type="button" className="font-bold underline" onClick={() => setCatalogError(false)}>Reintentar</button>
+                      </div>
+                    )}
+                    {catalogProducts === null && !catalogError && (
                       <p className="text-xs text-[#4a5f7e] text-center py-4">Cargando catálogo…</p>
                     )}
                     {catalogProducts !== null && catalogProducts.length === 0 && (
                       <p className="text-xs text-[#4a5f7e] text-center py-4">Aún no tienes productos registrados.</p>
                     )}
                     {catalogProducts !== null && catalogProducts.map((p: any) => (
-                      <div key={p.id} className="flex items-center justify-between p-3 rounded-2xl bg-[#eff3ff]">
-                        <span className="text-xs font-bold text-[#151c27]">{p.name}</span>
-                        <span className="text-xs font-black text-[#00248b]">S/ {(p.price_cents / 100).toFixed(2)}</span>
-                      </div>
+                      <CatalogRow key={`${p.id}:${p.name}:${p.price_cents}`} product={p} onChanged={() => setCatalogProducts(null)} />
                     ))}
                   </div>
                   <div className="space-y-2">

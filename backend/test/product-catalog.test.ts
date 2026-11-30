@@ -111,4 +111,29 @@ describe('Catálogo: tope e importación', () => {
     assert.equal(theirs.length, 1, 'solo su producto del onboarding');
     assert.ok(theirs.every((p) => p.price_cents === 50));
   });
+
+  test('editar y borrar: validado, aislado por comercio y libera cupo', async () => {
+    resetRateLimits();
+    const me = await merchant('73300090', 'CRUZ LEON ROSA', '930300090');
+    const other = await merchant('73300091', 'MEZA RIOS PABLO', '930300091');
+    const mine = (await call('GET', '/merchants/me/products', undefined, me)).body[0];
+    const path = `/merchants/me/products/${mine.id}`;
+
+    const up = await call('PATCH', path, { name: '  Pan francés ', price_cents: 35 }, me);
+    assert.equal(up.status, 200, JSON.stringify(up.body));
+    assert.equal(up.body.name, 'Pan francés');
+    assert.equal(up.body.price_cents, 35);
+    assert.equal((await call('PATCH', path, { price_cents: 1.5 }, me)).status, 422);
+    assert.equal((await call('PATCH', path, { price_cents: 0 }, me)).status, 422);
+    assert.equal((await call('PATCH', path, { name: 'x' }, me)).status, 422);
+    assert.equal((await call('PATCH', path, {}, me)).status, 422, 'sin cambios');
+    assert.equal((await call('PATCH', path, { name: 'Robado' }, other)).status, 404, 'de otro comercio');
+    assert.equal((await call('DELETE', path, undefined, other)).status, 404);
+
+    assert.equal((await call('DELETE', path, undefined, me)).status, 204);
+    assert.equal((await call('DELETE', path, undefined, me)).status, 404, 'ya borrado');
+    assert.equal((await call('PATCH', path, { name: 'Otra vez' }, me)).status, 404);
+    assert.deepEqual((await call('GET', '/merchants/me/products', undefined, me)).body, []);
+    assert.equal((await call('POST', '/merchants/me/products', { name: 'Nuevo', price_cents: 100 }, me)).status, 201, 'el cupo se libera');
+  });
 });
