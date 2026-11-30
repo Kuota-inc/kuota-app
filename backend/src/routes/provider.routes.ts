@@ -3,6 +3,7 @@ import { v4 as uuidv4 } from 'uuid';
 import { db } from '../db/database.js';
 import { paymentsDb } from '../db/client.js';
 import { sunatService } from '../services/sunat.service.js';
+import { markProviderSeen, providerFeed } from '../services/providerNotifications.js';
 import { docError, isValidDoc, normalizeDoc, parseDocType } from '../security/identityDoc.js';
 import { startVerification } from '../services/kyc.service.js';
 import { diditEnabled } from '../integrations/didit.js';
@@ -608,13 +609,40 @@ providerRouter.put('/location', (req, res) => {
 });
 
 // PRD 15: Notificaciones y permisos
-providerRouter.put('/notifications', (req, res) => {
-  const { consent = 'GRANTED', token } = req.body;
+providerRouter.put('/notifications', async (req, res) => {
+  const consent = req.body?.consent ?? 'GRANTED';
+  if (!['GRANTED', 'SKIPPED', 'DENIED'].includes(consent)) {
+    return res.status(422).json({ error: { code: 'CONSENT_INVALID', message: 'Opción no válida.' } });
+  }
+  // Se guarda la elección cuando se sabe de qué proveedor es (en pruebas sin sesión solo se responde).
+  const id = headerString(req, 'x-provider-id');
+  if (id) {
+    const authed = await authProvider(req, res);
+    if (authed === undefined) return;
+    if (authed) await db.prepare('UPDATE provider_profiles SET notifications_consent = ? WHERE id = ?').run(consent, authed);
+  }
   res.json({
     status: consent,
     next_step: 'provider_savings',
     provisioning_status: { progress_pct: 100, ready: true }
   });
+});
+
+// Bandeja de avisos del Proveedor (pedidos nuevos y compras saldadas).
+providerRouter.get('/notifications/feed', async (req, res) => {
+  const id = await authProvider(req, res);
+  if (id === undefined) return;
+  if (!id) return res.status(401).json({ error: { code: 'PROVIDER_AUTH_REQUIRED', message: 'Inicia sesión para continuar.' } });
+  const items = await providerFeed(id);
+  res.json({ items, unread_count: items.filter((i) => i.unread).length });
+});
+
+providerRouter.post('/notifications/seen', async (req, res) => {
+  const id = await authProvider(req, res);
+  if (id === undefined) return;
+  if (!id) return res.status(401).json({ error: { code: 'PROVIDER_AUTH_REQUIRED', message: 'Inicia sesión para continuar.' } });
+  await markProviderSeen(id);
+  res.json({ unread_count: 0 });
 });
 
 // PRD 16: Cálculo del ahorro del 71%

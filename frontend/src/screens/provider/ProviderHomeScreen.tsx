@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Activity, ArrowLeft, CheckCircle2, ChevronDown, ChevronRight, Clock, Home, Info, Fingerprint, Landmark, LogOut, PiggyBank, Plus, Search, ShieldCheck, TrendingUp, User, Users, Wallet, X } from 'lucide-react';
+import { Activity, ArrowLeft, Bell, CheckCircle2, ChevronDown, ChevronRight, Clock, Home, Info, Fingerprint, Landmark, LogOut, PiggyBank, Plus, Search, ShieldCheck, TrendingUp, User, Users, Wallet, X } from 'lucide-react';
 import { api, apiRequest, getMerchantId } from '../../api/client';
 import { paymentsApi } from '../../api/payments';
 import type { PaymentLink } from '../../api/payments';
@@ -7,6 +7,7 @@ import { ProfileSwitcher, SWITCH_EVENT } from '../../components/ProfileSwitcher'
 import { useDialog } from '../../hooks/useDialog';
 import { VenderSheet } from '../../components/VenderSheet';
 import { Avatar } from '../../components/Avatar';
+import { ProviderFeedSheet } from './ProviderFeedSheet';
 import { PhotoSourceSheet } from '../../components/PhotoSourceSheet';
 import { photoToAvatar } from '../../utils/image';
 import { biometricPinAvailable, pinFromBiometric } from '../../services/biometricPin';
@@ -96,6 +97,16 @@ export const ProviderHomeScreen: React.FC<{ onLogout: () => void; onSell: () => 
   const [profile, setProfile] = useState<ProviderProfile | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [orders, setOrders] = useState<Order[] | null>(null);
+  const [feedOpen, setFeedOpen] = useState(false);
+  const [unreadFeed, setUnreadFeed] = useState(0);
+  // Cuántos avisos nuevos hay (si falla, no se muestra contador; la hoja igual avisa del error al abrirla).
+  useEffect(() => {
+    let alive = true;
+    api.getProviderNotificationFeed().then((r) => alive && setUnreadFeed(r.unread_count)).catch(() => {});
+    return () => {
+      alive = false;
+    };
+  }, []);
   const [links, setLinks] = useState<PaymentLink[] | null>(null);
   const [q, setQ] = useState('');
   const [needsPin, setNeedsPin] = useState(false);
@@ -447,10 +458,16 @@ export const ProviderHomeScreen: React.FC<{ onLogout: () => void; onSell: () => 
           </p>
           <p className="text-xs text-[#4a5f7e] truncate mt-0.5">{name}</p>
         </div>
+        <button type="button" onClick={() => setFeedOpen(true)} aria-label={unreadFeed > 0 ? `Avisos, ${unreadFeed} nuevos` : 'Avisos'}
+          className="relative w-10 h-10 rounded-full bg-white border border-[#e1e8f8] text-[#1a3bb0] flex items-center justify-center cursor-pointer shrink-0">
+          <Bell size={18} aria-hidden="true" />
+          {unreadFeed > 0 && <span aria-hidden="true" className="absolute -top-0.5 -right-0.5 min-w-[18px] h-[18px] px-1 rounded-full bg-[#ba1a1a] text-white text-[10px] font-black flex items-center justify-center">{unreadFeed > 9 ? '9+' : unreadFeed}</span>}
+        </button>
         <ProfileSwitcher active="PROVIDER" />
         <button type="button" onClick={() => setTab('cuenta')} aria-label="Mi cuenta"
           className="w-10 h-10 rounded-full bg-[#00248b] text-white flex items-center justify-center cursor-pointer shrink-0 overflow-hidden">{profile?.avatar_url ? <Avatar url={profile.avatar_url} name={name} size={40} /> : <User size={18} aria-hidden="true" />}</button>
       </header>
+      {feedOpen && <ProviderFeedSheet onClose={() => setFeedOpen(false)} onSeen={() => setUnreadFeed(0)} />}
 
       <div className="flex-1 overflow-y-auto px-4.5 pb-4 space-y-3">
         <div className="flex items-center gap-2 flex-wrap">

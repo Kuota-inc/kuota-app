@@ -291,6 +291,15 @@ export interface CalendarInstallment {
   provider_name: string | null;
 }
 
+export interface ProviderFeedItem {
+  id: string;
+  kind: 'NEW_ORDER' | 'ORDER_SETTLED';
+  title: string;
+  body: string;
+  at: string;
+  unread: boolean;
+}
+
 export interface NotificationFeedItem {
   id: string;
   kind: 'INSTALLMENT_DUE' | 'INSTALLMENT_OVERDUE' | 'INSTALLMENT_PAID' | 'PURCHASE_ISSUED';
@@ -528,6 +537,8 @@ export const api = {
   getNotificationFeed: () => apiRequest<{ items: NotificationFeedItem[] }>('/merchants/me/notifications/feed'),
   markNotificationsSeen: () =>
     apiRequest<{ unread_count: number }>('/merchants/me/notifications/seen', { method: 'POST' }),
+  getProviderNotificationFeed: () => apiRequest<{ items: ProviderFeedItem[]; unread_count: number }>('/providers/notifications/feed'),
+  markProviderNotificationsSeen: () => apiRequest<{ unread_count: number }>('/providers/notifications/seen', { method: 'POST' }),
   saveProviderNotifications: (consent: string = 'GRANTED') =>
     apiRequest('/providers/notifications', {
       method: 'PUT',

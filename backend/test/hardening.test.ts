@@ -443,6 +443,57 @@ describe('Correo por SMTP', () => {
   });
 });
 
+describe('Avisos del Proveedor', () => {
+  test('el consentimiento se guarda y la bandeja sale de pedidos reales, solo del propio proveedor', async () => {
+    resetRateLimits();
+    const { db: coreDb } = await import('../src/db/database.js');
+    const sid = 'ses_provider_notif_' + Date.now();
+    const conf = await call('POST', '/businesses/confirm', { session_id: sid, ruc: '20601234567', legal_rep_dni: '47891234', whatsapp: '984000444' });
+    assert.equal(conf.status, 201, JSON.stringify(conf.body));
+    assert.equal((await call('POST', `/onboarding/sessions/${sid}/security-pin`, { pin: '739164' })).status, 200);
+    const mine = { 'X-Provider-Id': conf.body.provider_id, 'X-Provider-Token': conf.body.provider_token };
+
+    // Consentimiento: valores válidos se guardan, otros se rechazan.
+    assert.equal((await call('PUT', '/providers/notifications', { consent: 'quizás' }, mine)).status, 422);
+    assert.equal((await call('PUT', '/providers/notifications', { consent: 'SKIPPED' }, mine)).status, 200);
+    const stored = (await coreDb.prepare('SELECT notifications_consent FROM provider_profiles WHERE id = ?').get(conf.body.provider_id)) as { notifications_consent: string };
+    assert.equal(stored.notifications_consent, 'SKIPPED');
+
+    // Sin pedidos no hay avisos (no se inventan); sin sesión no se ve nada.
+    assert.deepEqual((await call('GET', '/providers/notifications/feed', undefined, mine)).body, { items: [], unread_count: 0 });
+    assert.equal((await call('GET', '/providers/notifications/feed', undefined, { 'X-Provider-Id': conf.body.provider_id, 'X-Provider-Token': 'falso' })).status, 401);
+
+    // Un pedido nuevo de un comercio a este proveedor.
+    const m = await register('930000062', '73000062', '739164');
+    const line = (await coreDb.prepare('SELECT id FROM credit_lines WHERE merchant_id = ?').get(m.merchantId)) as { id: string } | undefined;
+    const lineId = line?.id ?? 'lin_notif_test';
+    if (!line) await coreDb.prepare("INSERT INTO credit_lines (id, merchant_id, level, total_limit_cents, used_cents, status) VALUES (?, ?, 1, 140000, 0, 'ACTIVE')").run(lineId, m.merchantId);
+    await coreDb.prepare("INSERT INTO credit_purchases (id, merchant_id, line_id, provider_id, total_cents, down_payment_pct, down_payment_cents, financed_cents, installments_count, status, receipt_number) VALUES ('pur_notif_1', ?, ?, ?, 90000, 50, 45000, 45000, 3, 'ACTIVE_ON_TIME', 'REC-NOTIF-1')").run(m.merchantId, lineId, conf.body.provider_id);
+
+    const feed = (await call('GET', '/providers/notifications/feed', undefined, mine)).body;
+    assert.equal(feed.items.length, 1);
+    assert.equal(feed.items[0].kind, 'NEW_ORDER');
+    assert.ok(feed.items[0].body.includes('S/ 900.00'));
+    assert.equal(feed.unread_count, 1);
+
+    // Abrir la bandeja los marca como vistos; una compra saldada es un aviso nuevo.
+    assert.equal((await call('POST', '/providers/notifications/seen', undefined, mine)).body.unread_count, 0);
+    assert.equal((await call('GET', '/providers/notifications/feed', undefined, mine)).body.unread_count, 0);
+    await coreDb.prepare("UPDATE credit_purchases SET status = 'PAID', settled_at = to_char(now() AT TIME ZONE 'UTC' + interval '1 minute', 'YYYY-MM-DD HH24:MI:SS') WHERE id = 'pur_notif_1'").run();
+    const after = (await call('GET', '/providers/notifications/feed', undefined, mine)).body;
+    assert.deepEqual(after.items.map((i: { kind: string }) => i.kind).sort(), ['NEW_ORDER', 'ORDER_SETTLED']);
+    assert.equal(after.unread_count, 1);
+
+    // Otro proveedor no ve estos pedidos.
+    const sid2 = 'ses_provider_notif2_' + Date.now();
+    const conf2 = await call('POST', '/businesses/confirm', { session_id: sid2, ruc: '20392817263', legal_rep_dni: '47891234', whatsapp: '984000555' });
+    assert.equal(conf2.status, 201, JSON.stringify(conf2.body));
+    assert.equal((await call('POST', `/onboarding/sessions/${sid2}/security-pin`, { pin: '739164' })).status, 200);
+    const other = { 'X-Provider-Id': conf2.body.provider_id, 'X-Provider-Token': conf2.body.provider_token };
+    assert.deepEqual((await call('GET', '/providers/notifications/feed', undefined, other)).body.items, []);
+  });
+});
+
 describe('PRD BUG-01 y BUG-02: acceso', () => {
   test('BUG-01: un proveedor crea su PIN con el id de sesión del celular, inicia sesión y ve su panel', async () => {
     resetRateLimits();

@@ -50,10 +50,10 @@ export const ProviderNotificationsScreen: React.FC<ProviderNotificationsScreenPr
             <Bell size={24} />
           </div>
           <h1 className="text-xl font-black text-[#0b2545] tracking-tight">
-            Notificaciones y Alertas en Vivo
+            Avisos de tu negocio
           </h1>
           <p className="text-xs text-[#4a5f7e]">
-            Entérate al instante cuando un comerciante solicite mercadería o pague una cuota.
+            Entérate cuando un comerciante te haga un pedido o termine de pagar su compra. Los verás en la campana del panel.
           </p>
         </div>
 
@@ -65,8 +65,8 @@ export const ProviderNotificationsScreen: React.FC<ProviderNotificationsScreenPr
           </div>
           <ul className="space-y-1.5 text-[11px] text-blue-100">
             <li className="p-2.5 bg-white/10 rounded-2xl">Un comercio te haga un pedido con crédito Kuota.</li>
-            <li className="p-2.5 bg-white/10 rounded-2xl">Se acredite un pago o una cuota de tus clientes.</li>
-            <li className="p-2.5 bg-white/10 rounded-2xl">Tu cuenta de abono necesite una acción.</li>
+            <li className="p-2.5 bg-white/10 rounded-2xl">Un comercio termine de pagar su compra.</li>
+            
           </ul>
         </div>
 
@@ -74,8 +74,8 @@ export const ProviderNotificationsScreen: React.FC<ProviderNotificationsScreenPr
         <div className="grid grid-cols-3 gap-2 text-center text-xs">
           <div className="p-2 bg-white rounded-xl border border-slate-100 shadow-sm">
             <Zap size={16} className="text-amber-500 mx-auto mb-1" />
-            <div className="font-bold text-[#0b2545] text-[11px]">Alertas 0s</div>
-            <div className="text-[10px] text-[#4a5f7e]">En tiempo real</div>
+            <div className="font-bold text-[#0b2545] text-[11px]">En la app</div>
+            <div className="text-[10px] text-[#4a5f7e]">Al abrir Kuota</div>
           </div>
           <div className="p-2 bg-white rounded-xl border border-slate-100 shadow-sm">
             <ShieldCheck size={16} className="text-[#1a3bb0] mx-auto mb-1" />
