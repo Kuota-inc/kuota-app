@@ -511,3 +511,45 @@ describe('Bitácora y conciliación', () => {
     assert.ok(v.body.broken_at_seq);
   });
 });
+
+describe('Reporte de liquidación del comercio', () => {
+  test('suma bruto, comisión, IGV y neto por día (hora de Lima), separa liquidado de por liquidar y descarga CSV', async () => {
+    await createMerchant('mer_liq', '739164');
+    const s = await login('mer_liq', '739164');
+    const other = await login('mer_otro', '739164');
+    // Dos cobros pagados: uno liquidado (hace 3 días) y otro todavía por liquidar y ya pasado su plazo (hace 5 días).
+    const a = await createActiveLink(s, 20000);
+    const b = await createActiveLink(s, 10000);
+    const day = (n: number) => new Date(Date.now() - n * 86_400_000).toISOString();
+    await db.prepare("UPDATE payment_links SET status = 'PAID', paid_at = ?, settled_at = ? WHERE id = ?").run(day(3), day(2), a.id);
+    await db.prepare("UPDATE payment_links SET status = 'PAID', paid_at = ? WHERE id = ?").run(day(5), b.id);
+    const rows = (await db.prepare('SELECT id, amount_cents, fee_cents, net_cents FROM payment_links WHERE id IN (?, ?)').all(a.id, b.id)) as { id: string; amount_cents: number; fee_cents: number; net_cents: number }[];
+    const gross = rows.reduce((t, r) => t + r.amount_cents, 0);
+    const net = rows.reduce((t, r) => t + r.net_cents, 0);
+    const fee = rows.reduce((t, r) => t + r.fee_cents, 0);
+
+    const from = new Date(Date.now() - 7 * 86_400_000 - 5 * 3_600_000).toISOString().slice(0, 10);
+    const to = new Date(Date.now() - 5 * 3_600_000).toISOString().slice(0, 10);
+    const r = await call('GET', `/payment-links/settlement-report?from=${from}&to=${to}`, undefined, s.headers);
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    assert.equal(r.body.totals.count, 2);
+    assert.equal(r.body.totals.gross_cents, gross);
+    assert.equal(r.body.totals.net_cents, net);
+    assert.equal(r.body.totals.fee_base_cents + r.body.totals.igv_cents, fee, 'base + IGV = comisión, sin perder centavos');
+    assert.equal(r.body.totals.gross_cents - fee, net);
+    assert.equal(r.body.totals.settled_cents + r.body.totals.pending_cents, net);
+    assert.equal(r.body.totals.overdue_count, 1);
+    assert.equal(r.body.payout_tracking, false);
+    assert.equal(r.body.by_day.length, 2);
+
+    // Otro comercio no ve estos cobros; el rango se valida; el CSV se descarga.
+    assert.equal((await call('GET', `/payment-links/settlement-report?from=${from}&to=${to}`, undefined, other.headers)).body.totals.count, 0);
+    assert.equal((await call('GET', '/payment-links/settlement-report?from=2026-13-01&to=2026-13-02', undefined, s.headers)).status, 422);
+    assert.equal((await call('GET', `/payment-links/settlement-report?from=${from}&to=${to}`)).status, 401);
+    const csv = await fetch(`${base}/payment-links/settlement-report?from=${from}&to=${to}&format=csv`, { headers: s.headers });
+    assert.match(csv.headers.get('content-type') ?? '', /text\/csv/);
+    const text = await csv.text();
+    assert.ok(text.startsWith('fecha,cobros,bruto,comision_sin_igv,igv,neto,liquidado,por_liquidar,atrasados'));
+    assert.ok(text.includes('TOTAL,2,'));
+  });
+});

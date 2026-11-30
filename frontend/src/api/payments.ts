@@ -346,3 +346,25 @@ export const paymentsApi = {
       body: JSON.stringify({ window_ms })
     })
 };
+
+export interface SettlementDay {
+  day: string;
+  count: number;
+  gross_cents: number;
+  fee_base_cents: number;
+  igv_cents: number;
+  net_cents: number;
+  settled_cents: number;
+  pending_cents: number;
+  overdue_count: number;
+}
+export interface SettlementReport {
+  from: string;
+  to: string;
+  totals: Omit<SettlementDay, 'day'>;
+  by_day: SettlementDay[];
+  payout_tracking: boolean;
+}
+
+export const getSettlementReport = (from: string, to: string) =>
+  secureRequest<SettlementReport>(`/payment-links/settlement-report?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`);

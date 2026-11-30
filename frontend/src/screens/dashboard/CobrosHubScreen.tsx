@@ -3,6 +3,7 @@ import { ArrowLeft, BadgeCheck, Banknote, History, Loader2, MessageCircle, QrCod
 import { api, API_ORIGIN, apiRequest, type ContactLookup } from '../../api/client';
 import type { PublicLink } from '../../api/payments';
 import { Avatar } from '../../components/Avatar';
+import { SettlementReportDialog } from './SettlementReportDialog';
 
 /** Contacto al que se le va a cobrar: solo viaja el celular que escribió el usuario y lo que respondió el servidor. */
 export interface ChargeContact {
@@ -65,6 +66,7 @@ export const CobrosHubScreen: React.FC<{ onBack: () => void; onCharge: (contact:
   const [errorMsg, setErrorMsg] = useState('');
   const [recents, setRecents] = useState<Recent[]>(readRecents);
   const [scanning, setScanning] = useState(false);
+  const [showSettlements, setShowSettlements] = useState(false);
   const [scanned, setScanned] = useState<{ url: string; info: PublicLink } | null>(null);
   const [scanError, setScanError] = useState('');
   const seq = useRef(0);
@@ -241,6 +243,11 @@ export const CobrosHubScreen: React.FC<{ onBack: () => void; onCharge: (contact:
           className="w-full h-12 rounded-full bg-white border border-[#c9d5f3] text-[#00248b] font-bold text-sm flex items-center justify-center gap-2 shadow-sm cursor-pointer">
           <Banknote size={17} aria-hidden="true" /> Cobrar con link, sin elegir contacto
         </button>
+        <button type="button" onClick={() => setShowSettlements(true)}
+          className="w-full h-11 rounded-full text-[#00248b] font-bold text-xs flex items-center justify-center gap-2 cursor-pointer">
+          <History size={15} aria-hidden="true" /> Ver mis liquidaciones
+        </button>
+        {showSettlements && <SettlementReportDialog onClose={() => setShowSettlements(false)} />}
       </div>
 
       {recents.length > 0 && (

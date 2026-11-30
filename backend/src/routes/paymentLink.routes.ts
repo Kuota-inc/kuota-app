@@ -29,6 +29,8 @@ import { evaluateRisk } from '../security/risk.js';
 import { annulCoupon, ensureCoupon } from '../security/pay360Links.js';
 import { Pay360Error } from '../integrations/pay360.js';
 import { addHours, formatSoles, nowIso } from '../security/time.js';
+import { limaRangeToUtc } from '../services/salesReport.js';
+import { buildSettlementReport, settlementCsv, type PaidLinkRow } from '../services/settlementReport.js';
 
 export const paymentLinkRouter = Router();
 
@@ -213,6 +215,33 @@ paymentLinkRouter.get('/', async (req, res) => {
     .prepare('SELECT * FROM payment_links WHERE merchant_id = ? ORDER BY created_at DESC LIMIT 20')
     .all(req.auth!.merchantId) as Parameters<typeof ownerView>[0][];
   res.json({ data: await Promise.all(rows.map((r) => ownerView(r))) });
+});
+
+// Reporte de liquidación (bruto, comisión, IGV, neto y estado) por rango de días de Lima; ?format=csv lo descarga.
+// Va antes de '/:id' para que «settlement-report» no se tome como un id.
+paymentLinkRouter.get('/settlement-report', async (req, res) => {
+  const range = limaRangeToUtc(req.query.from, req.query.to);
+  if ('error' in range) return fail(res, 422, 'REPORT_RANGE_INVALID', range.error);
+  const iso = (t: string) => `${t.replace(' ', 'T')}.000Z`;
+  const rows = (await db
+    .prepare(
+      `SELECT id, amount_cents, fee_cents, net_cents, paid_at, settled_at FROM payment_links
+       WHERE merchant_id = ? AND status = 'PAID' AND paid_at >= ? AND paid_at < ? ORDER BY paid_at LIMIT 20000`
+    )
+    .all(req.auth!.merchantId, iso(range.start), iso(range.end))) as PaidLinkRow[];
+  const report = buildSettlementReport(rows, new Date(), config.settlementEstimatedHours);
+  if (req.query.format === 'csv') {
+    res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+    res.setHeader('Content-Disposition', `attachment; filename="liquidacion-${range.from}-${range.to}.csv"`);
+    return res.send(settlementCsv(report));
+  }
+  res.json({
+    from: range.from,
+    to: range.to,
+    ...report,
+    // Honestidad: aún no hay seguimiento del desembolso bancario (depende de 360 Pay).
+    payout_tracking: false
+  });
 });
 
 paymentLinkRouter.get('/:id', async (req, res) => {
