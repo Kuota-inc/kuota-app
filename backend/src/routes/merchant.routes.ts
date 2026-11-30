@@ -465,17 +465,35 @@ merchantRouter.get('/sales/summary', async (req, res) => {
 
   const totalCents = (verified.total_cents || 0) + (declared.total_cents || 0);
 
+  // Salud del listener: en los últimos 7 días, ¿llegaron avisos del celular (client_id lo pone solo la ingesta)
+  // o solo ventas anotadas a mano? Si hay ventas a mano y ningún aviso, es probable que Android haya apagado el servicio.
+  const since = new Date(Date.now() - 7 * 24 * 3_600_000).toISOString().slice(0, 19).replace('T', ' ');
+  const recent = await db.prepare(`
+    SELECT
+      count(*) FILTER (WHERE client_id IS NOT NULL) AS listener_count,
+      count(*) FILTER (WHERE client_id IS NULL AND source = 'MANUAL') AS manual_count,
+      max(created_at) FILTER (WHERE client_id IS NOT NULL) AS last_listener_at
+    FROM sales WHERE merchant_id = ? AND created_at >= ?
+  `).get(merchant.id, since) as any;
+  const lastListener = recent?.last_listener_at ? new Date(String(recent.last_listener_at).replace(' ', 'T') + 'Z').toISOString() : null;
+
   res.json({
     total_revenue_cents: totalCents,
     verified: {
       count: verified.count || 0,
       total_cents: verified.total_cents || 0,
-      label: 'Comprobadas (Yape / Plin / Link)'
+      label: 'Comprobadas (cobros por link)'
     },
     declared: {
       count: declared.count || 0,
       total_cents: declared.total_cents || 0,
-      label: 'Declaradas manual'
+      label: 'Declaradas (manual y avisos del celular)'
+    },
+    recent: {
+      window_days: 7,
+      listener_count: Number(recent?.listener_count ?? 0),
+      manual_count: Number(recent?.manual_count ?? 0),
+      last_listener_at: lastListener
     }
   });
 });

@@ -7,6 +7,9 @@ import { LoadState } from '../../components/LoadState';
 import { monthLabel } from '../../utils/dates';
 import { SalesReportDialog } from './SalesReportDialog';
 import { CashbookDialog } from './CashbookDialog';
+import { KuotaNotifications } from '../../plugins/kuotaNotifications';
+import { listenerStatus, onListenerChange, type ListenerStatus } from '../../services/paymentListener';
+import { LISTENER_FIX_STEPS, listenerSeemsSilent } from '../../services/listenerHealth';
 
 export const SalesScreen: React.FC = () => {
   const toast = useToast();
@@ -15,6 +18,9 @@ export const SalesScreen: React.FC = () => {
   const [sales, setSales] = useState<any[]>([]);
   const [score, setScore] = useState<any>(null);
   const [filter, setFilter] = useState<string>('ALL');
+  const [listenerState, setListenerState] = useState<ListenerStatus>(listenerStatus());
+  const [showListenerHelp, setShowListenerHelp] = useState(false);
+  useEffect(() => onListenerChange(() => setListenerState(listenerStatus())), []);
   const [search, setSearch] = useState<string>('');
   const [showManualModal, setShowManualModal] = useState<boolean>(false);
   const [showReport, setShowReport] = useState(false);
@@ -117,7 +123,7 @@ export const SalesScreen: React.FC = () => {
         <div className="grid grid-cols-2 gap-2 pt-2 border-t border-[#e1e8f8]">
           <div className="p-2.5 bg-blue-50/60 rounded-xl">
             <div className="text-[10px] font-bold text-[#1a3bb0]">
-              ✓ Comprobadas (Yape/Plin)
+              ✓ Comprobadas (por link)
             </div>
             <div className="text-sm font-extrabold text-[#0b2545] mt-0.5">
               S/ {((summary?.verified?.total_cents || 0) / 100).toFixed(2)}
@@ -127,7 +133,7 @@ export const SalesScreen: React.FC = () => {
 
           <div className="p-2.5 bg-slate-50 rounded-xl">
             <div className="text-[10px] font-bold text-slate-700">
-              ✎ Declaradas manual
+              ✎ Declaradas (manual y avisos)
             </div>
             <div className="text-sm font-extrabold text-[#0b2545] mt-0.5">
               S/ {((summary?.declared?.total_cents || 0) / 100).toFixed(2)}
@@ -149,8 +155,20 @@ export const SalesScreen: React.FC = () => {
         </button>
 
         <p className="text-[11px] text-[#4a5f7e] px-1 leading-snug">
-          ¿Cobras por Yape o Plin? Activa el listener en <b>Mi cuenta</b> y tus abonos se registran solos como comprobados.
+          ¿Cobras por Yape o Plin? Activa el listener en <b>Mi cuenta</b> y tus abonos se registran solos como declarados (un aviso del celular no es un comprobante).
         </p>
+
+        {listenerSeemsSilent(listenerState, summary?.recent) && (
+          <div role="alert" className="p-3 rounded-2xl bg-amber-50 border border-amber-200 space-y-2">
+            <p className="text-xs font-bold text-amber-900">Tus abonos de Yape/Plin quizá no se están registrando</p>
+            <p className="text-[11px] text-amber-900 leading-snug">
+              Esta semana anotaste ventas a mano y el detector no captó ningún aviso. A veces Android apaga la app para ahorrar batería.
+            </p>
+            <button type="button" onClick={() => setShowListenerHelp(true)} className="px-4 h-9 rounded-full bg-amber-600 text-white text-xs font-bold">
+              Cómo arreglarlo
+            </button>
+          </div>
+        )}
       </div>
 
       {/* Score Kuota Card */}
@@ -201,7 +219,7 @@ export const SalesScreen: React.FC = () => {
         <div role="group" aria-label="Filtrar ventas" className="flex items-center gap-1.5 overflow-x-auto pb-1 text-xs">
           {[
             { id: 'ALL', label: 'Todas' },
-            { id: 'VERIFIED', label: 'Comprobadas (Yape/Plin)' },
+            { id: 'VERIFIED', label: 'Comprobadas' },
             { id: 'DECLARED', label: 'Declaradas' }
           ].map((tab) => (
             <button
@@ -278,6 +296,41 @@ export const SalesScreen: React.FC = () => {
           )}
         </div>
       </div>
+
+      {showListenerHelp && (
+        <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/40" onClick={() => setShowListenerHelp(false)}>
+          <DialogPanel
+            onClose={() => setShowListenerHelp(false)}
+            labelledBy="listener-help-title"
+            className="w-full max-w-md bg-white rounded-t-3xl p-5 space-y-4 max-h-[90vh] overflow-y-auto"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between">
+              <h2 id="listener-help-title" className="text-base font-black text-[#0b2545]">Que Android no apague el detector</h2>
+              <button type="button" onClick={() => setShowListenerHelp(false)} aria-label="Cerrar" className="w-9 h-9 rounded-full bg-[#eff3ff] flex items-center justify-center">
+                <X size={16} />
+              </button>
+            </div>
+            <ol className="space-y-2 list-decimal pl-5 text-xs text-[#0b2545] leading-relaxed">
+              {LISTENER_FIX_STEPS.map((step) => <li key={step}>{step}</li>)}
+            </ol>
+            <button
+              type="button"
+              onClick={() => void KuotaNotifications.openSettings().catch(() => {})}
+              className="w-full h-11 rounded-full bg-[#1a3bb0] text-white text-xs font-bold"
+            >
+              Abrir acceso a notificaciones
+            </button>
+            <button
+              type="button"
+              onClick={() => { setShowListenerHelp(false); setShowManualModal(true); }}
+              className="w-full h-11 rounded-full bg-white border border-[#c5c5d6] text-[#0b2545] text-xs font-bold"
+            >
+              Anotar una venta a mano
+            </button>
+          </DialogPanel>
+        </div>
+      )}
 
       {/* Manual Sale Modal */}
       {showManualModal && (

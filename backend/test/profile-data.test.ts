@@ -309,3 +309,28 @@ describe('Simulador de cuotas', () => {
     assert.equal(active.down_payment_cents, lvl3.body.down_payment_cents);
   });
 });
+
+describe('Salud del listener', () => {
+  test('el resumen cuenta ventas a mano y avisos del celular de los últimos 7 días', async () => {
+    resetRateLimits();
+    const me = await merchant('73300090', 'PAREDES LUNA GISELA', '930300090');
+    const empty = (await call('GET', '/merchants/me/sales/summary', undefined, me)).body;
+    assert.deepEqual(empty.recent, { window_days: 7, listener_count: 0, manual_count: 0, last_listener_at: null });
+
+    assert.equal((await call('POST', '/merchants/me/sales', { amount_cents: 1500, concept: 'Pan' }, me)).status, 201);
+    const onlyManual = (await call('GET', '/merchants/me/sales/summary', undefined, me)).body.recent;
+    assert.equal(onlyManual.manual_count, 1);
+    assert.equal(onlyManual.listener_count, 0);
+
+    const ing = await call('POST', '/merchants/me/sales/ingest', { events: [{ client_id: 'cli_health_0001', source: 'YAPE', amount_cents: 2000, payer_name: 'Ana', operation_ref: 'OP9001', device_ts: new Date().toISOString() }] }, me);
+    assert.equal(ing.body.created, 1, JSON.stringify(ing.body));
+    const both = (await call('GET', '/merchants/me/sales/summary', undefined, me)).body.recent;
+    assert.equal(both.listener_count, 1);
+    assert.equal(both.manual_count, 1);
+    assert.ok(Math.abs(Date.now() - Date.parse(both.last_listener_at)) < 60_000);
+
+    // Otro comercio no ve nada de esto.
+    const other = await merchant('73300091', 'ROJAS CANO MIGUEL', '930300091');
+    assert.equal((await call('GET', '/merchants/me/sales/summary', undefined, other)).body.recent.listener_count, 0);
+  });
+});
