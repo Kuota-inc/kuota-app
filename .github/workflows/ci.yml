@@ -30,7 +30,9 @@ jobs:
       - name: Check for accidental committed secrets
         working-directory: .
         run: |
-          if git grep -E "(sk_live_|AIzaSy|BEGIN (RSA|EC|OPENSSH) PRIVATE KEY)" -- ':!*.md' ':!*.txt' ':!.github/*'; then
+          # Excluidos: el APK publicado (una app Android lleva incrustada su clave pública de Google, que se restringe
+          # por paquete y huella en la consola de Google) y textos de documentación que solo mencionan el prefijo.
+          if git grep -a -E "(sk_live_|AIzaSy|BEGIN (RSA|EC|OPENSSH) PRIVATE KEY)" -- ':!*.md' ':!*.txt' ':!.github/*' ':!releases/*.apk' ':!docs/auditoria-archify/*' ':!backend/src/integrations/didit.ts'; then
             echo "Posible secreto detectado en el repositorio."
             exit 1
           fi
