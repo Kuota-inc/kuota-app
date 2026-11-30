@@ -785,6 +785,32 @@ describe('Panel del proveedor: cuenta de abono y pedidos', () => {
     assert.ok(me.body.settlement.account_masked.endsWith('9012'));
     assert.ok(!JSON.stringify(me.body).includes(cci), 'el CCI completo no se devuelve');
 
+    // Cambiar una cuenta ya registrada queda pendiente; la vigente sigue recibiendo los abonos.
+    const cci2 = '00219400987654321098';
+    const change = await call('PUT', '/providers/settlement-account', { bank: 'BCP', cci: cci2, pin: '739164' }, mine);
+    assert.equal(change.status, 202, JSON.stringify(change.body));
+    assert.equal(change.body.status, 'PENDING');
+    assert.ok(Date.parse(change.body.effective_at) - Date.now() > 23 * 3_600_000, 'espera de 24 h');
+    let me2 = await call('GET', '/providers/me', undefined, mine);
+    assert.ok(me2.body.settlement.account_masked.endsWith('9012'), 'la cuenta vigente no cambia');
+    assert.ok(me2.body.settlement_pending.account_masked.endsWith('1098'));
+    assert.ok(!JSON.stringify(me2.body).includes(cci2), 'el CCI pendiente tampoco se devuelve completo');
+    // Repetir la cuenta vigente no abre un cambio.
+    assert.equal((await call('PUT', '/providers/settlement-account', { bank: 'BCP', cci, pin: '739164' }, mine)).status, 200);
+    assert.ok((await call('GET', '/providers/me', undefined, mine)).body.settlement_pending, 'sigue el cambio pendiente');
+    // Cancelar solo con sesión; sin sesión no.
+    assert.equal((await call('DELETE', '/providers/settlement-account/pending')).status, 401);
+    assert.equal((await call('DELETE', '/providers/settlement-account/pending', undefined, mine)).status, 200);
+    assert.equal((await call('DELETE', '/providers/settlement-account/pending', undefined, mine)).body.error.code, 'NO_PENDING_CHANGE');
+    assert.equal((await call('GET', '/providers/me', undefined, mine)).body.settlement_pending, null);
+    // Al vencer la espera, la cuenta nueva pasa a ser la vigente.
+    assert.equal((await call('PUT', '/providers/settlement-account', { bank: 'BCP', cci: cci2, pin: '739164' }, mine)).status, 202);
+    const { db: coreDb } = await import('../src/db/database.js');
+    await coreDb.prepare('UPDATE provider_profiles SET settlement_pending_at = ? WHERE id = ?').run(new Date(Date.now() - 1000).toISOString(), conf.body.provider_id);
+    me2 = await call('GET', '/providers/me', undefined, mine);
+    assert.ok(me2.body.settlement.account_masked.endsWith('1098'));
+    assert.equal(me2.body.settlement_pending, null);
+
     const orders = await call('GET', '/providers/orders', undefined, mine);
     assert.equal(orders.status, 200);
     assert.deepEqual(orders.body.orders, []);

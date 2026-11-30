@@ -20,6 +20,7 @@ import { optionalIdempotent, rateLimit } from '../security/guards.js';
 import { clientIp, fail, headerString } from '../security/http.js';
 import { avatarUrl, ownerView, type LinkRow } from '../security/links.js';
 import { parseAvatar } from './merchant.routes.js';
+import { activateDueSettlementChange, cancelPendingSettlementChange, effectiveAt, SETTLEMENT_CHANGE_DELAY_HOURS } from '../services/providerSettlement.js';
 
 const sha256 = (v: string) => crypto.createHash('sha256').update(v).digest('hex');
 
@@ -764,13 +765,49 @@ providerRouter.put('/settlement-account', optionalIdempotent, async (req, res) =
     return res.status(401).json({ error: { code: 'PIN_INVALID', message: `PIN incorrecto. Te queda${left === 1 ? '' : 'n'} ${left} intento${left === 1 ? '' : 's'}.` } });
   }
 
-  await db.prepare(`
-    UPDATE provider_profiles SET settlement_bank = ?, settlement_cci = ?, pin_failed_attempts = 0, pin_locked_until = NULL, updated_at = utc_now_text()
-    WHERE id = ?
-  `).run(check.bank, check.cci, providerId);
-  await audit({ actorType: 'MERCHANT', actorId: providerId, action: 'SETTLEMENT_ACCOUNT_SET', result: 'OK', ip, details: { role: 'PROVIDER', bank: check.bank, cci_last4: check.cci.slice(-4) } });
+  await activateDueSettlementChange(providerId, now);
+  const current = (await db.prepare('SELECT settlement_cci FROM provider_profiles WHERE id = ?').get(providerId)) as { settlement_cci: string | null } | undefined;
+  if (current?.settlement_cci === check.cci) {
+    await db.prepare('UPDATE provider_profiles SET pin_failed_attempts = 0, pin_locked_until = NULL WHERE id = ?').run(providerId);
+    return res.json({ success: true, bank: check.bank, account_masked: '•'.repeat(16) + check.cci.slice(-4), status: 'ACTIVE' });
+  }
 
-  res.json({ success: true, bank: check.bank, account_masked: '•'.repeat(16) + check.cci.slice(-4), status: 'ACTIVE' });
+  // Primer registro: inmediato. Cambiar una cuenta ya registrada: queda pendiente y la vigente sigue recibiendo los abonos.
+  if (!current?.settlement_cci) {
+    await db.prepare(`
+      UPDATE provider_profiles SET settlement_bank = ?, settlement_cci = ?, settlement_pending_bank = NULL, settlement_pending_cci = NULL,
+        settlement_pending_at = NULL, pin_failed_attempts = 0, pin_locked_until = NULL, updated_at = utc_now_text()
+      WHERE id = ?
+    `).run(check.bank, check.cci, providerId);
+    await audit({ actorType: 'MERCHANT', actorId: providerId, action: 'SETTLEMENT_ACCOUNT_SET', result: 'OK', ip, details: { role: 'PROVIDER', bank: check.bank, cci_last4: check.cci.slice(-4) } });
+    return res.json({ success: true, bank: check.bank, account_masked: '•'.repeat(16) + check.cci.slice(-4), status: 'ACTIVE' });
+  }
+  const when = effectiveAt(now);
+  await db.prepare(`
+    UPDATE provider_profiles SET settlement_pending_bank = ?, settlement_pending_cci = ?, settlement_pending_at = ?,
+      pin_failed_attempts = 0, pin_locked_until = NULL, updated_at = utc_now_text()
+    WHERE id = ?
+  `).run(check.bank, check.cci, when, providerId);
+  await audit({ actorType: 'MERCHANT', actorId: providerId, action: 'SETTLEMENT_ACCOUNT_CHANGE_REQUESTED', result: 'OK', ip, details: { role: 'PROVIDER', bank: check.bank, cci_last4: check.cci.slice(-4), effective_at: when } });
+  res.status(202).json({
+    success: true,
+    status: 'PENDING',
+    bank: check.bank,
+    account_masked: '•'.repeat(16) + check.cci.slice(-4),
+    effective_at: when,
+    delay_hours: SETTLEMENT_CHANGE_DELAY_HOURS
+  });
+});
+
+// Cancela el cambio pendiente (basta la sesión: cancelar nunca mueve dinero a otra cuenta).
+providerRouter.delete('/settlement-account/pending', async (req, res) => {
+  const providerId = await authProvider(req, res);
+  if (providerId === undefined) return;
+  if (!providerId) return res.status(401).json({ error: { code: 'PROVIDER_AUTH_REQUIRED', message: 'Inicia sesión para continuar.' } });
+  const cancelled = await cancelPendingSettlementChange(providerId);
+  if (!cancelled) return res.status(404).json({ error: { code: 'NO_PENDING_CHANGE', message: 'No hay un cambio de cuenta pendiente.' } });
+  await audit({ actorType: 'MERCHANT', actorId: providerId, action: 'SETTLEMENT_ACCOUNT_CHANGE_CANCELLED', result: 'OK', ip: typeof req.ip === 'string' ? req.ip : null, details: { role: 'PROVIDER' } });
+  res.json({ success: true });
 });
 
 // Pedidos y cobros del proveedor: fuente única de verdad para Inicio y Conciliación (aKuotas! + Kuota Payments).
@@ -889,8 +926,9 @@ providerRouter.get('/me', async (req, res) => {
       "UPDATE provider_profiles SET kyc_status = 'APPROVED', approved_limit_cents = COALESCE(approved_limit_cents, 4500000) WHERE id = ? AND kyc_status = 'IN_REVIEW'"
     ).run(id);
   }
+  await activateDueSettlementChange(id);
   const p = (await db.prepare(
-    'SELECT id, legal_name, ruc, category, kyc_status, fee_bps, approved_limit_cents, settlement_bank, settlement_cci, whatsapp, created_at FROM provider_profiles WHERE id = ?'
+    'SELECT id, legal_name, ruc, category, kyc_status, fee_bps, approved_limit_cents, settlement_bank, settlement_cci, settlement_pending_bank, settlement_pending_cci, settlement_pending_at, whatsapp, created_at FROM provider_profiles WHERE id = ?'
   ).get(id)) as Record<string, any> | undefined;
   if (!p) return res.status(404).json({ error: { code: 'PROVIDER_NOT_FOUND', message: 'Proveedor no encontrado.' } });
   const mask = (v: unknown, keep: number) => (typeof v === 'string' && v.length > keep ? '•'.repeat(v.length - keep) + v.slice(-keep) : v ?? null);
@@ -905,6 +943,9 @@ providerRouter.get('/me', async (req, res) => {
     fee_bps: p.fee_bps,
     approved_limit_cents: p.approved_limit_cents,
     settlement: p.settlement_cci ? { bank: p.settlement_bank, account_masked: mask(p.settlement_cci, 4) } : null,
+    settlement_pending: p.settlement_pending_cci
+      ? { bank: p.settlement_pending_bank, account_masked: mask(p.settlement_pending_cci, 4), effective_at: p.settlement_pending_at }
+      : null,
     whatsapp_masked: mask(p.whatsapp, 3),
     created_at: p.created_at
   });

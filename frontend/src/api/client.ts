@@ -568,10 +568,11 @@ export const api = {
       body: JSON.stringify({ consent })
     }),
   saveSettlementAccount: (data: { bank: string; cci: string; pin: string }) =>
-    apiRequest('/providers/settlement-account', {
+    apiRequest<{ status: 'ACTIVE' | 'PENDING'; bank: string; account_masked: string; effective_at?: string }>('/providers/settlement-account', {
       method: 'PUT',
       body: JSON.stringify(data)
     }),
+  cancelSettlementChange: () => apiRequest<{ success: boolean }>('/providers/settlement-account/pending', { method: 'DELETE' }),
   getProviderOrders: () => apiRequest('/providers/orders'),
   getSavingsEstimate: () => apiRequest('/providers/savings-estimate'),
   activateProvider: () => apiRequest('/providers/activate', { method: 'POST' }),

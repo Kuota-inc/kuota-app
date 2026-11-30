@@ -23,6 +23,7 @@ interface ProviderProfile {
   fee_bps: number | null;
   approved_limit_cents: number | null;
   settlement: { bank: string | null; account_masked: string | null } | null;
+  settlement_pending?: { bank: string | null; account_masked: string | null; effective_at: string } | null;
   whatsapp_masked: string | null;
   avatar_url?: string | null;
 }
@@ -241,7 +242,12 @@ export const ProviderHomeScreen: React.FC<{ onLogout: () => void; onSell: () => 
     setSettSaving(true);
     try {
       const res = await api.saveSettlementAccount({ bank: settBank, cci: settCci, pin: settPin });
-      setProfile((p) => (p ? { ...p, settlement: { bank: res.bank, account_masked: res.account_masked } } : p));
+      if (res.status === 'PENDING' && res.effective_at) {
+        setProfile((p) => (p ? { ...p, settlement_pending: { bank: res.bank, account_masked: res.account_masked, effective_at: res.effective_at! } } : p));
+        toast.success('Guardamos el cambio. Se activará tras la espera de seguridad.');
+      } else {
+        setProfile((p) => (p ? { ...p, settlement: { bank: res.bank, account_masked: res.account_masked } } : p));
+      }
       setShowSettForm(false);
       setSettCci('');
       setSettPin('');
@@ -249,6 +255,16 @@ export const ProviderHomeScreen: React.FC<{ onLogout: () => void; onSell: () => 
       setSettError(e?.message || 'No pudimos guardar la cuenta.');
     } finally {
       setSettSaving(false);
+    }
+  };
+
+  const cancelSettlementChange = async () => {
+    try {
+      await api.cancelSettlementChange();
+      setProfile((p) => (p ? { ...p, settlement_pending: null } : p));
+      toast.success('Cancelamos el cambio de cuenta.');
+    } catch (e: any) {
+      toast.error(e?.message || 'No pudimos cancelar el cambio.');
     }
   };
 
@@ -802,6 +818,15 @@ export const ProviderHomeScreen: React.FC<{ onLogout: () => void; onSell: () => 
                   {profile?.settlement ? 'Editar' : 'Registrar'}{showSettForm ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
                 </button>
               </div>
+              {profile?.settlement_pending && (
+                <div className="mt-2 rounded-xl bg-[#fff8e6] border border-[#f5deb3] p-2.5 text-[11px] text-[#7a5200] space-y-1">
+                  <p>
+                    Cambio en espera: {profile.settlement_pending.bank} {profile.settlement_pending.account_masked}. Se activa el{' '}
+                    {new Date(profile.settlement_pending.effective_at).toLocaleString('es-PE', { dateStyle: 'medium', timeStyle: 'short' })}. Hasta entonces tus abonos van a la cuenta actual.
+                  </p>
+                  <button type="button" onClick={cancelSettlementChange} className="font-bold underline cursor-pointer">Cancelar el cambio</button>
+                </div>
+              )}
               {showSettForm && (
                 <div className="pt-2 space-y-2 border-t border-[#f0f4ff]">
                   <div>
@@ -873,6 +898,15 @@ export const ProviderHomeScreen: React.FC<{ onLogout: () => void; onSell: () => 
                   {profile?.settlement ? 'Editar' : 'Registrar'}{showSettForm ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
                 </button>
               </div>
+              {profile?.settlement_pending && (
+                <div className="mt-2 rounded-xl bg-[#fff8e6] border border-[#f5deb3] p-2.5 text-[11px] text-[#7a5200] space-y-1">
+                  <p>
+                    Cambio en espera: {profile.settlement_pending.bank} {profile.settlement_pending.account_masked}. Se activa el{' '}
+                    {new Date(profile.settlement_pending.effective_at).toLocaleString('es-PE', { dateStyle: 'medium', timeStyle: 'short' })}. Hasta entonces tus abonos van a la cuenta actual.
+                  </p>
+                  <button type="button" onClick={cancelSettlementChange} className="font-bold underline cursor-pointer">Cancelar el cambio</button>
+                </div>
+              )}
               {showSettForm && (
                 <div className="pt-2 space-y-2 border-t border-[#f0f4ff]">
                   <div>
