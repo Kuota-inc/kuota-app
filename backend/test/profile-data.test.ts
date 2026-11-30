@@ -39,6 +39,7 @@ async function call(method: string, url: string, body?: unknown, extra: Record<s
   return { status: res.status, body: (text ? JSON.parse(text) : {}) as Json };
 }
 const PIN = '582947';
+const refreshTokens = new Map<string, string>();
 async function merchant(dni: string, fullName: string, phone: string) {
   const device = 'profdata_dev_' + crypto.randomBytes(4).toString('hex');
   const sid = (await call('POST', '/onboarding/sessions', { role: 'MERCHANT', device_id: device, accepted_terms_version: '2026.1', accepted_privacy_version: '2026.1' })).body.session_id;
@@ -49,6 +50,7 @@ async function merchant(dni: string, fullName: string, phone: string) {
   assert.equal((await call('POST', `/onboarding/sessions/${sid}/security-pin`, { pin: PIN })).status, 200);
   const login = await call('POST', '/auth/sessions', { pin: PIN, phone: `+51${phone}`, device_id: device });
   assert.equal(login.status, 201, JSON.stringify(login.body));
+  refreshTokens.set(login.body.merchant_id, login.body.refresh_token);
   return { 'X-Merchant-Id': login.body.merchant_id, 'X-Merchant-Token': login.body.identity_token, 'X-Device-Id': device } as Record<string, string>;
 }
 
@@ -189,5 +191,18 @@ describe('Datos reales del perfil', () => {
     assert.equal(after.body.items.length, 4);
     assert.ok(after.body.items.every((i: Json) => i.unread === false));
     assert.equal((await call('GET', '/merchants/me/notifications/preferences', undefined, me)).body.unread_count, 0);
+  });
+
+  test('cerrar sesión revoca el refresh token en el servidor', async () => {
+    resetRateLimits();
+    const me = await merchant('73300050', 'DIAZ CRUZ ELENA', '930300050');
+    const refresh = refreshTokens.get(me['X-Merchant-Id']);
+    assert.ok(refresh, 'el login entrega refresh token');
+    assert.equal((await call('POST', '/auth/token/revoke', { refresh_token: refresh })).status, 204);
+    const after = await call('POST', '/auth/token/refresh', { refresh_token: refresh });
+    assert.equal(after.status, 401);
+    assert.equal(after.body.error.code, 'REFRESH_TOKEN_INVALID');
+    assert.equal((await call('POST', '/auth/token/revoke', { refresh_token: 'inexistente' })).status, 204);
+    assert.equal((await call('POST', '/auth/token/revoke', {})).status, 204);
   });
 });

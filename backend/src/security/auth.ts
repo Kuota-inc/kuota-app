@@ -353,6 +353,19 @@ export async function rotateRefreshToken(rawToken: string): Promise<RotateResult
   return { merchantId: row.merchant_id, deviceId: row.device_id, newRefreshToken: newToken };
 }
 
+/**
+ * Cierre de sesión de este teléfono: revoca la familia del refresh token presentado (la posesión del
+ * token basta). Devuelve el comercio afectado, o null si el token no existe; otros dispositivos no se tocan.
+ */
+export async function revokeRefreshFamilyByToken(rawToken: string): Promise<{ merchantId: string; deviceId: string } | null> {
+  const row = await db.prepare('SELECT family_id, merchant_id, device_id FROM refresh_tokens WHERE token_hash = ?')
+    .get(sha256Hex(rawToken)) as { family_id: string; merchant_id: string; device_id: string } | undefined;
+  if (!row) return null;
+  await db.prepare('UPDATE refresh_tokens SET revoked_at = ? WHERE family_id = ? AND revoked_at IS NULL')
+    .run(nowIso(), row.family_id);
+  return { merchantId: row.merchant_id, deviceId: row.device_id };
+}
+
 /** Revoca todos los refresh tokens activos de un comercio (en logout o cambio de PIN). */
 export async function revokeAllRefreshTokens(merchantId: string) {
   await db.prepare('UPDATE refresh_tokens SET revoked_at = ? WHERE merchant_id = ? AND revoked_at IS NULL')

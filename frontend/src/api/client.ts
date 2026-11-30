@@ -87,7 +87,10 @@ export function setMerchantToken(token: string | null) {
 
 export function setMerchantId(id: string | null) {
   memoryMerchantId = id;
-  if (!id) setMerchantToken(null);
+  if (!id) {
+    setMerchantToken(null);
+    setRefreshToken(null); // sin esto, el refresh token reabriría la sesión sin PIN
+  }
   try {
     if (id) localStorage.setItem(MERCHANT_KEY, id);
     else localStorage.removeItem(MERCHANT_KEY);
@@ -210,6 +213,13 @@ export async function apiRequest<T = any>(endpoint: string, options: RequestInit
   } finally {
     clearTimeout(timer);
   }
+}
+
+/** Cierre de sesión: invalida el refresh token en el servidor. Falla en silencio (sin red): igual se borra en el teléfono. */
+export async function revokeRefreshToken(): Promise<void> {
+  const token = getRefreshToken();
+  if (!token) return;
+  await apiRequest('/auth/token/revoke', { method: 'POST', body: JSON.stringify({ refresh_token: token }) }).catch(() => {});
 }
 
 export interface Workshop {

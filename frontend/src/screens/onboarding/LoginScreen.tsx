@@ -124,7 +124,8 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onSuccess, onBack }) =
     } catch (err: any) {
       const msg: string = err?.message ?? '';
       if (msg.includes('bloqueado') || msg.includes('locked') || err?.code === 'PIN_LOCKED') {
-        setError('Tu cuenta está bloqueada temporalmente. Espera unos minutos e inténtalo de nuevo.');
+        // El servidor dice cuántos minutos faltan; el texto fijo solo cubre respuestas sin mensaje.
+        setError(err?.code === 'PIN_LOCKED' && msg ? msg : 'Tu cuenta está bloqueada temporalmente. Espera unos minutos e inténtalo de nuevo.');
       } else if (err?.code === 'PIN_INVALID' || msg.includes('incorrecto') || msg.includes('incorrect')) {
         setError(msg || 'PIN incorrecto. Inténtalo de nuevo.');
       } else {

@@ -23,6 +23,7 @@ import {
   issueRefreshToken,
   rotateRefreshToken,
   revokeAllRefreshTokens,
+  revokeRefreshFamilyByToken,
   merchantTokenRequired,
   revokeIdentityTokens,
   revokeSessions,
@@ -526,6 +527,18 @@ authRouter.post('/token/refresh', authLimiter, async (req, res) => {
   const identityToken = await issueIdentityToken(result.merchantId, result.deviceId);
   await audit({ actorType: 'MERCHANT', actorId: result.merchantId, action: 'TOKEN_REFRESHED', result: 'OK', ip: clientIp(req), deviceId: result.deviceId });
   res.json({ identity_token: identityToken, refresh_token: result.newRefreshToken });
+});
+
+// Cierre de sesión de este teléfono: invalida su refresh token en el servidor. Siempre 204 (no revela si existía).
+authRouter.post('/token/revoke', authLimiter, async (req, res) => {
+  const rawToken = typeof req.body?.refresh_token === 'string' ? req.body.refresh_token : null;
+  if (rawToken) {
+    const revoked = await revokeRefreshFamilyByToken(rawToken);
+    if (revoked) {
+      await audit({ actorType: 'MERCHANT', actorId: revoked.merchantId, action: 'TOKEN_REVOKED', result: 'OK', ip: clientIp(req), deviceId: revoked.deviceId });
+    }
+  }
+  res.status(204).end();
 });
 
 // Confirmación reforzada: PIN + resumen de la acción → permiso de un solo uso.

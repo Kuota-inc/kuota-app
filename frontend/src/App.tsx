@@ -11,8 +11,8 @@ import { AddRucSheet } from './screens/dashboard/AddRucSheet';
 import { PaywallSheet } from './screens/dashboard/PaywallSheet';
 import { getActiveProfile, profilesApi, setActiveProfile, type ProfileKind } from './api/profiles';
 import { isBiometricEnabled, resetSettings, setBiometricEnabled } from './services/appSettings';
-import { refreshListener, setCaptureHandler } from './services/paymentListener';
-import { apiRequest, getMerchantId, getProviderId, setMerchantId, setProviderId } from './api/client';
+import { clearPendingSales, refreshListener, setCaptureHandler } from './services/paymentListener';
+import { apiRequest, getMerchantId, getProviderId, revokeRefreshToken, setMerchantId, setProviderId } from './api/client';
 import { StatusBar, Style } from '@capacitor/status-bar';
 import { useDeviceMode } from './hooks/useDeviceMode';
 import { motion, AnimatePresence } from 'framer-motion';
@@ -156,6 +156,9 @@ function AppShell() {
   // Cerrar sesión: revoca la sesión de cobros (PIN) en el servidor y vuelve al registro.
   const handleLogout = () => {
     resetUser();
+    // El refresh token se manda a revocar antes de borrarlo del teléfono (setMerchantId(null) lo limpia).
+    void revokeRefreshToken();
+    clearPendingSales(); // ventas detectadas sin enviar: son de la persona que cierra sesión
     void logoutPayments().catch(() => {});
     if (getProviderId()) void apiRequest('/providers/logout', { method: 'POST' }).catch(() => {});
     setMerchantId(null);
