@@ -54,6 +54,21 @@ async function merchant(dni: string, fullName: string, phone: string) {
 const ev = (id: string, extra: Json = {}) => ({ client_id: id, source: 'YAPE', amount_cents: 1000, payer_name: 'Juan Pérez', operation_ref: null, device_ts: new Date().toISOString(), ...extra });
 
 describe('Ingesta del listener', () => {
+  test('captura_pagos del score cuenta días con abonos capturados, no avisos', async () => {
+    const { captureScoreFromDays } = await import('../src/services/scoring.service.js');
+    assert.equal(captureScoreFromDays(0), 0);
+    assert.equal(captureScoreFromDays(3), 15);
+    assert.equal(captureScoreFromDays(40), 50, 'tope 50');
+    resetRateLimits();
+    const me = await merchant('73200090', 'QUISPE ROJAS LUZ MARIA', '930200090');
+    const before = await call('GET', '/credit/score/me', undefined, me);
+    assert.equal(before.body.captura_pagos, 0);
+    await call('POST', '/merchants/me/sales/ingest', { events: [ev('ntf_cccccccc_1'), ev('ntf_cccccccc_2', { amount_cents: 3300, payer_name: 'Rosa' })] }, me);
+    const after = await call('GET', '/credit/score/me', undefined, me);
+    assert.equal(after.body.captura_pagos, 5, 'dos avisos el mismo día valen un solo día');
+  });
+
+
   test('crea ventas declaradas y reenviar el mismo aviso no duplica', async () => {
     resetRateLimits();
     const me = await merchant('73200001', 'PEREZ GOMEZ MARIA ELENA', '930200001');

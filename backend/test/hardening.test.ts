@@ -1019,3 +1019,14 @@ describe('Proveedor: revisión manual de la verificación', () => {
     assert.equal(approved.body.kyc_reject_reason, null);
   });
 });
+
+describe('FAQ remota (APK-066)', () => {
+  test('GET /faq es pública y la comisión sale de la configuración', async () => {
+    const r = await call('GET', '/faq');
+    assert.equal(r.status, 200);
+    const items = r.body.items as Array<{ id: string; q: string; a: string }>;
+    assert.ok(items.length >= 3);
+    assert.ok(items.every((i) => i.id && i.q && i.a));
+    assert.match(items.find((i) => i.id === 'comision')!.a, /1 %/);
+  });
+});

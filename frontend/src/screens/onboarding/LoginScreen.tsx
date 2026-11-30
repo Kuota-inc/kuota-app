@@ -224,7 +224,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onSuccess, onBack }) =
     <div className="flex-1 flex flex-col bg-gradient-to-b from-[#f9f9ff] via-[#eff3ff] to-[#e6edfd] overflow-hidden">
       {/* Header */}
       <div className="flex items-center gap-3 px-4.5 pt-5 pb-2">
-        <button
+        <button aria-label="Volver"
           type="button"
           onClick={handleBack}
           className="w-9 h-9 rounded-full bg-white/80 flex items-center justify-center shadow-xs border border-[#e1e8f8] cursor-pointer"

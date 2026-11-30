@@ -5,7 +5,7 @@ import { getMerchantProfile } from '../security/merchantContext.js';
 import { createOpenpayCharge } from '../integrations/openpay.js';
 import { computeScore, explainScore, persistScore } from '../services/scoring.service.js';
 import { config } from '../security/config.js';
-import { verifyIntegrityToken } from '../security/playIntegrity.js';
+import { checkIntegrity } from '../security/integrityPolicy.js';
 import { checkPin } from '../security/auth.js';
 import { audit } from '../security/audit.js';
 import { clientIp, headerString } from '../security/http.js';
@@ -196,7 +196,7 @@ creditRouter.post('/simulations', async (req, res) => {
 // P2P aKuotas: crear nueva compra al crédito
 creditRouter.post('/purchases', async (req, res) => {
   const merchant = await getMerchantProfile(req);
-  const { provider_id, total_cents, installments = 3, integrity_token, integrity_nonce, pin, idempotency_key } = req.body ?? {};
+  const { provider_id, total_cents, installments = 3, pin, idempotency_key } = req.body ?? {};
 
   // Idempotency key: required, opaque string ≤ 64 chars from the client.
   if (typeof idempotency_key !== 'string' || idempotency_key.length < 1 || idempotency_key.length > 64) {
@@ -204,7 +204,7 @@ creditRouter.post('/purchases', async (req, res) => {
   }
 
   // Verificar integridad del APK antes de crear una compra.
-  const integrity = await verifyIntegrityToken(integrity_token, integrity_nonce ?? '');
+  const integrity = await checkIntegrity(req, merchant.id, 'CREDIT_PURCHASE');
   if (!integrity.ok) {
     return res.status(403).json({ error: { code: 'INTEGRITY_FAILED', message: 'No se pudo verificar la integridad del dispositivo.', reason: integrity.reason } });
   }

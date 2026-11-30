@@ -1,6 +1,8 @@
 import { Router } from 'express';
 import { db } from '../db/database.js';
 import { rateLimit } from '../security/guards.js';
+import { config } from '../security/config.js';
+import { buildFaq, FAQ_VERSION } from '../services/faq.js';
 
 export const publicRouter = Router();
 
@@ -11,6 +13,11 @@ publicRouter.get('/stats', (req, res) => {
     average_approval_minutes: 5,
     timestamp: new Date().toISOString()
   });
+});
+
+publicRouter.get('/faq', (_req, res) => {
+  res.set('Cache-Control', 'public, max-age=300');
+  res.json({ version: FAQ_VERSION, items: buildFaq(config.feeBps) });
 });
 
 publicRouter.get('/legal/documents', (req, res) => {

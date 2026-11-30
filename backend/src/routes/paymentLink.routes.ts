@@ -28,6 +28,7 @@ import {
 import { evaluateRisk } from '../security/risk.js';
 import { annulCoupon, ensureCoupon } from '../security/pay360Links.js';
 import { Pay360Error } from '../integrations/pay360.js';
+import { checkIntegrity } from '../security/integrityPolicy.js';
 import { addHours, formatSoles, nowIso } from '../security/time.js';
 import { limaRangeToUtc } from '../services/salesReport.js';
 import { buildSettlementReport, settlementCsv, type PaidLinkRow } from '../services/settlementReport.js';
@@ -270,6 +271,8 @@ paymentLinkRouter.post('/:id/issue', async (req, res) => {
   const found = await ownedLink(req.params.id, auth.merchantId);
   if (!found) return fail(res, 404, 'LINK_NOT_FOUND', 'Link no encontrado.');
   if (!linkSignatureValid(found)) return fail(res, 409, 'LINK_INVALID', 'Este link no es válido. Genera uno nuevo.');
+  const integrity = await checkIntegrity(req, auth.merchantId, 'LINK_ISSUE');
+  if (!integrity.ok) return fail(res, 403, 'INTEGRITY_FAILED', 'No se pudo verificar la integridad del dispositivo.');
   const link = await refreshStatus(found);
   if (link.status === 'ON_HOLD') {
     return fail(res, 409, 'LINK_ON_HOLD', 'Este cobro está en revisión de seguridad. Te avisaremos cuando se active.');

@@ -19,8 +19,14 @@ export interface ScoreBreakdown {
   scoring_level: number;      // 0 = solo app, 1 = enriquecido con SUNAT
 }
 
+/** Puntos por días distintos (últimos 60) con al menos un abono Yape/Plin capturado: 5 por día, tope 50.
+ *  Se cuenta por día y no por aviso: repetir avisos el mismo día no infla el score. */
+export function captureScoreFromDays(activeDays: number): number {
+  return Math.min(50, Math.max(0, Math.floor(activeDays)) * 5);
+}
+
 export async function computeScore(merchantId: string): Promise<ScoreBreakdown> {
-  const [merchant, installments, sales, scoreEvents] = await Promise.all([
+  const [merchant, installments, sales] = await Promise.all([
     db.prepare('SELECT * FROM merchant_profiles WHERE id = ?').get(merchantId),
     db.prepare(`
       SELECT i.status, i.due_date, i.paid_at
@@ -32,12 +38,7 @@ export async function computeScore(merchantId: string): Promise<ScoreBreakdown> 
       SELECT client_id, occurred_at
       FROM sales WHERE merchant_id = ? AND occurred_at IS NOT NULL AND verified = 1
     `).all(merchantId),
-    db.prepare(`
-      SELECT type, COUNT(*) as cnt
-      FROM score_events WHERE merchant_id = ?
-      GROUP BY type
-    `).all(merchantId),
-  ]) as [any, any[], any[], any[]];
+  ]) as [any, any[], any[]];
 
   const now = new Date();
 
@@ -114,10 +115,13 @@ export async function computeScore(merchantId: string): Promise<ScoreBreakdown> 
   }
 
   // captura_pagos (0–50): pagos Yape/Plin capturados por el listener (Bloque 3)
-  const capturas = scoreEvents.find((e: any) => e.type === 'PAYMENT_CAPTURED');
-  const capturaScore = Math.min(50, Math.round((capturas?.cnt ?? 0) * 5));
+  const captured = (await db.prepare(
+    `SELECT COUNT(DISTINCT substr(occurred_at, 1, 10)) AS days FROM sales
+     WHERE merchant_id = ? AND client_id IS NOT NULL AND source IN ('YAPE', 'PLIN') AND occurred_at >= ?`
+  ).get(merchantId, new Date(now.getTime() - 60 * 24 * 60 * 60 * 1000).toISOString())) as { days: number | string } | undefined;
+  const capturaScore = captureScoreFromDays(Number(captured?.days ?? 0));
 
-  if (capturas?.cnt > 0) usedExternalData = true;
+  if (capturaScore > 0) usedExternalData = true;
 
   // ── Total ────────────────────────────────────────────────────────────────────
   const raw = 300 + paymentScore + salesRegScore + diversityScore + geoScore + kycBonus

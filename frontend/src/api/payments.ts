@@ -3,6 +3,7 @@
 // idempotencia en la creación de cobros.
 import { Capacitor } from '@capacitor/core';
 import { forgetBiometric } from '../services/biometricPin';
+import { integrityHeaders } from '../services/playIntegrity';
 import { ApiError, apiRequest, getMerchantId, setMerchantId, setMerchantToken, setRefreshToken, setProviderId, setProviderToken } from './client';
 
 // ------------------------------------------------------------- dispositivo
@@ -291,7 +292,8 @@ export const paymentsApi = {
       headers: { 'Idempotency-Key': idempotencyKey },
       body: JSON.stringify(data)
     }),
-  issueLink: (id: string) => secureRequest<PaymentLink & { url: string; code: string }>(`/payment-links/${id}/issue`, { method: 'POST' }),
+  issueLink: async (id: string) =>
+    secureRequest<PaymentLink & { url: string; code: string }>(`/payment-links/${id}/issue`, { method: 'POST', headers: await integrityHeaders(getMerchantId(), 'LINK_ISSUE') }),
   cancelLink: (id: string) => secureRequest<PaymentLink>(`/payment-links/${id}/cancel`, { method: 'POST' }),
   getLink: (id: string) => secureRequest<PaymentLink>(`/payment-links/${id}`),
   /** Consulta de fondo del estado: nunca abre el pedido de PIN. */

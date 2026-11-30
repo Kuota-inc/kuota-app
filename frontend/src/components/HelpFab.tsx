@@ -1,25 +1,12 @@
 import React, { useEffect, useState } from 'react';
-import { ChevronDown, HelpCircle, MessageCircle, X } from 'lucide-react';
+import { HelpCircle, MessageCircle, X } from 'lucide-react';
 import { getMerchantId } from '../api/client';
 import { whatsappLink } from '../config/support';
-import { feeLabel } from '../config/fee';
-
-const FAQ: { q: string; a: string }[] = [
-  {
-    q: '¿Cuándo me llega mi plata?',
-    a: 'Cuando se conecte el banco, Kuota te liquida en 48 horas hábiles. Mientras estamos en pruebas, los pagos son simulados y no mueven dinero real.'
-  },
-  { q: '¿Cuánto cobra Kuota?', a: `Cobramos ${feeLabel} por cada cobro. Antes de generar el link ves cuánto es la comisión y cuánto recibes neto.` },
-  {
-    q: '¿Qué pasa si mi cliente no paga?',
-    a: 'El link vence a las 48 horas y queda como “Vencido”. Puedes generar uno nuevo desde Nuevo cobro. Si ya pagó y no lo ves, escríbenos.'
-  }
-];
+import { FaqList } from './FaqList';
 
 /** Botón flotante de ayuda: 1 toque desde las pantallas principales. */
 export const HelpFab: React.FC<{ screenName: string }> = ({ screenName }) => {
   const [open, setOpen] = useState(false);
-  const [openIdx, setOpenIdx] = useState<number | null>(null);
 
   useEffect(() => {
     if (!open) return;
@@ -73,20 +60,7 @@ export const HelpFab: React.FC<{ screenName: string }> = ({ screenName }) => {
 
             <div className="space-y-2">
               <p className="text-[11px] font-black text-[#4a5f7e] uppercase tracking-wider">Preguntas frecuentes</p>
-              {FAQ.map((f, i) => (
-                <div key={f.q} className="rounded-2xl border border-[#e1e8f8] overflow-hidden">
-                  <button
-                    type="button"
-                    aria-expanded={openIdx === i}
-                    onClick={() => setOpenIdx(openIdx === i ? null : i)}
-                    className="w-full px-3.5 py-3 flex items-center justify-between gap-3 text-left text-sm font-bold text-[#0b2545] cursor-pointer"
-                  >
-                    {f.q}
-                    <ChevronDown size={16} className={`shrink-0 transition-transform ${openIdx === i ? 'rotate-180' : ''}`} />
-                  </button>
-                  {openIdx === i && <p className="px-3.5 pb-3 text-[13px] text-[#4a5f7e] leading-relaxed">{f.a}</p>}
-                </div>
-              ))}
+              <FaqList />
             </div>
           </div>
         </div>

@@ -1,4 +1,5 @@
 import { deviceId } from './payments';
+import { integrityHeaders } from '../services/playIntegrity';
 import { vaultGet, vaultSet } from '../services/secureVault';
 
 // URL del backend: VITE_API_BASE o Railway en producción.
@@ -167,7 +168,7 @@ export async function apiRequest<T = any>(endpoint: string, options: RequestInit
   const providerId = getProviderId();
   const headers = {
     'Content-Type': 'application/json',
-    'X-App-Version-Code': '5',
+    'X-App-Version-Code': String(__APP_VERSION_CODE__),
     ...(merchantId ? { 'X-Merchant-Id': merchantId } : {}),
     ...(getMerchantToken() ? { 'X-Merchant-Token': getMerchantToken() as string, 'X-Device-Id': deviceId() } : {}),
     ...(providerId ? { 'X-Provider-Id': providerId } : {}),
@@ -580,9 +581,10 @@ export const api = {
   getRecommendedProviders: () => apiRequest('/providers/recommended'),
   getAffiliatedProviders: () => apiRequest('/providers/affiliated'),
   getProviderByQr: (code: string) => apiRequest(`/providers/by-qr?code=${encodeURIComponent(code)}`),
-  createPurchase: (data: { provider_id: string; total_cents: number; installments?: number }) =>
+  createPurchase: async (data: { provider_id: string; total_cents: number; installments?: number }) =>
     apiRequest('/credit/purchases', {
       method: 'POST',
+      headers: await integrityHeaders(getMerchantId(), 'CREDIT_PURCHASE'),
       body: JSON.stringify(data)
     }),
 

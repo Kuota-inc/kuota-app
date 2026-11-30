@@ -1,3 +1,4 @@
+import { FaqList } from '../../components/FaqList';
 import React, { useEffect, useRef, useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
@@ -684,7 +685,7 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({ onBack, onLogout }
                 <div className="space-y-4">
                   <div className="flex items-center justify-between">
                     <h4 className="text-base font-black text-[#151c27]">Estado de Formalidad</h4>
-                    <button
+                    <button aria-label="Cerrar"
                       onClick={closeModal}
                       className="w-7 h-7 rounded-full bg-[#eff3ff] flex items-center justify-center text-[#4a5f7e]"
                     >
@@ -715,7 +716,7 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({ onBack, onLogout }
                 <div className="space-y-4">
                   <div className="flex items-center justify-between">
                     <h4 className="text-base font-black text-[#151c27]">Rubro y Zona Operativa</h4>
-                    <button
+                    <button aria-label="Cerrar"
                       onClick={closeModal}
                       className="w-7 h-7 rounded-full bg-[#eff3ff] flex items-center justify-center text-[#4a5f7e]"
                     >
@@ -825,7 +826,7 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({ onBack, onLogout }
                 <div className="space-y-4">
                   <div className="flex items-center justify-between">
                     <h4 className="text-base font-black text-[#151c27]">Historial de Cuotas aKuotas!</h4>
-                    <button
+                    <button aria-label="Cerrar"
                       onClick={closeModal}
                       className="w-7 h-7 rounded-full bg-[#eff3ff] flex items-center justify-center text-[#4a5f7e]"
                     >
@@ -886,7 +887,7 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({ onBack, onLogout }
                 <div className="space-y-4">
                   <div className="flex items-center justify-between">
                     <h4 className="text-base font-black text-[#151c27]">Balance del Mes</h4>
-                    <button
+                    <button aria-label="Cerrar"
                       onClick={closeModal}
                       className="w-7 h-7 rounded-full bg-[#eff3ff] flex items-center justify-center text-[#4a5f7e]"
                     >
@@ -934,7 +935,7 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({ onBack, onLogout }
                       Catálogo de Productos
                       {catalogProducts !== null && <span className="ml-2 text-xs font-bold text-[#4a5f7e]">{catalogProducts.length}/50</span>}
                     </h4>
-                    <button
+                    <button aria-label="Cerrar"
                       onClick={closeModal}
                       className="w-7 h-7 rounded-full bg-[#eff3ff] flex items-center justify-center text-[#4a5f7e]"
                     >
@@ -1009,7 +1010,7 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({ onBack, onLogout }
                 <div className="space-y-4">
                   <div className="flex items-center justify-between">
                     <h4 className="text-base font-black text-[#151c27]">Comprobantes Emitidos</h4>
-                    <button
+                    <button aria-label="Cerrar"
                       onClick={closeModal}
                       className="w-7 h-7 rounded-full bg-[#eff3ff] flex items-center justify-center text-[#4a5f7e]"
                     >
@@ -1034,27 +1035,14 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({ onBack, onLogout }
                 <div className="space-y-4">
                   <div className="flex items-center justify-between">
                     <h4 className="text-base font-black text-[#151c27]">Preguntas Frecuentes</h4>
-                    <button
+                    <button aria-label="Cerrar"
                       onClick={closeModal}
                       className="w-7 h-7 rounded-full bg-[#eff3ff] flex items-center justify-center text-[#4a5f7e]"
                     >
                       <X size={16} />
                     </button>
                   </div>
-                  <div className="space-y-2.5">
-                    <div className="p-3.5 rounded-2xl bg-[#eff3ff]">
-                      <p className="text-xs font-bold text-[#151c27]">¿Cómo funciona aKuotas!?</p>
-                      <p className="text-xs text-[#4a5f7e] mt-1 leading-relaxed">
-                        Te permite adquirir insumos textiles a 30, 60 y 90 días con 0% interés al pagar a tiempo.
-                      </p>
-                    </div>
-                    <div className="p-3.5 rounded-2xl bg-[#eff3ff]">
-                      <p className="text-xs font-bold text-[#151c27]">¿El listener lee mis mensajes privados?</p>
-                      <p className="text-xs text-[#4a5f7e] mt-1 leading-relaxed">
-                        No. Solo filtra las notificaciones push del sistema financiero de Yape y Plin para validar el monto depositado.
-                      </p>
-                    </div>
-                  </div>
+                  <FaqList />
                   <button
                     type="button"
                     onClick={closeModal}

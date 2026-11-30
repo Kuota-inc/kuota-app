@@ -20,6 +20,23 @@ curl https://<dominio>/api/v1/health
 - Alternativa en Google Cloud (Cloud Run + Cloud SQL, con el job de migraciones): [BACKEND-GCP.md](BACKEND-GCP.md) y el
   trabajo `deploy-staging` del CI, apagado hasta configurar sus variables del repositorio.
 
+## Entornos: staging y producción
+
+Dos servicios Railway separados, cada uno con **su propia base de datos y sus propios secretos** (nunca se comparten
+`DATABASE_URL`, `KUOTA_PIN_PEPPER` ni `KUOTA_SESSION_SECRET`):
+
+| | Staging | Producción |
+|---|---|---|
+| Servicio Railway | `kuota-app-staging` (rama `staging`) | `kuota-app` (rama `main`) |
+| Datos | Solo de prueba. 360 Pay en sandbox: no mueve dinero | Reales |
+| Migraciones | Se aplican primero aquí; si algo falla, se corrige antes de tocar producción | Después de pasar por staging |
+| APK | `VITE_API_BASE=<staging>/api/v1` y `VITE_ENV_NAME=staging` (cinta «Entorno de pruebas») | `VITE_ENV_NAME=production` |
+
+Flujo: PR → staging (`railway up --service kuota-app-staging --ci`) → prueba del APK de staging y
+`PENTEST_BASE=<staging> node security-tests/pentest.mjs --safe` → merge a `main`. **Reversa en staging:** redesplegar la
+versión anterior o recrear la base de pruebas (es descartable); en producción, ver la sección anterior.
+Un APK de staging nunca se publica en `releases/` ni en el release del QR.
+
 ## Variables de entorno
 
 La lista completa y comentada está en [`backend/.env.example`](../backend/.env.example). En producción
