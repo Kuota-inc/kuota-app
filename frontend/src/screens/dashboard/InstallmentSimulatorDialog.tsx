@@ -4,6 +4,7 @@ import { api, type PlanSimulation } from '../../api/client';
 import { DialogPanel } from '../../components/DialogPanel';
 import { solesToCents } from '../../services/cashbookText';
 import { dmy, soles } from '../../services/salesReportText';
+import { track } from '../../lib/analytics';
 
 /** Simula una compra al crédito sin elegir proveedor: lo que se muestra lo calcula el servidor con tu nivel real. */
 export const InstallmentSimulatorDialog: React.FC<{ onClose: () => void }> = ({ onClose }) => {
@@ -23,6 +24,7 @@ export const InstallmentSimulatorDialog: React.FC<{ onClose: () => void }> = ({ 
     setState('loading');
     try {
       setSim(await api.simulatePlan(cents, 3));
+      track('installment_simulated', { amount_cents: cents });
       setState('ok');
     } catch (err) {
       setSim(null);

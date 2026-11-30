@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { api } from '../../api/client';
 import { AlertCircle, ArrowRight, CheckCircle2, IdCard, Lock, MessageSquare, Phone, RefreshCw, ShieldCheck, UserRound } from 'lucide-react';
+import { track } from '../../lib/analytics';
 
 interface MerchantIdentityScreenProps {
   sessionId: string;
@@ -124,6 +125,7 @@ export const MerchantIdentityScreen: React.FC<MerchantIdentityScreenProps> = ({ 
         phone: cleanPhone,
         whatsapp_opt_in: whatsappOptIn
       });
+      track('onboarding_step_done', { role: 'MERCHANT', step: 'identity' });
       onNext(res?.request_id || 'MER-' + Math.floor(10000 + Math.random() * 90000) + '-PE');
     } catch (err: any) {
       setErrorMessage(err?.message || 'No pudimos guardar tus datos. Inténtalo de nuevo.');

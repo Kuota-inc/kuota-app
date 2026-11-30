@@ -3,6 +3,7 @@ import { api } from '../../api/client';
 import { Plus, Trash2, ArrowRight, Sparkles, CheckCircle } from 'lucide-react';
 import { useToast } from '../../components/toast-context';
 import { clearDraft, loadProductsDraft, saveProductsDraft } from '../../services/onboardingDraft';
+import { track } from '../../lib/analytics';
 
 interface MerchantProductsScreenProps {
   sessionId: string;
@@ -56,6 +57,7 @@ export const MerchantProductsScreen: React.FC<MerchantProductsScreenProps> = ({ 
 
       await api.saveProducts(sessionId, validPayload);
       clearDraft('products');
+      track('onboarding_step_done', { role: 'MERCHANT', step: 'products' });
       onNext();
     } catch (err: any) {
       toast.error(err.message || 'Error al guardar productos');

@@ -18,6 +18,7 @@ import {
 } from 'lucide-react';
 import { useToast } from '../../components/toast-context';
 import { clearDraft, loadActivityDraft, saveActivityDraft } from '../../services/onboardingDraft';
+import { track } from '../../lib/analytics';
 
 interface MerchantActivityScreenProps {
   sessionId: string;
@@ -136,6 +137,7 @@ export const MerchantActivityScreen: React.FC<MerchantActivityScreenProps> = ({ 
         business_name: businessName.trim()
       });
       clearDraft('activity');
+      track('onboarding_step_done', { role: 'MERCHANT', step: 'activity' });
       onNext();
     } catch (err: any) {
       toast.error(err.message || 'Error al guardar la actividad');

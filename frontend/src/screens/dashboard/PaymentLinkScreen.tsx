@@ -8,6 +8,7 @@ import { useToast } from '../../components/toast-context';
 import { QrCode } from '../../components/QrCode';
 import { FEE_PCT, MIN_AMOUNT_CENTS, localQuote } from '../../config/fee';
 import type { ChargeContact } from './CobrosHubScreen';
+import { track } from '../../lib/analytics';
 
 interface PaymentLinkScreenProps {
   onBack: () => void;
@@ -122,6 +123,7 @@ export const PaymentLinkScreen: React.FC<PaymentLinkScreenProps> = ({ onBack, on
         return;
       }
       const issued = await paymentsApi.issueLink(draft.id);
+      track('payment_link_created', { amount_cents: amountCents });
       setLink(issued);
       pendingKey.current = null;
     } catch (err) {

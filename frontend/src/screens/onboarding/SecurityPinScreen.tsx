@@ -15,6 +15,7 @@ import {
   KeyRound,
 } from 'lucide-react';
 import { useDialog } from '../../hooks/useDialog';
+import { track } from '../../lib/analytics';
 
 interface SecurityPinScreenProps {
   sessionId: string;
@@ -146,6 +147,7 @@ export const SecurityPinScreen: React.FC<SecurityPinScreenProps> = ({
 
     try {
       await api.setSecurityPin(sessionId, pinA);
+      track('onboarding_step_done', { step: 'pin' });
       setIsSuccess(true);
 
       // Wait for success animation then navigate to Dashboard

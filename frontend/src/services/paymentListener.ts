@@ -11,6 +11,7 @@ import { KuotaNotifications } from '../plugins/kuotaNotifications';
 import { parsePaymentNotification, noticeClientId } from './paymentNotification';
 import { createSalesQueue, type QueuedSale } from './salesQueue';
 import { isListenerPreferred, onSettingsChange, setListenerPreferred } from './appSettings';
+import { track } from '../lib/analytics';
 
 export type ListenerStatus = 'UNSUPPORTED' | 'NO_PERMISSION' | 'OFF' | 'ACTIVE';
 
@@ -79,7 +80,10 @@ const queue = createSalesQueue({
 async function flushQueue() {
   if (!ownQueue()) return;
   const report = await queue.flush().catch(() => null);
-  if (report && report.created > 0) onCaptured?.({ count: report.created });
+  if (report && report.created > 0) {
+    track('listener_sales_captured', { count: report.created });
+    onCaptured?.({ count: report.created });
+  }
 }
 
 const emit = () => subscribers.forEach((fn) => fn());

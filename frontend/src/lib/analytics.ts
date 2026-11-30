@@ -6,6 +6,7 @@
  *  - Los montos viajan como enteros en centavos (no string con coma).
  */
 import posthog from 'posthog-js';
+import { errorInfo, sanitizeProps, type AnalyticsEvent } from '../services/analyticsEvents.ts';
 
 const PH_KEY = import.meta.env.VITE_POSTHOG_KEY as string | undefined;
 const PH_HOST = (import.meta.env.VITE_POSTHOG_HOST as string | undefined) ?? 'https://us.i.posthog.com';
@@ -45,7 +46,24 @@ export function trackScreen(screen: string, props?: Record<string, unknown>) {
   try { posthog.capture('screen_view', { screen, ...props }); } catch { /* noop */ }
 }
 
-export function track(event: string, props?: Record<string, unknown>) {
+export function track(event: AnalyticsEvent, props?: Record<string, unknown>) {
   if (!initialized) return;
-  try { posthog.capture(event, props); } catch { /* noop */ }
+  try { posthog.capture(event, sanitizeProps(props)); } catch { /* noop */ }
+}
+
+/** Reporta un fallo sin mensaje ni stack (podrían traer datos personales): solo tipo, nombre y código. */
+export function reportCrash(err: unknown, kind: 'render' | 'window' | 'promise') {
+  track('app_error', errorInfo(err, kind));
+}
+
+let errorHandlersInstalled = false;
+
+/** Captura errores no controlados de la ventana y promesas rechazadas. */
+export function installErrorReporting() {
+  if (errorHandlersInstalled || typeof window === 'undefined') return;
+  errorHandlersInstalled = true;
+  window.addEventListener('error', (e) => {
+    if (e.error) reportCrash(e.error, 'window');
+  });
+  window.addEventListener('unhandledrejection', (e) => reportCrash(e.reason, 'promise'));
 }

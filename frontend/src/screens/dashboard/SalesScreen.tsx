@@ -10,6 +10,7 @@ import { CashbookDialog } from './CashbookDialog';
 import { KuotaNotifications } from '../../plugins/kuotaNotifications';
 import { listenerStatus, onListenerChange, type ListenerStatus } from '../../services/paymentListener';
 import { LISTENER_FIX_STEPS, listenerSeemsSilent } from '../../services/listenerHealth';
+import { track } from '../../lib/analytics';
 
 export const SalesScreen: React.FC = () => {
   const toast = useToast();
@@ -67,7 +68,9 @@ export const SalesScreen: React.FC = () => {
     e.preventDefault();
     if (!manualAmount || parseFloat(manualAmount) <= 0) return;
     try {
-      await api.createManualSale(Math.round(parseFloat(manualAmount) * 100), manualConcept || 'Venta rápida');
+      const manualCents = Math.round(parseFloat(manualAmount) * 100);
+      await api.createManualSale(manualCents, manualConcept || 'Venta rápida');
+      track('sale_recorded', { source: 'MANUAL', amount_cents: manualCents });
       setShowManualModal(false);
       setManualAmount('');
       setManualConcept('');

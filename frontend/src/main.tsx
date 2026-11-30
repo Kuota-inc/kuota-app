@@ -11,6 +11,9 @@ import '@fontsource/inter/latin-700.css'
 import './index.css'
 import { Root } from './Root.tsx'
 import { initVault } from './services/secureVault'
+import { installErrorReporting } from './lib/analytics'
+
+installErrorReporting()
 
 // Los tokens se leen de la bóveda cifrada antes de pintar la app (si falla, se pide iniciar sesión).
 void initVault()
