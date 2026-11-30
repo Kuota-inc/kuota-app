@@ -153,4 +153,41 @@ describe('Datos reales del perfil', () => {
     assert.match(capt.hint, /no son comprobantes/);
     if (r.body.next_level) assert.equal(r.body.next_level.points_missing, r.body.next_level.min_total - r.body.total);
   });
+
+  test('bandeja de notificaciones: solo datos reales, no leídas hasta abrir la campana, aislada por comercio', async () => {
+    resetRateLimits();
+    const me = await merchant('73300030', 'LUNA SOTO ANA', '930300030');
+    const other = await merchant('73300031', 'RIOS VEGA PEDRO', '930300031');
+    const mid = me['X-Merchant-Id'];
+    const empty = await call('GET', '/merchants/me/notifications/feed', undefined, me);
+    assert.equal(empty.status, 200);
+    assert.deepEqual(empty.body.items, []);
+    assert.equal((await call('GET', '/merchants/me/notifications/preferences', undefined, me)).body.unread_count, 0);
+
+    const line = (await db.prepare('SELECT id FROM credit_lines WHERE merchant_id = ?').get(mid)) as { id: string };
+    const day = 86_400_000;
+    const iso = (ms: number) => new Date(Date.now() + ms).toISOString().slice(0, 19).replace('T', ' ');
+    await db.prepare("INSERT INTO credit_purchases (id, merchant_id, line_id, provider_id, total_cents, down_payment_pct, down_payment_cents, financed_cents, installments_count, receipt_number) VALUES ('pur_nf', ?, ?, 'prov_x', 90000, 50, 45000, 45000, 3, 'REC-NF-1')").run(mid, line.id);
+    const ins = (id: string, n: number, due: number, status: string, paid: number | null) =>
+      db.prepare("INSERT INTO installments (id, purchase_id, number, amount_cents, principal_cents, interest_cents, due_date, status, paid_at) VALUES (?, 'pur_nf', ?, 15000, 14000, 1000, ?, ?, ?)")
+        .run(id, n, iso(due), status, paid === null ? null : iso(paid));
+    await ins('ins_nf1', 1, -10 * day, 'PAID', -11 * day);
+    await ins('ins_nf2', 2, -2 * day, 'PENDING', null);
+    await ins('ins_nf3', 3, 2 * day, 'PENDING', null);
+    await ins('ins_nf4', 4, 20 * day, 'PENDING', null);
+
+    const feed = await call('GET', '/merchants/me/notifications/feed', undefined, me);
+    const kinds = feed.body.items.map((i: Json) => i.kind).sort();
+    assert.deepEqual(kinds, ['INSTALLMENT_DUE', 'INSTALLMENT_OVERDUE', 'INSTALLMENT_PAID', 'PURCHASE_ISSUED']);
+    assert.ok(feed.body.items.every((i: Json) => i.unread === true));
+    assert.match(feed.body.items.find((i: Json) => i.kind === 'INSTALLMENT_OVERDUE').body, /S\/ 150\.00/);
+    assert.equal((await call('GET', '/merchants/me/notifications/preferences', undefined, me)).body.unread_count, 4);
+    assert.deepEqual((await call('GET', '/merchants/me/notifications/feed', undefined, other)).body.items, []);
+
+    await call('POST', '/merchants/me/notifications/seen', {}, me);
+    const after = await call('GET', '/merchants/me/notifications/feed', undefined, me);
+    assert.equal(after.body.items.length, 4);
+    assert.ok(after.body.items.every((i: Json) => i.unread === false));
+    assert.equal((await call('GET', '/merchants/me/notifications/preferences', undefined, me)).body.unread_count, 0);
+  });
 });

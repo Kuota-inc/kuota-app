@@ -11,6 +11,7 @@ Formato libre por fecha, de lo más reciente a lo más antiguo. Los detalles est
 
 - **Higiene de release:** el APK ya no incluye la demo web (`demo.html` ni las respuestas grabadas); los textos de comisión dicen lo mismo que el backend (1 % + IGV, mínimo S/ 4.50 + IGV) y ya no prometen una comisión “fija”.
 
+- **Centro de notificaciones** (campana de Inicio): bandeja con cuotas por vencer (3 días), vencidas, pagos registrados y compras a crédito de los últimos 30 días, con marca «Nuevo» y contador real de no leídas (`GET /merchants/me/notifications/feed`). Se calcula de datos reales: no hay avisos inventados.
 - **Detalle del Score** (Inicio › Ver detalle y cómo subirlo): cada señal con su aporte y su máximo, cómo mejorarla y cuántos puntos faltan para el siguiente nivel (`GET /credit/score/me` ahora incluye `components` y `next_level`). El componente “Pagos Yape/Plin comprobados” aún no suma, porque los avisos del celular no son comprobantes.
 - **Compras a crédito:** Perfil › Historial muestra tus compras con su recibo y cuántas cuotas llevas pagadas (`GET /credit/purchases`).
 - **Consentimientos:** la versión de Términos y Privacidad que se registra al crear la cuenta la decide el servidor (`KUOTA_TERMS_VERSION`, `KUOTA_PRIVACY_VERSION`), no el celular. Si un link vence, el aviso explica que el monto y el concepto siguen en pantalla para generar uno nuevo.

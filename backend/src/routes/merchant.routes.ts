@@ -12,7 +12,7 @@ import { computeScore } from '../services/scoring.service.js';
 import { rateLimit } from '../security/guards.js';
 import { clientIp } from '../security/http.js';
 import { avatarUrl } from '../security/links.js';
-import { getNotificationState, markSeen, parsePreferences, savePreferences, unreadCount } from './notifications.js';
+import { getNotificationState, notificationFeed, markSeen, parsePreferences, savePreferences, unreadCount } from './notifications.js';
 
 export const merchantRouter = Router();
 
@@ -232,6 +232,11 @@ merchantRouter.put('/notifications/preferences', async (req, res) => {
     return res.status(400).json({ error: { code: 'INVALID_PREFERENCES', message: input } });
   }
   res.json(await savePreferences(merchant.id, input));
+});
+
+merchantRouter.get('/notifications/feed', async (req, res) => {
+  const merchant = await getMerchantProfile(req);
+  res.json({ items: await notificationFeed(merchant.id) });
 });
 
 // Abrir el sheet marca las notificaciones como vistas (apaga el punto rojo).

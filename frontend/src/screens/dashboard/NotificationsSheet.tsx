@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { motion, AnimatePresence, useDragControls, useReducedMotion } from 'framer-motion';
-import { api } from '../../api/client';
+import { api, type NotificationFeedItem } from '../../api/client';
 import { useDialog } from '../../hooks/useDialog';
 
 // Bottom sheet "Notificaciones en Kuota" (Stitch · Kuota Fintech Design System).
@@ -32,6 +32,20 @@ const BENEFITS = [
   }
 ];
 
+const FEED_ICON: Record<NotificationFeedItem['kind'], { icon: string; tone: string }> = {
+  INSTALLMENT_DUE: { icon: 'event_upcoming', tone: 'bg-[#fff4e5] text-[#7a4b00]' },
+  INSTALLMENT_OVERDUE: { icon: 'error', tone: 'bg-[#ffdad6] text-[#93000a]' },
+  INSTALLMENT_PAID: { icon: 'check_circle', tone: 'bg-[#d8f5e3] text-[#0b5d2a]' },
+  PURCHASE_ISSUED: { icon: 'shopping_bag', tone: 'bg-[#e7eefe] text-[#1a3bb0]' }
+};
+
+function timeAgo(iso: string, now = Date.now()): string {
+  const diff = new Date(iso).getTime() - now;
+  const days = Math.round(Math.abs(diff) / 86_400_000);
+  if (days === 0) return diff >= 0 ? 'Hoy' : 'Hace un momento';
+  return diff >= 0 ? `En ${days} d` : `Hace ${days} d`;
+}
+
 const FILL = { fontVariationSettings: "'FILL' 1" } as const;
 type SaveState = 'idle' | 'saving' | 'saved' | 'error';
 
@@ -50,6 +64,8 @@ const SheetContent: React.FC<{ onClose: () => void; onSeen?: () => void }> = ({ 
   const [loading, setLoading] = useState(true);
   const [offline, setOffline] = useState(false);
   const [pushActive, setPushActive] = useState(true);
+  const [feed, setFeed] = useState<NotificationFeedItem[] | null>(null);
+  const [feedError, setFeedError] = useState(false);
   const [saveState, setSaveState] = useState<SaveState>('idle');
   const onSeenRef = useRef(onSeen);
   useEffect(() => {
@@ -67,8 +83,12 @@ const SheetContent: React.FC<{ onClose: () => void; onSeen?: () => void }> = ({ 
       })
       .catch(() => alive && setOffline(true))
       .finally(() => alive && setLoading(false));
+    // Primero la bandeja (con sus marcas de "nuevo") y recién después se marca como vista.
     api
-      .markNotificationsSeen()
+      .getNotificationFeed()
+      .then((f) => alive && setFeed(f.items))
+      .catch(() => alive && setFeedError(true))
+      .then(() => api.markNotificationsSeen())
       .then(() => alive && onSeenRef.current?.())
       .catch(() => {});
     return () => {
@@ -179,6 +199,36 @@ const SheetContent: React.FC<{ onClose: () => void; onSeen?: () => void }> = ({ 
             Sin conexión con Kuota: mostramos tus valores por defecto.
           </div>
         )}
+
+        {/* Bandeja: solo avisos reales de tus cuotas y compras */}
+        <section aria-labelledby="notif-feed-title" className="mb-5">
+          <h3 id="notif-feed-title" className="font-['Plus_Jakarta_Sans'] text-[15px] font-semibold mb-2">Tus avisos</h3>
+          {feedError ? (
+            <p role="status" className="text-xs text-[#4A5F7E]">No pudimos cargar tus avisos. Revisa tu conexión.</p>
+          ) : feed === null ? (
+            <p role="status" className="text-xs text-[#4A5F7E]">Cargando tus avisos…</p>
+          ) : feed.length === 0 ? (
+            <p className="text-xs text-[#4A5F7E]">Todo al día. Te avisaremos aquí cuando venza una cuota o registres una compra.</p>
+          ) : (
+            <ul className="flex flex-col gap-2">
+              {feed.map((n) => (
+                <li key={n.id} className="flex items-start gap-3 rounded-2xl bg-[#f7f9ff] p-3">
+                  <div className={`w-9 h-9 rounded-full shrink-0 flex items-center justify-center ${FEED_ICON[n.kind].tone}`} aria-hidden="true">
+                    <span className="material-symbols-outlined text-[20px]" style={FILL}>{FEED_ICON[n.kind].icon}</span>
+                  </div>
+                  <div className="flex-1 min-w-0">
+                    <p className="font-['Plus_Jakarta_Sans'] text-[13px] leading-4 font-semibold">
+                      {n.title}
+                      {n.unread && <span className="ml-2 rounded-full bg-[#1a3bb0] px-1.5 py-0.5 text-[10px] text-white">Nuevo</span>}
+                    </p>
+                    <p className="text-xs text-[#4A5F7E] leading-tight mt-0.5">{n.body}</p>
+                  </div>
+                  <span className="text-[11px] text-[#4A5F7E] shrink-0">{timeAgo(n.at)}</span>
+                </li>
+              ))}
+            </ul>
+          )}
+        </section>
 
         {/* Master toggle */}
         <div className="w-full bg-[#eff3ff] rounded-[20px] p-4 flex items-center justify-between mb-5 shadow-sm">

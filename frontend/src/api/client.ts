@@ -229,6 +229,15 @@ export interface NotificationState {
   workshop: Workshop;
 }
 
+export interface NotificationFeedItem {
+  id: string;
+  kind: 'INSTALLMENT_DUE' | 'INSTALLMENT_OVERDUE' | 'INSTALLMENT_PAID' | 'PURCHASE_ISSUED';
+  title: string;
+  body: string;
+  at: string;
+  unread: boolean;
+}
+
 export interface ContactLookup {
   phone_masked: string;
   registered: boolean;
@@ -437,6 +446,7 @@ export const api = {
       method: 'PUT',
       body: JSON.stringify(prefs)
     }),
+  getNotificationFeed: () => apiRequest<{ items: NotificationFeedItem[] }>('/merchants/me/notifications/feed'),
   markNotificationsSeen: () =>
     apiRequest<{ unread_count: number }>('/merchants/me/notifications/seen', { method: 'POST' }),
   saveProviderNotifications: (consent: string = 'GRANTED') =>

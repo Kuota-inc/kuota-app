@@ -2,8 +2,67 @@
 // del Home y recordatorio del próximo taller.
 import { db } from '../db/database.js';
 
-// Todavía no hay bandeja de avisos: no se inventan "no leídos" (antes siempre aparecían 2 con punto rojo).
-export const UNREAD_DEMO_COUNT = 0;
+export interface FeedItem {
+  id: string;
+  kind: 'INSTALLMENT_DUE' | 'INSTALLMENT_OVERDUE' | 'INSTALLMENT_PAID' | 'PURCHASE_ISSUED';
+  title: string;
+  body: string;
+  at: string; // ISO
+  unread: boolean;
+}
+
+const DAY_MS = 86_400_000;
+/** Las columnas de fecha son texto UTC ('YYYY-MM-DD HH:MM:SS' o ISO): se leen siempre como UTC, nunca como hora local del servidor. */
+function utc(text: string): Date {
+  const t = String(text).trim().replace(' ', 'T');
+  return new Date(/Z$|[+-]\d\d:?\d\d$|^\d{4}-\d\d-\d\d$/.test(t) ? t : `${t}Z`);
+}
+const soles = (cents: number) => `S/ ${(cents / 100).toFixed(2)}`;
+
+/**
+ * Bandeja derivada de datos reales (cuotas y compras a crédito): no se inventan avisos.
+ * "No leído" = ocurrió después de la última vez que abrió la campana.
+ */
+export async function notificationFeed(merchantId: string, now = new Date()): Promise<FeedItem[]> {
+  const p = await prefs(merchantId);
+  const seenAt = p.last_seen_at ? utc(p.last_seen_at).getTime() : 0;
+  const rows = await db.prepare(`
+    SELECT i.id, i.number, i.amount_cents, i.due_date, i.status, i.paid_at, cp.installments_count
+    FROM installments i JOIN credit_purchases cp ON cp.id = i.purchase_id
+    WHERE cp.merchant_id = ?
+  `).all(merchantId) as any[];
+  const purchases = await db.prepare(
+    'SELECT id, total_cents, issued_at FROM credit_purchases WHERE merchant_id = ? ORDER BY issued_at DESC LIMIT 10'
+  ).all(merchantId) as any[];
+
+  const nowMs = now.getTime();
+  const items: FeedItem[] = [];
+  const push = (it: Omit<FeedItem, 'unread' | 'at'>, at: Date) => {
+    if (Number.isNaN(at.getTime())) return;
+    items.push({ ...it, at: at.toISOString(), unread: at.getTime() > seenAt });
+  };
+
+  for (const r of rows) {
+    const due = utc(r.due_date);
+    const label = `Cuota ${r.number} de ${r.installments_count}`;
+    if (r.status === 'PAID') {
+      const paid = r.paid_at ? utc(r.paid_at) : null;
+      if (paid && nowMs - paid.getTime() <= 30 * DAY_MS) {
+        push({ id: `paid:${r.id}`, kind: 'INSTALLMENT_PAID', title: 'Pago registrado', body: `${label} · ${soles(r.amount_cents)}` }, paid);
+      }
+    } else if (due.getTime() < nowMs) {
+      push({ id: `overdue:${r.id}`, kind: 'INSTALLMENT_OVERDUE', title: 'Cuota vencida', body: `${label} · ${soles(r.amount_cents)}. Págala para cuidar tu score.` }, due);
+    } else if (due.getTime() - nowMs <= 3 * DAY_MS) {
+      push({ id: `due:${r.id}`, kind: 'INSTALLMENT_DUE', title: 'Tu cuota vence pronto', body: `${label} · ${soles(r.amount_cents)}` }, new Date(due.getTime() - 3 * DAY_MS));
+    }
+  }
+  for (const c of purchases) {
+    if (nowMs - utc(c.issued_at).getTime() <= 30 * DAY_MS) {
+      push({ id: `purchase:${c.id}`, kind: 'PURCHASE_ISSUED', title: 'Compra a crédito registrada', body: `Total ${soles(c.total_cents)}` }, utc(c.issued_at));
+    }
+  }
+  return items.sort((a, b) => b.at.localeCompare(a.at)).slice(0, 30);
+}
 
 /** Próximo taller: mañana a las 19:00 hora de Lima (UTC-5, sin horario de verano). */
 export function nextWorkshop(now = new Date()) {
@@ -31,7 +90,7 @@ async function prefs(merchantId: string): Promise<PrefRow> {
 }
 
 export async function unreadCount(merchantId: string): Promise<number> {
-  return (await prefs(merchantId)).last_seen_at ? 0 : UNREAD_DEMO_COUNT;
+  return (await notificationFeed(merchantId)).filter((i) => i.unread).length;
 }
 
 export async function getNotificationState(merchantId: string) {
@@ -42,7 +101,7 @@ export async function getNotificationState(merchantId: string) {
     .get(merchantId, workshop.id);
   return {
     push_enabled: p.push_enabled === 1,
-    unread_count: p.last_seen_at ? 0 : UNREAD_DEMO_COUNT,
+    unread_count: await unreadCount(merchantId),
     workshop: { ...workshop, reminder_set: !!reminder }
   };
 }
