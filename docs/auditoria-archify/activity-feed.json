@@ -1,16 +1,42 @@
 {
-  "updated_at": "2026-11-30 17:55 UTC",
+  "updated_at": "2026-11-30 17:59 UTC",
   "branch": "feat/pendientes-apk",
-  "latest_sha": "3ec4ce16db96ccbdc5d6a5ae8e64dea366bb218f",
-  "latest_short_sha": "3ec4ce1",
+  "latest_sha": "e98be027ba265ac6c205bef4d57419d9e2450fed",
+  "latest_short_sha": "e98be02",
   "events": [
+    {
+      "sha": "e98be027ba265ac6c205bef4d57419d9e2450fed",
+      "short_sha": "e98be02",
+      "author": "Claude",
+      "subject": "feat(cuaderno): egresos, cierre del día y balance ingresos − egresos sin tocar el score",
+      "timestamp": 1796061526,
+      "rel_time": "Hace un momento",
+      "date": "Mon Nov 30 12:58:46 2026 -0500",
+      "is_agent": false,
+      "tag": "Feature",
+      "badge_class": "feat",
+      "url": "https://github.com/Kuota-inc/kuota-app/commit/e98be027ba265ac6c205bef4d57419d9e2450fed"
+    },
+    {
+      "sha": "dab0d958edc8bc3f1fe8cf0ed488f39df4bbc37a",
+      "short_sha": "dab0d95",
+      "author": "kuota-portal-agent[bot]",
+      "subject": "chore(agent): sync portal with commit 3ec4ce1 [skip ci]",
+      "timestamp": 1796061314,
+      "rel_time": "Hace 4 min",
+      "date": "Mon Nov 30 17:55:14 2026 +0000",
+      "is_agent": true,
+      "tag": "Agente Kuota",
+      "badge_class": "agent",
+      "url": "https://github.com/Kuota-inc/kuota-app/commit/dab0d958edc8bc3f1fe8cf0ed488f39df4bbc37a"
+    },
     {
       "sha": "3ec4ce16db96ccbdc5d6a5ae8e64dea366bb218f",
       "short_sha": "3ec4ce1",
       "author": "Claude",
       "subject": "feat(ventas): reporte por rango con ticket promedio y comprobado vs declarado, compartible por WhatsApp",
       "timestamp": 1796061298,
-      "rel_time": "Hace un momento",
+      "rel_time": "Hace 4 min",
       "date": "Mon Nov 30 12:54:58 2026 -0500",
       "is_agent": false,
       "tag": "Feature",
@@ -23,7 +49,7 @@
       "author": "kuota-portal-agent[bot]",
       "subject": "chore(agent): sync portal with commit 3a38cc7 [skip ci]",
       "timestamp": 1796050538,
-      "rel_time": "Hace 2 h",
+      "rel_time": "Hace 3 h",
       "date": "Mon Nov 30 14:55:38 2026 +0000",
       "is_agent": true,
       "tag": "Agente Kuota",
@@ -237,32 +263,6 @@
       "tag": "Agente Kuota",
       "badge_class": "agent",
       "url": "https://github.com/Kuota-inc/kuota-app/commit/21d58e48a62134348366142df3ea78c90b8522b0"
-    },
-    {
-      "sha": "6dc5b4a744cca649b16ca9cc30e65097a63a2538",
-      "short_sha": "6dc5b4a",
-      "author": "Kuota",
-      "subject": "Merge pull request #21 from Kuota-inc/fix/proveedor-inicio-conciliacion",
-      "timestamp": 1795062519,
-      "rel_time": "Hace 11 d",
-      "date": "Wed Nov 18 23:28:39 2026 -0500",
-      "is_agent": false,
-      "tag": "Fix",
-      "badge_class": "fix",
-      "url": "https://github.com/Kuota-inc/kuota-app/commit/6dc5b4a744cca649b16ca9cc30e65097a63a2538"
-    },
-    {
-      "sha": "2416b979c5e175404f13b4cc5194c8346fc3cacc",
-      "short_sha": "2416b97",
-      "author": "kuota-portal-agent[bot]",
-      "subject": "chore(agent): sync portal with commit e338ff7 [skip ci]",
-      "timestamp": 1795061959,
-      "rel_time": "Hace 11 d",
-      "date": "Thu Nov 19 04:19:19 2026 +0000",
-      "is_agent": true,
-      "tag": "Agente Kuota",
-      "badge_class": "agent",
-      "url": "https://github.com/Kuota-inc/kuota-app/commit/2416b979c5e175404f13b4cc5194c8346fc3cacc"
     }
   ]
 }
