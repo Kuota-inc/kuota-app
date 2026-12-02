@@ -21,7 +21,7 @@
     "express": "^5.2.1",
     "nodemailer": "^10.6.2",
     "pg": "^8.23.1",
-    "uuid": "^11.1.0"
+    "uuid": "^14.0.3"
   },
   "devDependencies": {
     "@electric-sql/pglite": "^0.5.10",
