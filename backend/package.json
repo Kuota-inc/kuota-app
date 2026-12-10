@@ -33,7 +33,7 @@
     "@types/node": "^26.6.11",
     "@types/nodemailer": "^8.0.2",
     "@types/pg": "^8.23.1",
-    "@types/uuid": "^10.0.0",
+    "@types/uuid": "^11.0.0",
     "tsx": "^4.19.3",
     "typescript": "^7.0.2"
   },
