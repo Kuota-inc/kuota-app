@@ -34,7 +34,7 @@
   "devDependencies": {
     "@capacitor/android": "^8.6.3",
     "@capacitor/cli": "^8.6.3",
-    "@capacitor/ios": "^8.6.3",
+    "@capacitor/ios": "^9.1.0",
     "@tailwindcss/postcss": "^4.3.5",
     "@types/canvas-confetti": "^1.9.0",
     "@types/node": "^24.19.2",
