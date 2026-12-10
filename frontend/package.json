@@ -16,7 +16,7 @@
     "bundle:release": "npm run build:android && cd android && .\\gradlew.bat bundleRelease"
   },
   "dependencies": {
-    "@capacitor/app": "^8.1.2",
+    "@capacitor/app": "^9.0.2",
     "@capacitor/core": "^8.6.3",
     "@capacitor/geolocation": "^8.2.4",
     "@capacitor/status-bar": "^8.0.4",
