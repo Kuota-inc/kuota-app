@@ -1,14 +1,14 @@
 {
-  "generado": "2026-12-10 18:47 UTC",
-  "version_app": "v5.8.0",
-  "fecha_version": "2026-12-10",
-  "endpoints_en_codigo": 324,
+  "generado": "2026-12-12 20:17 UTC",
+  "version_app": "v5.9.0",
+  "fecha_version": "2026-12-12",
+  "endpoints_en_codigo": 326,
   "endpoints_por_archivo": {
     "agentMetaSignup.routes.ts": 3,
     "agentOpenWa.routes.ts": 7,
     "agentProtocol.routes.ts": 20,
     "agenticLandingPage.routes.ts": 3,
-    "buyer.routes.ts": 38,
+    "buyer.routes.ts": 40,
     "cashierPage.routes.ts": 4,
     "credit.routes.ts": 9,
     "dailyCloseAndPush.routes.ts": 10,
@@ -38,7 +38,7 @@
     "endpoints": 14,
     "hallazgos": 6
   },
-  "migraciones": 59,
+  "migraciones": 60,
   "pruebas_backend": 15,
   "pruebas_frontend": 1,
   "hallazgos": [

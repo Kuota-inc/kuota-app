@@ -1,7 +1,7 @@
 # Verificación Automática de la Auditoría contra el Código Actual
 
-> **Generado:** 2026-12-10 18:47 UTC  
-> **Versión de la app en el código:** v5.8.0 (2026-12-10)  
+> **Generado:** 2026-12-12 20:17 UTC  
+> **Versión de la app en el código:** v5.9.0 (2026-12-12)  
 > **Cómo se genera:** el agente `kuota-portal-agent` ejecuta `.github/scripts/audit-verify.py` en cada push a `main`. Lee el código y compara; no usa los informes manuales como fuente de verdad.
 
 ---
@@ -10,17 +10,17 @@
 
 | Concepto | En el código hoy | Documentado en los informes | Lectura |
 | :--- | :--- | :--- | :--- |
-| Endpoints HTTP declarados en `backend/src/routes` | **324** | 14 (críticos, inventario 02) | El inventario cubre solo los críticos; hay 310 rutas sin documentar. |
+| Endpoints HTTP declarados en `backend/src/routes` | **326** | 14 (críticos, inventario 02) | El inventario cubre solo los críticos; hay 312 rutas sin documentar. |
 | Controles de seguridad (`CTL-*`) | n/d (se catalogan a mano) | 27 | Revisar si hay controles nuevos desde v4.0. |
 | Hallazgos (`FND-*`) | 6 verificados | 6 | Ver sección 2. |
-| Migraciones SQL | **59** | n/d | Las migraciones nuevas pueden afectar controles de datos. |
+| Migraciones SQL | **60** | n/d | Las migraciones nuevas pueden afectar controles de datos. |
 | Archivos de prueba backend / frontend | **15** / **1** | n/d | |
 
 ### Endpoints por archivo de rutas
 
 | Archivo | Rutas |
 | :--- | ---: |
-| `buyer.routes.ts` | 38 |
+| `buyer.routes.ts` | 40 |
 | `store.routes.ts` | 37 |
 | `internal.routes.ts` | 33 |
 | `merchant.routes.ts` | 25 |
@@ -125,11 +125,12 @@ Generado por el agente a partir de `backend/src/routes/*.ts`. Es un inventario d
 | `GET` | `/` |
 | `GET` | `/sandbox` |
 
-### `buyer.routes.ts` (38)
+### `buyer.routes.ts` (40)
 
 | Método | Ruta |
 | :--- | :--- |
 | `POST` | `/register` |
+| `POST` | `/activate-from-merchant` |
 | `POST` | `/login` |
 | `GET` | `/me` |
 | `POST` | `/wallet/topup` |
@@ -148,6 +149,7 @@ Generado por el agente a partir de `backend/src/routes/*.ts`. Es un inventario d
 | `POST` | `/account/delete` |
 | `GET` | `/budget` |
 | `PUT` | `/budget` |
+| `GET` | `/network/stores` |
 | `GET` | `/agent/messages` |
 | `POST` | `/agent/messages` |
 | `POST` | `/proposals/:id/choose` |
