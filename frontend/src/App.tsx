@@ -52,7 +52,8 @@ import {
 import { clearAllSwr } from './lib/swrCache';
 import { apiRequest, getMerchantId, KUOTA_STUDIO_URL, setMerchantId, setProviderId } from './api/client';
 import { getBuyerId, setBuyerSession, v2Api } from './api/v2';
-import { forgetSession, isCancelled, logout as logoutPayments, paymentsApi, unlockWithPin } from './api/payments';
+import { v3Api } from './api/v3';
+import { deviceId, forgetSession, isCancelled, logout as logoutPayments, paymentsApi, unlockWithPin } from './api/payments';
 import { useDeviceMode } from './hooks/useDeviceMode';
 import { useDialog } from './hooks/useDialog';
 import { identifyUser, initAnalytics, resetUser, track, trackScreen } from './lib/analytics';
@@ -673,6 +674,28 @@ function AppShell() {
     goTo('buyer');
   };
 
+  const handleSwitchToBuyer = async () => {
+    if (getBuyerId()) {
+      enterBuyer();
+      return;
+    }
+    try {
+      const res = await v3Api.activateBuyerFromMerchant({
+        device_id: deviceId(),
+        device_label: Capacitor.isNativePlatform() ? 'App Kuota (Android)' : 'Navegador (Web)'
+      });
+      setBuyerSession(res.buyer_id, res.buyer_token);
+      toastRef.current.success(
+        res.created
+          ? '¡Perfil de comprador listo! Define tus límites de gasto antes de comprar.'
+          : 'Cambiaste a tu perfil de comprador.'
+      );
+      enterBuyer();
+    } catch (e: any) {
+      toastRef.current.error(e?.message || 'No pudimos abrir tu perfil de comprador.');
+    }
+  };
+
   const openKuotaStudio = () => {
     window.open(KUOTA_STUDIO_URL, '_blank', 'noopener,noreferrer');
   };
@@ -699,9 +722,17 @@ function AppShell() {
       case 'login':
         return (
           <LoginScreen
-            onSuccess={(role, _profiles, accounts) => {
+            onSuccess={(role, _profiles, accounts, preferredMode) => {
               writeFlag(ONBOARDED_KEY, true);
               if (accounts && accounts.includes('COMMERCE') && accounts.includes('BUYER')) {
+                if (preferredMode === 'BUYER') {
+                  enterBuyer();
+                  return;
+                }
+                if (preferredMode === 'COMMERCE') {
+                  enterCommerce();
+                  return;
+                }
                 setAccountChooserOpen(true);
                 enterCommerce();
                 return;
@@ -748,7 +779,11 @@ function AppShell() {
       case 'buyer':
         return (
           <BuyerApp
-            activeTab={(activeTab === 'buyer_prefs' || activeTab === 'buyer_account' ? activeTab : 'buyer_home')}
+            activeTab={
+              activeTab === 'buyer_network' || activeTab === 'buyer_prefs' || activeTab === 'buyer_account'
+                ? activeTab
+                : 'buyer_home'
+            }
             onTabChange={(t) => setActiveTab(t)}
             onLogout={handleLogout}
             hasCommerceAccount={!!getMerchantId()}
@@ -894,6 +929,7 @@ function AppShell() {
               }}
               onOpenCatalog={openKuotaStudio}
               onFormalStatusChange={setIsFormal}
+              onSwitchToBuyer={handleSwitchToBuyer}
             />
           );
         }
@@ -1107,9 +1143,9 @@ function AppShell() {
           {accountChooserOpen && (
             <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-xs flex items-center justify-center p-5" onClick={() => setAccountChooserOpen(false)}>
               <div ref={accountChooserRef} role="dialog" aria-modal="true" onClick={(e) => e.stopPropagation()} className="w-full max-w-xs bg-white rounded-3xl p-5 shadow-2xl space-y-3">
-                <h2 className="text-base font-black text-[#0b2545]">¿Con qué cuenta quieres entrar?</h2>
+                <h2 className="text-base font-black text-[#0b2545]">¿Con qué perfil quieres entrar?</h2>
                 <p className="text-xs text-[#4a5f7e]">
-                  Tu número tiene activa tu cuenta de comercio y tu lista de espera de comprador.
+                  Tu celular tiene activo tu perfil de comercio y tu perfil de comprador en Kuota Commerce.
                 </p>
                 <button
                   type="button"
@@ -1123,8 +1159,8 @@ function AppShell() {
                     <Store size={19} />
                   </div>
                   <div>
-                    <p className="text-xs font-black text-[#0b2545]">Mi comercio</p>
-                    <p className="text-[10px] text-[#4a5f7e]">Ventas, Validador, POS y Agente</p>
+                    <p className="text-xs font-black text-[#0b2545]">Soy comercio</p>
+                    <p className="text-[10px] text-[#4a5f7e]">Ventas, Validador, POS, Agente y Tienda</p>
                   </div>
                 </button>
                 <button
@@ -1135,12 +1171,12 @@ function AppShell() {
                   }}
                   className="w-full p-3.5 rounded-2xl bg-slate-50 hover:bg-[#eff3ff] border border-[#e1e8f8] flex items-center gap-3 text-left cursor-pointer"
                 >
-                  <div className="w-10 h-10 rounded-xl bg-amber-100 text-amber-900 flex items-center justify-center">
+                  <div className="w-10 h-10 rounded-xl bg-emerald-100 text-emerald-800 flex items-center justify-center">
                     <ShoppingBag size={19} />
                   </div>
                   <div>
-                    <p className="text-xs font-black text-[#0b2545]">Mis compras</p>
-                    <p className="text-[10px] text-[#4a5f7e]">Lista de espera y preferencias</p>
+                    <p className="text-xs font-black text-[#0b2545]">Quiero comprar</p>
+                    <p className="text-[10px] text-[#4a5f7e]">Agente IA, Red de Comercios y 360 Pay</p>
                   </div>
                 </button>
               </div>
@@ -1238,17 +1274,20 @@ function AppShell() {
           </div>
 
           <div className="space-y-2 pt-2 border-t border-slate-700">
-            <div className="flex items-center gap-1.5 text-xs font-bold text-amber-300">
-              <ShoppingBag size={14} /> Comprador en lista de espera
+            <div className="flex items-center gap-1.5 text-xs font-bold text-emerald-300">
+              <ShoppingBag size={14} /> Quiero comprar (Kuota Commerce)
             </div>
-            <div className="grid grid-cols-3 gap-1.5 text-xs">
-              <button type="button" onClick={() => { setAppMode('buyer'); goTo('buyer'); setActiveTab('buyer_home'); }} className={`p-2 rounded-xl text-left cursor-pointer ${currentScreen === 'buyer' && activeTab === 'buyer_home' ? 'bg-amber-600 font-bold' : 'bg-slate-700/60 hover:bg-slate-700'}`}>
-                U6 · Inicio
+            <div className="grid grid-cols-2 gap-1.5 text-xs">
+              <button type="button" onClick={() => { setAppMode('buyer'); goTo('buyer'); setActiveTab('buyer_home'); }} className={`p-2 rounded-xl text-left cursor-pointer ${currentScreen === 'buyer' && activeTab === 'buyer_home' ? 'bg-emerald-600 font-bold' : 'bg-slate-700/60 hover:bg-slate-700'}`}>
+                B1 · Inicio / Agente
               </button>
-              <button type="button" onClick={() => { setAppMode('buyer'); goTo('buyer'); setActiveTab('buyer_prefs'); }} className={`p-2 rounded-xl text-left cursor-pointer ${currentScreen === 'buyer' && activeTab === 'buyer_prefs' ? 'bg-amber-600 font-bold' : 'bg-slate-700/60 hover:bg-slate-700'}`}>
-                U7 · Prefs
+              <button type="button" onClick={() => { setAppMode('buyer'); goTo('buyer'); setActiveTab('buyer_network'); }} className={`p-2 rounded-xl text-left cursor-pointer ${currentScreen === 'buyer' && activeTab === 'buyer_network' ? 'bg-emerald-600 font-bold' : 'bg-slate-700/60 hover:bg-slate-700'}`}>
+                Red de Comercios
               </button>
-              <button type="button" onClick={() => { setAppMode('buyer'); goTo('buyer'); setActiveTab('buyer_account'); }} className={`p-2 rounded-xl text-left cursor-pointer ${currentScreen === 'buyer' && activeTab === 'buyer_account' ? 'bg-amber-600 font-bold' : 'bg-slate-700/60 hover:bg-slate-700'}`}>
+              <button type="button" onClick={() => { setAppMode('buyer'); goTo('buyer'); setActiveTab('buyer_prefs'); }} className={`p-2 rounded-xl text-left cursor-pointer ${currentScreen === 'buyer' && activeTab === 'buyer_prefs' ? 'bg-emerald-600 font-bold' : 'bg-slate-700/60 hover:bg-slate-700'}`}>
+                B8 · Prefs
+              </button>
+              <button type="button" onClick={() => { setAppMode('buyer'); goTo('buyer'); setActiveTab('buyer_account'); }} className={`p-2 rounded-xl text-left cursor-pointer ${currentScreen === 'buyer' && activeTab === 'buyer_account' ? 'bg-emerald-600 font-bold' : 'bg-slate-700/60 hover:bg-slate-700'}`}>
                 U8 · Cuenta
               </button>
             </div>

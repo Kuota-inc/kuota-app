@@ -602,7 +602,7 @@ export const v2Api = {
     payment_code?: string;
   }) => apiRequest('/agent/charge', { method: 'POST', body: JSON.stringify(data) }),
 
-  // U1–U8 · Comprador ("Quiero comprar" lista de espera)
+  // U1–U8 · Comprador ("Quiero comprar" Kuota Commerce · 360 Pay Modo A)
   registerBuyer: (data: {
     phone: string;
     full_name: string;
@@ -610,6 +610,7 @@ export const v2Api = {
     pin: string;
     whatsapp_authorized: boolean;
     preferences: { categories: string[]; brands_or_tastes: string; restrictions: string; frequency: string };
+    budget?: { monthly_cents: number; per_order_max_cents: number; daily_cents?: number | null };
   }) =>
     apiRequest<{ buyer_id: string; buyer_token: string; buyer: BuyerProfile }>('/buyer/register', {
       method: 'POST',

@@ -190,8 +190,17 @@ export interface StoreOrder {
 export interface BuyerBudgetSummary {
   monthly_cents: number;
   per_order_max_cents: number;
+  daily_cents?: number | null;
+  limits_configured?: boolean;
+  limits_configured_at?: string | null;
   spent_this_month_cents: number;
+  pending_orders_cents?: number;
+  pending_orders_count?: number;
+  max_pending_orders?: number;
+  spent_today_cents?: number;
   remaining_month_cents: number;
+  remaining_today_cents?: number | null;
+  effective_max_next_order_cents?: number;
   category_caps: Record<string, number>;
   auto_approve: boolean;
   payment_mode: 'MODE_A_APPROVE_IN_BANK';
@@ -199,6 +208,36 @@ export interface BuyerBudgetSummary {
   mode_b_available: false;
   learned_preferences: Array<{ id: string; kind: string; label: string; merchant_id?: string | null; rating?: number | null; created_at: string }>;
   monthly_orders: Array<{ id: string; store_slug: string; store_name: string; total_cents: number; status: string; created_at: string }>;
+}
+
+export interface BuyerNetworkStore {
+  slug: string;
+  title: string;
+  tagline: string | null;
+  logo_url: string | null;
+  theme_color: string;
+  category: string;
+  zone: string | null;
+  district: string | null;
+  schedule_text: string | null;
+  ruc_verified: boolean;
+  pay360_ready: boolean;
+  agents_mode: string;
+  agent_max_order_cents: number;
+  product_count: number;
+  min_price_cents: number | null;
+  delivery_types: string[];
+  featured_products: Array<{ id: string; name: string; price_cents: number; category: string; photo_url: string | null }>;
+  storefront_url: string;
+  ucp_url: string;
+}
+
+export interface BuyerNetworkStoresResponse {
+  total: number;
+  payment_mode: string;
+  categories: string[];
+  districts: string[];
+  stores: BuyerNetworkStore[];
 }
 
 export interface BuyerAgentProposal {
@@ -520,15 +559,33 @@ export const v3Api = {
       body: JSON.stringify(data)
     }),
 
-  // Fase 3b · Comprador (Presupuesto autorizado B1/B7, Chat B2, Propuestas B3, Pago 360 Pay B4, Pedidos B5/B6, Aprendizaje B8)
+  // Fase 3b · Comprador (Presupuesto autorizado B1/B7, Red de Comercios, Chat B2, Propuestas B3, Pago 360 Pay B4, Pedidos B5/B6, Aprendizaje B8)
+  activateBuyerFromMerchant: (data?: { device_id?: string; device_label?: string }) =>
+    apiRequest<{ created: boolean; buyer_id: string; buyer_token: string; buyer: any }>('/buyer/activate-from-merchant', {
+      method: 'POST',
+      body: JSON.stringify(data || {})
+    }),
+  getBuyerNetworkStores: (params?: { q?: string; category?: string; district?: string }) => {
+    const sp = new URLSearchParams();
+    if (params?.q?.trim()) sp.set('q', params.q.trim());
+    if (params?.category?.trim() && params.category !== 'ALL') sp.set('category', params.category.trim());
+    if (params?.district?.trim() && params.district !== 'ALL') sp.set('district', params.district.trim());
+    const qs = sp.toString();
+    return buyerRequest<BuyerNetworkStoresResponse>(`/buyer/network/stores${qs ? `?${qs}` : ''}`);
+  },
   getBuyerBudget: () => buyerRequest<BuyerBudgetSummary>('/buyer/budget'),
-  updateBuyerBudget: (data: { monthly_cents?: number; per_order_max_cents?: number; category_caps?: Record<string, number>; pin: string }) =>
-    buyerRequest<BuyerBudgetSummary>('/buyer/budget', { method: 'PUT', body: JSON.stringify(data) }),
+  updateBuyerBudget: (data: {
+    monthly_cents?: number;
+    per_order_max_cents?: number;
+    daily_cents?: number | null;
+    category_caps?: Record<string, number>;
+    pin: string;
+  }) => buyerRequest<BuyerBudgetSummary>('/buyer/budget', { method: 'PUT', body: JSON.stringify(data) }),
   getBuyerAgentMessages: () => buyerRequest<{ messages: BuyerAgentChatMessage[]; proposals: BuyerAgentProposal[] }>('/buyer/agent/messages'),
-  sendBuyerAgentMessage: (body: string, channel: 'APP' | 'VOICE' | 'WHATSAPP' = 'APP', district?: string) =>
+  sendBuyerAgentMessage: (body: string, channel: 'APP' | 'VOICE' | 'WHATSAPP' = 'APP', district?: string, store_slug?: string) =>
     buyerRequest<{ group_id: string; reply: string; proposals: BuyerAgentProposal[]; budget_remaining_cents: number; per_order_max_cents: number }>(
       '/buyer/agent/messages',
-      { method: 'POST', body: JSON.stringify({ body, channel, district }) }
+      { method: 'POST', body: JSON.stringify({ body, channel, district, store_slug }) }
     ),
   chooseBuyerProposal: (proposalId: string, data?: { delivery_address?: string; delivery_district?: string }) =>
     buyerRequest<{ order: StoreOrder; payment: any; mode: string; sandbox: boolean }>(`/buyer/proposals/${encodeURIComponent(proposalId)}/choose`, {

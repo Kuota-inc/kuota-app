@@ -26,6 +26,11 @@ import {
   type DeliveryType
 } from '../services/agenticCommerce.service.js';
 import { validateAndDebitAp2Mandate } from '../services/ap2Mandate.service.js';
+import {
+  computeOrderIntentHash,
+  enforceBuyerOrderGuardrails,
+  findRecentDuplicatePendingOrder
+} from '../services/buyerGuardrails.service.js';
 import { onStreamShutdown } from '../services/paymentEventsBus.js';
 import { hybridSemanticCatalogSearch } from '../services/semanticSearch.service.js';
 import { requestOrigin } from './store.routes.js';
@@ -323,6 +328,16 @@ async function runAgentOperation(
     const qRes = await quoteStoreCart({ slug, items, deliveryType, district, agentType: agent.type, agentId: agent.id });
     if (!qRes.ok) return { status: qRes.status, body: { error: { code: qRes.code, message: qRes.message } } };
 
+    // Kuota v5.9 · Guardrail duro obligatorio: ningún agente de comprador puede abrir checkout sin límites o por encima de sus topes
+    if (agent.buyerId) {
+      const guard = await enforceBuyerOrderGuardrails({
+        buyerId: agent.buyerId,
+        merchantId: qRes.quote.merchant_id,
+        amountCents: qRes.quote.total_cents
+      });
+      if (!guard.ok) return { status: guard.status, body: { error: { code: guard.code, message: guard.message } } };
+    }
+
     const sessionId = randomId('cses', 10);
     const ts = nowIso();
     const expiresAt = addMinutes(new Date(ts), 30).toISOString();
@@ -383,7 +398,7 @@ async function runAgentOperation(
         delivery_eta: qRes.quote.eta_text,
         quote_id: qRes.quote.quote_id,
         mandate_id: mandateId,
-        payment_rails: agent.buyerId ? ['AP2_KUOTA_BALANCE', 'PAY360_COUPON', 'YAPE_PLIN'] : ['PAY360_COUPON', 'YAPE_PLIN'],
+        payment_rails: agent.buyerId ? ['PAY360_COUPON', 'AP2_PAY360_MANDATE', 'YAPE_PLIN'] : ['PAY360_COUPON', 'YAPE_PLIN'],
         expires_at: expiresAt
       }
     };
@@ -560,6 +575,48 @@ async function runAgentOperation(
     }
 
     const parsedItems = JSON.parse(String(sess.items_json || '[]'));
+    let orderIntentHash: string | null = null;
+    if (agent.buyerId) {
+      // 1) Si NO usa mandato (o si el mandato es PAY360_COUPON), deduplicamos intentos repetidos en ventana de 5 min
+      if (!autoPaidViaAp2) {
+        orderIntentHash = computeOrderIntentHash({
+          buyerId: agent.buyerId,
+          storeSlug: String(sess.store_slug),
+          items: parsedItems,
+          deliveryType: String(sess.delivery_type || 'LOCAL'),
+          deliveryDistrict: sess.delivery_district ?? null
+        });
+        const dup = await findRecentDuplicatePendingOrder(agent.buyerId, orderIntentHash);
+        if (dup) {
+          await db
+            .prepare("UPDATE agent_checkout_sessions SET status = 'AWAITING_PAYMENT', order_id = ?, mandate_id = ?, updated_at = ? WHERE id = ?")
+            .run(dup.order.id, mandateId, nowIso(), sess.id);
+          return {
+            status: 200,
+            body: {
+              checkout_id: sess.id,
+              status: 'AWAITING_PAYMENT',
+              idempotent_replayed: true,
+              paid_via_ap2_mandate: false,
+              mandate_id: mandateId,
+              wallet_balance_cents: null,
+              order: sanitizeOrderForExternalAgent(dup.order),
+              payment: dup.payment,
+              tracking_url: `${origin}/t/${sess.store_slug}?order=${dup.order.id}`
+            }
+          };
+        }
+      }
+      // 2) Guardrail obligatorio de límites del comprador (tope/compra, mensual incluyendo pendientes, diario y máx. 3 pendientes)
+      const guard = await enforceBuyerOrderGuardrails({
+        buyerId: agent.buyerId,
+        merchantId: String(sess.merchant_id),
+        amountCents: Number(sess.total_cents),
+        checkPendingCount: !autoPaidViaAp2
+      });
+      if (!guard.ok) return { status: guard.status, body: { error: { code: guard.code, message: guard.message } } };
+    }
+
     const created = await createAgenticOrder({
       slug: String(sess.store_slug),
       items: parsedItems,
@@ -574,6 +631,7 @@ async function runAgentOperation(
       agentId: agent.id,
       agentName: agent.name,
       quoteId: sess.quote_id ?? null,
+      orderIntentHash,
       autoMarkPaid: autoPaidViaAp2
     });
     if (!created.ok) return { status: created.status, body: { error: { code: created.code, message: created.message } } };
@@ -659,17 +717,58 @@ async function runAgentOperation(
       deliveryDistrict = deliveryDistrict || qt.district || null;
     }
 
-    const buyerName = String(args.buyer_name || args.comprador?.nombre || 'Cliente Agente IA').trim().slice(0, 80);
+    const buyerName = String(args.buyer_name || args.comprador?.nombre || agent.buyerName || 'Cliente Agente IA').trim().slice(0, 80);
     const buyerPhone = typeof (args.buyer_phone || args.comprador?.celular) === 'string'
-      ? String(args.buyer_phone || args.comprador?.celular).replace(/\D/g, '').slice(-11) || null
-      : null;
+      ? String(args.buyer_phone || args.comprador?.celular).replace(/\D/g, '').slice(-11) || agent.buyerPhone || null
+      : agent.buyerPhone ?? null;
     const deliveryAddress = typeof (args.delivery_address || args.entrega?.direccion) === 'string'
       ? String(args.delivery_address || args.entrega?.direccion).trim().slice(0, 200)
       : null;
 
+    let orderIntentHash: string | null = null;
+    if (agent.buyerId) {
+      const preQuote = await quoteStoreCart({
+        slug,
+        items,
+        deliveryType,
+        district: deliveryDistrict || undefined,
+        agentType: agent.type,
+        agentId: agent.id
+      });
+      if (!preQuote.ok) return { status: preQuote.status, body: { error: { code: preQuote.code, message: preQuote.message } } };
+
+      orderIntentHash = computeOrderIntentHash({
+        buyerId: agent.buyerId,
+        storeSlug: preQuote.quote.store_slug,
+        items: preQuote.quote.items,
+        deliveryType: preQuote.quote.delivery_type,
+        deliveryDistrict
+      });
+      const dup = await findRecentDuplicatePendingOrder(agent.buyerId, orderIntentHash);
+      if (dup) {
+        return {
+          status: 200,
+          body: {
+            idempotent_replayed: true,
+            order: sanitizeOrderForExternalAgent(dup.order),
+            payment: dup.payment,
+            tracking_url: `${origin}/t/${preQuote.quote.store_slug}?order=${dup.order.id}`
+          }
+        };
+      }
+
+      const guard = await enforceBuyerOrderGuardrails({
+        buyerId: agent.buyerId,
+        merchantId: preQuote.quote.merchant_id,
+        amountCents: preQuote.quote.total_cents
+      });
+      if (!guard.ok) return { status: guard.status, body: { error: { code: guard.code, message: guard.message } } };
+    }
+
     const created = await createAgenticOrder({
       slug,
       items,
+      buyerId: agent.buyerId ?? null,
       buyerName,
       buyerPhone,
       channel: agent.type === 'KUOTA' ? 'KUOTA_AGENT' : 'EXTERNAL_AGENT',
@@ -680,6 +779,7 @@ async function runAgentOperation(
       agentId: agent.id,
       agentName: agent.name,
       quoteId,
+      orderIntentHash,
       autoMarkPaid: false
     });
     if (!created.ok) return { status: created.status, body: { error: { code: created.code, message: created.message } } };

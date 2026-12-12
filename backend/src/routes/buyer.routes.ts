@@ -23,6 +23,17 @@ import {
   transitionAgenticOrder,
   type DeliveryType
 } from '../services/agenticCommerce.service.js';
+import {
+  computeOrderIntentHash,
+  enforceBuyerOrderGuardrails,
+  findRecentDuplicatePendingOrder,
+  getBuyerSpendState,
+  requireBuyerLimitsConfigured,
+  type LearnedPrefItem
+} from '../services/buyerGuardrails.service.js';
+import { hybridSemanticCatalogSearch } from '../services/semanticSearch.service.js';
+import { credentialFor, isMerchantAccountClosed, merchantTokenRequired, verifyIdentityToken } from '../security/auth.js';
+import { studioCookieValue } from '../security/studioCookies.js';
 
 export const buyerRouter = Router();
 
@@ -132,70 +143,8 @@ async function ensureBuyerWalletAndSettings(buyerId: string) {
   };
 }
 
-export interface LearnedPrefItem {
-  id: string;
-  kind: 'FAVORITE_STORE' | 'VETOED_STORE' | 'PREFERENCE';
-  label: string;
-  merchant_id?: string | null;
-  rating?: number | null;
-  created_at: string;
-}
-
 async function getBuyerBudgetSummary(buyerId: string) {
-  const ts = nowIso();
-  await db
-    .prepare(
-      `INSERT INTO buyer_budgets (buyer_id, monthly_cents, per_order_max_cents, category_caps_json, auto_approve, learned_preferences_json, updated_at)
-       VALUES (?, 60000, 20000, '{}', FALSE, '[]', ?) ON CONFLICT (buyer_id) DO NOTHING`
-    )
-    .run(buyerId, ts);
-
-  const row = (await db.prepare('SELECT * FROM buyer_budgets WHERE buyer_id = ?').get(buyerId)) as Record<string, any>;
-  const monthStart = new Date();
-  monthStart.setUTCDate(1);
-  monthStart.setUTCHours(5, 0, 0, 0); // 00:00 Lima del día 1 del mes
-  const monthStartIso = monthStart.toISOString();
-
-  const spentRows = (await db
-    .prepare(
-      `SELECT o.id, o.store_slug, ms.title AS store_name, o.total_cents, o.status, o.created_at
-       FROM store_orders o
-       LEFT JOIN merchant_stores ms ON ms.merchant_id = o.merchant_id
-       WHERE o.buyer_id = ?
-         AND o.created_at >= ?
-         AND o.status IN ('PAID', 'ACCEPTED', 'SHIPPED', 'DELIVERED', 'FULFILLED')
-       ORDER BY o.created_at DESC`
-    )
-    .all(buyerId, monthStartIso)) as Array<Record<string, any>>;
-
-  const spentThisMonthCents = spentRows.reduce((acc, r) => acc + Number(r.total_cents || 0), 0);
-  const monthlyCents = Number(row?.monthly_cents || 60000);
-  const perOrderMaxCents = Number(row?.per_order_max_cents || 20000);
-  let categoryCaps: Record<string, number> = {};
-  let learnedPreferences: LearnedPrefItem[] = [];
-  try { categoryCaps = JSON.parse(row?.category_caps_json || '{}'); } catch { categoryCaps = {}; }
-  try { learnedPreferences = JSON.parse(row?.learned_preferences_json || '[]'); } catch { learnedPreferences = []; }
-
-  return {
-    monthly_cents: monthlyCents,
-    per_order_max_cents: perOrderMaxCents,
-    spent_this_month_cents: spentThisMonthCents,
-    remaining_month_cents: Math.max(0, monthlyCents - spentThisMonthCents),
-    category_caps: categoryCaps,
-    auto_approve: Boolean(row?.auto_approve),
-    payment_mode: 'MODE_A_APPROVE_IN_BANK' as const,
-    custody: false as const,
-    mode_b_available: false as const,
-    learned_preferences: learnedPreferences,
-    monthly_orders: spentRows.map((r) => ({
-      id: r.id,
-      store_slug: r.store_slug,
-      store_name: r.store_name || r.store_slug,
-      total_cents: Number(r.total_cents),
-      status: r.status,
-      created_at: r.created_at
-    }))
-  };
+  return getBuyerSpendState(buyerId);
 }
 
 async function buyerView(b: BuyerRow) {
@@ -327,9 +276,131 @@ buyerRouter.post('/register', buyerLimiter, async (req, res) => {
     )
     .run('bdev_' + uuidv4().substring(0, 10), buyerId, deviceId, deviceLabel, clientIp(req), ts);
 
+  // Kuota v5.9 · Si el comprador definió límites obligatorios durante el onboarding, registrarlos de inmediato
+  if (b.budget && typeof b.budget === 'object') {
+    const rawMonthly = Number(b.budget.monthly_cents);
+    const rawPerOrder = Number(b.budget.per_order_max_cents);
+    if (Number.isFinite(rawMonthly) && rawMonthly >= 1000 && Number.isFinite(rawPerOrder) && rawPerOrder >= 1000) {
+      const monthlyCents = Math.max(1000, Math.min(5_000_000, Math.round(rawMonthly)));
+      const perOrderCents = Math.max(1000, Math.min(monthlyCents, Math.round(rawPerOrder)));
+      const rawDaily = b.budget.daily_cents !== undefined && b.budget.daily_cents !== null ? Number(b.budget.daily_cents) : null;
+      const dailyCents = rawDaily !== null && Number.isFinite(rawDaily) && rawDaily >= 1000
+        ? Math.max(perOrderCents, Math.min(monthlyCents, Math.round(rawDaily)))
+        : null;
+      await db
+        .prepare(
+          `INSERT INTO buyer_budgets (buyer_id, monthly_cents, per_order_max_cents, daily_cents, limits_configured_at, category_caps_json, auto_approve, learned_preferences_json, updated_at)
+           VALUES (?, ?, ?, ?, ?, '{}', FALSE, '[]', ?)
+           ON CONFLICT (buyer_id) DO UPDATE
+           SET monthly_cents = excluded.monthly_cents,
+               per_order_max_cents = excluded.per_order_max_cents,
+               daily_cents = excluded.daily_cents,
+               limits_configured_at = excluded.limits_configured_at,
+               updated_at = excluded.updated_at`
+        )
+        .run(buyerId, monthlyCents, perOrderCents, dailyCents, ts, ts);
+      await db
+        .prepare(
+          `INSERT INTO buyer_agent_settings (buyer_id, active, max_per_order_cents, require_confirmation_over_cents, allowed_categories_json, updated_at)
+           VALUES (?, TRUE, ?, ?, '[]', ?)
+           ON CONFLICT (buyer_id) DO UPDATE SET max_per_order_cents = excluded.max_per_order_cents, updated_at = excluded.updated_at`
+        )
+        .run(buyerId, perOrderCents, perOrderCents, ts);
+    }
+  }
+
   const created = (await db.prepare('SELECT * FROM buyer_profiles WHERE id = ?').get(buyerId)) as BuyerRow;
 
   res.status(201).json({
+    buyer_id: buyerId,
+    buyer_token: token,
+    buyer: await buyerView(created)
+  });
+});
+
+// Kuota v5.9 · Activar o abrir perfil Comprador en 1 toque desde sesión Comercio activa (mismo celular + PIN, sin repetir OTP)
+buyerRouter.post('/activate-from-merchant', buyerLimiter, async (req, res) => {
+  const merchantId = headerString(req, 'x-merchant-id') || studioCookieValue(req, 'merchantId') || '';
+  if (!merchantId) {
+    return fail(res, 401, 'MERCHANT_AUTH_REQUIRED', 'Inicia sesión en tu comercio para activar tu perfil de comprador.');
+  }
+  const merchant = (await db.prepare('SELECT * FROM merchant_profiles WHERE id = ?').get(merchantId)) as Record<string, any> | undefined;
+  if (!merchant?.id) {
+    return fail(res, 404, 'MERCHANT_NOT_FOUND', 'Comercio no encontrado. Vuelve a iniciar sesión.');
+  }
+  const suppliedToken = Boolean(headerString(req, 'x-merchant-token') || studioCookieValue(req, 'identityToken'));
+  if ((merchantTokenRequired() || suppliedToken) && !(await verifyIdentityToken(req, String(merchant.id)))) {
+    return fail(res, 401, 'MERCHANT_AUTH_REQUIRED', 'Tu sesión de comercio venció. Vuelve a iniciar sesión.');
+  }
+  if (await isMerchantAccountClosed(String(merchant.id))) {
+    return fail(res, 403, 'ACCOUNT_CLOSED', 'Esta cuenta fue cerrada o está en proceso de eliminación.');
+  }
+  const userRow = merchant.user_id
+    ? ((await db.prepare('SELECT id, phone, first_name, last_name FROM users WHERE id = ?').get(merchant.user_id)) as Record<string, any> | undefined)
+    : undefined;
+  const p9 = normalizePhone9(merchant.phone || userRow?.phone);
+  if (!p9) {
+    return fail(res, 422, 'PHONE_REQUIRED', 'Tu comercio aún no tiene un celular peruano de 9 dígitos registrado.');
+  }
+  const phone = `+51${p9}`;
+  const ts = nowIso();
+  const token = randomToken(32);
+  const expiresAt = addHours(new Date(), 90 * 24).toISOString();
+  const deviceId = typeof req.body?.device_id === 'string' && req.body.device_id.trim() ? req.body.device_id.trim().slice(0, 64) : 'dev_buyer_default';
+  const deviceLabel = typeof req.body?.device_label === 'string' && req.body.device_label.trim() ? req.body.device_label.trim().slice(0, 60) : 'App Kuota (Android)';
+
+  const existing = (await db
+    .prepare("SELECT * FROM buyer_profiles WHERE phone = ? AND status <> 'CLOSED' LIMIT 1")
+    .get(phone)) as BuyerRow | undefined;
+
+  if (existing) {
+    await db
+      .prepare('UPDATE buyer_profiles SET access_token_hash = ?, token_expires_at = ?, updated_at = ? WHERE id = ?')
+      .run(sha256Hex(token), expiresAt, ts, existing.id);
+    await db
+      .prepare(
+        `INSERT INTO buyer_devices (id, buyer_id, device_id, device_label, last_ip, last_seen_at)
+         VALUES (?, ?, ?, ?, ?, ?)
+         ON CONFLICT (buyer_id, device_id) DO UPDATE SET last_ip = excluded.last_ip, last_seen_at = excluded.last_seen_at, revoked_at = NULL`
+      )
+      .run('bdev_' + uuidv4().substring(0, 10), existing.id, deviceId, deviceLabel, clientIp(req), ts);
+    const refreshed = (await db.prepare('SELECT * FROM buyer_profiles WHERE id = ?').get(existing.id)) as BuyerRow;
+    return res.json({
+      created: false,
+      buyer_id: existing.id,
+      buyer_token: token,
+      buyer: await buyerView(refreshed)
+    });
+  }
+
+  const cred = await credentialFor(String(merchant.id));
+  if (!cred?.pin_hash) {
+    return fail(res, 409, 'PIN_NOT_CONFIGURED', 'Configura primero tu PIN de 6 dígitos en tu cuenta de comercio.');
+  }
+  const fullName =
+    [userRow?.first_name, userRow?.last_name].filter(Boolean).join(' ').trim() ||
+    String(merchant.business_name || 'Comprador Kuota').trim().slice(0, 100);
+  const buyerId = 'buy_' + uuidv4().substring(0, 10);
+
+  await db
+    .prepare(
+      `INSERT INTO buyer_profiles (id, user_id, phone, full_name, email, whatsapp_authorized, preferences_json, status, pin_hash, access_token_hash, token_expires_at, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, TRUE, '{"categories":[],"brands_or_tastes":"","restrictions":"","frequency":"WEEKLY"}', 'ACTIVE', ?, ?, ?, ?, ?)`
+    )
+    .run(buyerId, merchant.user_id ?? null, phone, fullName, merchant.billing_email ?? null, cred.pin_hash, sha256Hex(token), expiresAt, ts, ts);
+
+  await db
+    .prepare(
+      `INSERT INTO buyer_devices (id, buyer_id, device_id, device_label, last_ip, last_seen_at)
+       VALUES (?, ?, ?, ?, ?, ?)
+       ON CONFLICT (buyer_id, device_id) DO UPDATE SET last_ip = excluded.last_ip, last_seen_at = excluded.last_seen_at, revoked_at = NULL`
+    )
+    .run('bdev_' + uuidv4().substring(0, 10), buyerId, deviceId, deviceLabel, clientIp(req), ts);
+
+  await audit({ actorType: 'MERCHANT', actorId: String(merchant.id), action: 'BUYER_ACTIVATED_FROM_MERCHANT', target: buyerId, result: 'OK', ip: clientIp(req) });
+  const created = (await db.prepare('SELECT * FROM buyer_profiles WHERE id = ?').get(buyerId)) as BuyerRow;
+  res.status(201).json({
+    created: true,
     buyer_id: buyerId,
     buyer_token: token,
     buyer: await buyerView(created)
@@ -963,6 +1034,14 @@ buyerRouter.put('/budget', buyerLimiter, async (req, res) => {
     b.per_order_max_cents !== undefined && Number.isFinite(Number(b.per_order_max_cents))
       ? Math.max(1000, Math.min(monthlyCents, Math.round(Number(b.per_order_max_cents))))
       : Math.min(current.per_order_max_cents, monthlyCents);
+  let dailyCents: number | null = current.daily_cents;
+  if (b.daily_cents === null || b.daily_cents === '' || b.daily_cents === 0) {
+    dailyCents = null;
+  } else if (b.daily_cents !== undefined && Number.isFinite(Number(b.daily_cents))) {
+    dailyCents = Math.max(perOrderMaxCents, Math.min(monthlyCents, Math.round(Number(b.daily_cents))));
+  } else if (dailyCents !== null && dailyCents > monthlyCents) {
+    dailyCents = monthlyCents;
+  }
   const categoryCaps =
     b.category_caps && typeof b.category_caps === 'object' && !Array.isArray(b.category_caps)
       ? b.category_caps
@@ -972,10 +1051,10 @@ buyerRouter.put('/budget', buyerLimiter, async (req, res) => {
   await db
     .prepare(
       `UPDATE buyer_budgets
-       SET monthly_cents = ?, per_order_max_cents = ?, category_caps_json = ?, updated_at = ?
+       SET monthly_cents = ?, per_order_max_cents = ?, daily_cents = ?, limits_configured_at = COALESCE(limits_configured_at, ?), category_caps_json = ?, updated_at = ?
        WHERE buyer_id = ?`
     )
-    .run(monthlyCents, perOrderMaxCents, JSON.stringify(categoryCaps), ts, buyer.id);
+    .run(monthlyCents, perOrderMaxCents, dailyCents, ts, JSON.stringify(categoryCaps), ts, buyer.id);
   await db
     .prepare('UPDATE buyer_agent_settings SET max_per_order_cents = ?, updated_at = ? WHERE buyer_id = ?')
     .run(perOrderMaxCents, ts, buyer.id);
@@ -986,9 +1065,101 @@ buyerRouter.put('/budget', buyerLimiter, async (req, res) => {
     action: 'BUYER_BUDGET_UPDATED',
     result: 'OK',
     ip: clientIp(req),
-    details: { monthly_cents: monthlyCents, per_order_max_cents: perOrderMaxCents }
+    details: { monthly_cents: monthlyCents, per_order_max_cents: perOrderMaxCents, daily_cents: dailyCents }
   });
   res.json(await getBuyerBudgetSummary(buyer.id));
+});
+
+// Kuota v5.9 · Red de Comercios Kuota Commerce visible en la App del Comprador
+buyerRouter.get('/network/stores', async (req, res) => {
+  const origin = requestOrigin(req);
+  const q = typeof req.query.q === 'string' ? req.query.q.trim().toLowerCase() : '';
+  const category = typeof req.query.category === 'string' ? req.query.category.trim().toLowerCase() : '';
+  const district = typeof req.query.district === 'string' ? req.query.district.trim().toLowerCase() : '';
+  const onlyPay360 = req.query.only_pay360 === '1' || req.query.only_pay360 === 'true';
+
+  const rows = (await db
+    .prepare(
+      `SELECT ms.merchant_id, ms.slug, ms.title, ms.tagline, ms.logo_url, ms.theme_color,
+              ms.schedule_text, ms.agents_mode, ms.agent_max_order_cents,
+              mp.category, mp.zone, mp.district, mp.ruc_verified, mp.pay360_business_id
+       FROM merchant_stores ms
+       JOIN merchant_profiles mp ON mp.id = ms.merchant_id
+       WHERE (ms.status = 'LIVE' OR (ms.active = TRUE AND ms.status <> 'PAUSED'))
+         AND COALESCE(ms.agents_mode, CASE WHEN ms.accept_ai_agents THEN 'ALL' ELSE 'NONE' END) IN ('ALL', 'KUOTA_ONLY')
+       ORDER BY mp.ruc_verified DESC, ms.updated_at DESC
+       LIMIT 80`
+    )
+    .all()) as Array<Record<string, any>>;
+
+  const categoriesSet = new Set<string>();
+  const districtsSet = new Set<string>();
+  for (const r of rows) {
+    if (r.category) categoriesSet.add(String(r.category));
+    if (r.district) districtsSet.add(String(r.district));
+    else if (r.zone) districtsSet.add(String(r.zone));
+  }
+
+  const filtered = rows.filter((r) => {
+    if (onlyPay360 && r.ruc_verified !== true) return false;
+    if (category && !String(r.category || '').toLowerCase().includes(category)) return false;
+    if (district && !`${r.zone || ''} ${r.district || ''}`.toLowerCase().includes(district)) return false;
+    if (q) {
+      const hay = `${r.title || ''} ${r.tagline || ''} ${r.category || ''} ${r.zone || ''} ${r.district || ''}`.toLowerCase();
+      if (!q.split(/\s+/).filter(Boolean).every((tok) => hay.includes(tok))) return false;
+    }
+    return true;
+  });
+
+  const enriched = [];
+  for (const st of filtered.slice(0, 40)) {
+    const catalog = await getEnrichedStoreCatalog(String(st.merchant_id), { onlyVisible: true, forAgent: true });
+    const inStock = catalog.filter((p) => p.available_stock === null || p.available_stock > 0);
+    const methods = (await ensureDefaultDeliveryMethods(String(st.merchant_id))).filter((m) => m.active);
+    const minPriceCents = inStock.length ? Math.min(...inStock.map((p) => p.price_cents)) : null;
+    enriched.push({
+      merchant_id: String(st.merchant_id),
+      slug: String(st.slug),
+      title: String(st.title),
+      tagline: st.tagline ? String(st.tagline) : '',
+      logo_url: st.logo_url ? String(st.logo_url) : null,
+      theme_color: st.theme_color ? String(st.theme_color) : '#00248b',
+      category: st.category ? String(st.category) : 'General',
+      zone: st.zone ? String(st.zone) : null,
+      district: st.district ? String(st.district) : null,
+      schedule_text: st.schedule_text ? String(st.schedule_text) : null,
+      ruc_verified: Boolean(st.ruc_verified),
+      pay360_ready: Boolean(st.ruc_verified),
+      agents_mode: String(st.agents_mode || 'ALL'),
+      agent_max_order_cents: Number(st.agent_max_order_cents || 200000),
+      product_count: inStock.length,
+      min_price_cents: minPriceCents,
+      delivery_types: methods.map((m) => ({
+        type: m.type,
+        label: m.label,
+        fee_cents: m.fee_cents,
+        eta_text: m.eta_text
+      })),
+      featured_products: inStock.slice(0, 4).map((p) => ({
+        product_id: p.product_id,
+        name: p.name,
+        price_cents: p.price_cents,
+        photo_url: p.photos[0] ?? null,
+        available_stock: p.available_stock,
+        category: p.category
+      })),
+      storefront_url: `${origin}/t/${st.slug}`,
+      ucp_url: `${origin}/api/v1/ucp/stores/${st.slug}`
+    });
+  }
+
+  res.json({
+    payment_rail: 'PAY360_COUPON',
+    total: enriched.length,
+    categories: Array.from(categoriesSet).sort(),
+    districts: Array.from(districtsSet).sort(),
+    stores: enriched
+  });
 });
 
 // B2 · Historial de chat + propuestas recientes con el Agente de compras
@@ -1013,17 +1184,21 @@ buyerRouter.get('/agent/messages', async (req, res) => {
   });
 });
 
-// B2 + B3 · Enviar pedido al agente (texto o voz) -> busca en tiendas Kuota LIVE y propone 1 a 3 opciones explicadas
+// B2 + B3 · Enviar pedido al agente (texto o voz) -> búsqueda semántica híbrida en tiendas Kuota LIVE + 1 a 3 opciones explicadas
 buyerRouter.post('/agent/messages', walletLimiter, async (req, res) => {
   const buyer = await requireBuyer(req, res);
   if (!buyer) return;
 
+  const gate = await requireBuyerLimitsConfigured(buyer.id);
+  if (!gate.ok) return fail(res, gate.status, gate.code, gate.message);
+  const budget = gate.state;
+
   const text = typeof req.body?.body === 'string' ? req.body.body.trim().slice(0, 400) : typeof req.body?.prompt === 'string' ? req.body.prompt.trim().slice(0, 400) : '';
   const channel: 'APP' | 'VOICE' | 'WHATSAPP' = ['APP', 'VOICE', 'WHATSAPP'].includes(req.body?.channel) ? req.body.channel : 'APP';
   const district = typeof req.body?.district === 'string' ? req.body.district.trim().slice(0, 80) : '';
+  const preferredStoreSlug = typeof req.body?.store_slug === 'string' ? req.body.store_slug.trim().toLowerCase() : '';
   if (text.length < 2) return fail(res, 422, 'MESSAGE_REQUIRED', 'Cuéntame qué necesitas comprar.');
 
-  const budget = await getBuyerBudgetSummary(buyer.id);
   const ts = nowIso();
   const groupId = randomId('pg', 8);
 
@@ -1040,7 +1215,7 @@ buyerRouter.post('/agent/messages', walletLimiter, async (req, res) => {
   // Buscar en todas las tiendas LIVE abiertas al Agente Kuota (ALL o KUOTA_ONLY)
   const stores = (await db
     .prepare(
-      `SELECT ms.merchant_id, ms.slug, ms.title, mp.zone, mp.district
+      `SELECT ms.merchant_id, ms.slug, ms.title, mp.zone, mp.district, mp.ruc_verified
        FROM merchant_stores ms
        JOIN merchant_profiles mp ON mp.id = ms.merchant_id
        WHERE (ms.status = 'LIVE' OR (ms.active = TRUE AND ms.status <> 'PAUSED'))
@@ -1052,13 +1227,12 @@ buyerRouter.post('/agent/messages', walletLimiter, async (req, res) => {
   const qtyMatch = text.match(/\b([1-9])\s+(?:sacos?|unidades?|pares?|[a-zñáéíóú]{3,})/i);
   const requestedQty = qtyMatch ? Math.min(10, Math.max(1, Number(qtyMatch[1]))) : 1;
 
-  const stopWords = new Set(['quiero', 'necesito', 'busco', 'comprar', 'para', 'unos', 'unas', 'semana', 'algo', 'dame', 'con', 'del', 'las', 'los', 'una', 'por']);
-  const tokens = String(text)
-    .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '')
-    .toLowerCase()
-    .split(/[^a-z0-9]+/)
-    .filter((w: string) => w.length >= 3 && !stopWords.has(w));
+  const eligibleStores = stores.filter((st) => {
+    if (vetoedMerchants.has(String(st.merchant_id))) return false;
+    if (preferredStoreSlug && String(st.slug).toLowerCase() !== preferredStoreSlug) return false;
+    return true;
+  });
+  const storeById = new Map(eligibleStores.map((st) => [String(st.merchant_id), st]));
 
   type Candidate = {
     merchant_id: string;
@@ -1079,68 +1253,84 @@ buyerRouter.post('/agent/messages', walletLimiter, async (req, res) => {
 
   const candidates: Candidate[] = [];
   const overBudgetCandidates: Candidate[] = [];
-  const maxAllowed = Math.min(budget.per_order_max_cents, budget.remaining_month_cents);
+  const maxAllowed = budget.effective_max_next_order_cents;
 
-  for (const st of stores) {
-    if (vetoedMerchants.has(String(st.merchant_id))) continue;
-    const products = await getEnrichedStoreCatalog(String(st.merchant_id), { onlyVisible: true, forAgent: true });
-    const methods = (await ensureDefaultDeliveryMethods(String(st.merchant_id))).filter((m) => m.active);
+  // Búsqueda semántica vectorial híbrida (mismo motor que MCP search_catalog)
+  const sem = eligibleStores.length
+    ? await hybridSemanticCatalogSearch({
+        merchantIds: eligibleStores.map((st) => String(st.merchant_id)),
+        query: text,
+        inStockOnly: true,
+        forAgent: true,
+        limit: 40
+      })
+    : { mode: 'hybrid_vector', query_concepts: [], items: [] };
+
+  const deliveryCache = new Map<string, { shippingCents: number; deliveryType: DeliveryType; etaText: string }>();
+  const getDeliveryFor = async (merchantId: string) => {
+    const hit = deliveryCache.get(merchantId);
+    if (hit) return hit;
+    const methods = (await ensureDefaultDeliveryMethods(merchantId)).filter((m) => m.active);
     const preferredDelivery = methods.find((m) => m.type === 'LOCAL') || methods.find((m) => m.type === 'PICKUP') || methods[0];
-    const shippingCents = Number(preferredDelivery?.fee_cents || 0);
-    const deliveryType: DeliveryType = preferredDelivery?.type || 'PICKUP';
-    const etaText = preferredDelivery?.eta_text || 'Hoy (2 a 4 h)';
+    const info = {
+      shippingCents: Number(preferredDelivery?.fee_cents || 0),
+      deliveryType: (preferredDelivery?.type || 'PICKUP') as DeliveryType,
+      etaText: preferredDelivery?.eta_text || 'Hoy (2 a 4 h)'
+    };
+    deliveryCache.set(merchantId, info);
+    return info;
+  };
 
-    for (const p of products) {
-      if (p.available_stock !== null && p.available_stock < requestedQty) continue;
-      const hay = `${p.name} ${p.description} ${p.category} ${st.title}`.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
-      let score = 0;
-      const matchedTokens: string[] = [];
-      for (const tok of tokens) {
-        if (hay.includes(tok)) {
-          score += 15;
-          matchedTokens.push(tok);
-        }
-      }
-      if (tokens.length > 0 && matchedTokens.length === 0) continue;
-
-      const subtotalCents = p.price_cents * requestedQty;
-      const totalCents = subtotalCents + shippingCents;
-      const reasons: string[] = [];
-      if (matchedTokens.length > 0) reasons.push(`Coincide con «${matchedTokens.slice(0, 3).join(', ')}»`);
-      if (favoriteMerchants.has(String(st.merchant_id))) {
-        score += 12;
-        reasons.push('Comercio bien valorado en tus compras anteriores');
-      }
-      if (district && `${st.zone || ''} ${st.district || ''}`.toLowerCase().includes(district.toLowerCase())) {
-        score += 8;
-        reasons.push(`Entrega rápida en ${district}`);
-      }
-      if (prefs.brands_or_tastes && hay.includes(String(prefs.brands_or_tastes).toLowerCase().slice(0, 12))) {
-        score += 6;
-        reasons.push('Alineado con tus gustos declarados');
-      }
-      reasons.push(`Stock verificado · boleta automática · ${etaText}`);
-
-      const cand: Candidate = {
-        merchant_id: String(st.merchant_id),
-        store_slug: String(st.slug),
-        store_name: String(st.title),
-        product_id: p.product_id,
-        product_name: p.name,
-        price_cents: p.price_cents,
-        qty: requestedQty,
-        subtotal_cents: subtotalCents,
-        shipping_cents: shippingCents,
-        total_cents: totalCents,
-        delivery_type: deliveryType,
-        eta_text: etaText,
-        score: score - totalCents / 50000, // leve preferencia por mejor precio
-        reasons
-      };
-
-      if (totalCents <= maxAllowed) candidates.push(cand);
-      else overBudgetCandidates.push(cand);
+  for (const p of sem.items) {
+    if (p.available_stock !== null && p.available_stock < requestedQty) continue;
+    const st = storeById.get(String(p.merchant_id));
+    if (!st) continue;
+    const { shippingCents, deliveryType, etaText } = await getDeliveryFor(String(p.merchant_id));
+    const subtotalCents = p.price_cents * requestedQty;
+    const totalCents = subtotalCents + shippingCents;
+    let score = Number(p.semantic_score || 0) * 100;
+    const reasons: string[] = [];
+    if (sem.query_concepts.length > 0) {
+      reasons.push(`Coincidencia semántica (${sem.query_concepts.slice(0, 3).join(', ')})`);
     }
+    if (favoriteMerchants.has(String(st.merchant_id))) {
+      score += 18;
+      reasons.push('Comercio bien valorado en tus compras anteriores');
+    }
+    if (district && `${st.zone || ''} ${st.district || ''}`.toLowerCase().includes(district.toLowerCase())) {
+      score += 12;
+      reasons.push(`Entrega rápida en ${district}`);
+    }
+    const hay = `${p.name} ${p.description} ${p.category} ${st.title}`.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+    if (prefs.brands_or_tastes && hay.includes(String(prefs.brands_or_tastes).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().slice(0, 12))) {
+      score += 8;
+      reasons.push('Alineado con tus gustos declarados');
+    }
+    if (st.ruc_verified) {
+      score += 6;
+      reasons.push('360 Pay · boleta automática');
+    }
+    reasons.push(`Stock verificado · ${etaText}`);
+
+    const cand: Candidate = {
+      merchant_id: String(st.merchant_id),
+      store_slug: String(st.slug),
+      store_name: String(st.title),
+      product_id: p.product_id,
+      product_name: p.name,
+      price_cents: p.price_cents,
+      qty: requestedQty,
+      subtotal_cents: subtotalCents,
+      shipping_cents: shippingCents,
+      total_cents: totalCents,
+      delivery_type: deliveryType,
+      eta_text: etaText,
+      score: score - totalCents / 50000,
+      reasons
+    };
+
+    if (totalCents <= maxAllowed) candidates.push(cand);
+    else overBudgetCandidates.push(cand);
   }
 
   candidates.sort((a, b) => b.score - a.score);
@@ -1216,15 +1406,36 @@ buyerRouter.post('/proposals/:id/choose', walletLimiter, async (req, res) => {
     return fail(res, 410, 'PROPOSAL_EXPIRED', 'Esta propuesta venció. Pide al agente una nueva cotización.');
   }
 
-  const budget = await getBuyerBudgetSummary(buyer.id);
-  const maxAllowed = Math.min(budget.per_order_max_cents, budget.remaining_month_cents);
-  if (Number(prop.total_cents) > maxAllowed) {
-    return fail(res, 409, 'BUDGET_EXCEEDED', `El total (${formatSoles(Number(prop.total_cents))}) supera tu presupuesto disponible (${formatSoles(maxAllowed)}).`);
-  }
-
   const deliveryAddress = typeof req.body?.delivery_address === 'string' ? req.body.delivery_address.trim().slice(0, 200) : null;
   const deliveryDistrict = typeof req.body?.delivery_district === 'string' ? req.body.delivery_district.trim().slice(0, 80) : null;
   const items = JSON.parse(String(prop.items_json || '[]'));
+
+  // Idempotencia automática (5 min) + Guardrail obligatorio de límites (incluye órdenes PENDING_PAYMENT abiertas)
+  const orderIntentHash = computeOrderIntentHash({
+    buyerId: buyer.id,
+    storeSlug: String(prop.store_slug),
+    items,
+    deliveryType: String(prop.delivery_type || 'LOCAL'),
+    deliveryDistrict
+  });
+  const dup = await findRecentDuplicatePendingOrder(buyer.id, orderIntentHash);
+  if (dup) {
+    await db.prepare("UPDATE buyer_agent_proposals SET status = 'CHOSEN', order_id = ? WHERE id = ?").run(dup.order.id, prop.id);
+    return res.status(200).json({
+      idempotent_replayed: true,
+      order: dup.order,
+      payment: dup.payment,
+      mode: 'MODE_A_APPROVE_IN_BANK',
+      sandbox: config.sandboxEnabled
+    });
+  }
+
+  const guard = await enforceBuyerOrderGuardrails({
+    buyerId: buyer.id,
+    merchantId: String(prop.merchant_id),
+    amountCents: Number(prop.total_cents)
+  });
+  if (!guard.ok) return fail(res, guard.status, guard.code, guard.message);
 
   const created = await createAgenticOrder({
     slug: String(prop.store_slug),
@@ -1239,6 +1450,7 @@ buyerRouter.post('/proposals/:id/choose', walletLimiter, async (req, res) => {
     deliveryDistrict,
     agentId: 'kuota_shopping_agent',
     agentName: 'Agente de Compras Kuota',
+    orderIntentHash,
     autoMarkPaid: false
   });
   if (!created.ok) return fail(res, created.status, created.code, created.message);
@@ -1517,6 +1729,8 @@ buyerRouter.get('/mcp-connectors', async (req, res) => {
 buyerRouter.post('/mcp-connectors', walletLimiter, async (req, res) => {
   const buyer = await requireBuyer(req, res);
   if (!buyer) return;
+  const gate = await requireBuyerLimitsConfigured(buyer.id);
+  if (!gate.ok) return fail(res, gate.status, gate.code, gate.message);
   const pin = String(req.body?.pin || '').trim();
   if (!/^\d{6}$/.test(pin) || !(await verifyPin(pin, buyer.pin_hash))) {
     return fail(res, 401, 'PIN_INVALID', 'Ingresa tu PIN de comprador para emitir un conector MCP.');
@@ -1612,6 +1826,8 @@ buyerRouter.get('/mandates', async (req, res) => {
 buyerRouter.post('/mandates', walletLimiter, async (req, res) => {
   const buyer = await requireBuyer(req, res);
   if (!buyer) return;
+  const gate = await requireBuyerLimitsConfigured(buyer.id);
+  if (!gate.ok) return fail(res, gate.status, gate.code, gate.message);
   const pin = String(req.body?.pin || '').trim();
   if (!/^\d{6}$/.test(pin) || !(await verifyPin(pin, buyer.pin_hash))) {
     return fail(res, 401, 'PIN_INVALID', 'Confirma con tu PIN de comprador para firmar un mandato delegado AP2.');
@@ -1636,7 +1852,7 @@ buyerRouter.post('/mandates', walletLimiter, async (req, res) => {
     monthlyLimitCents,
     allowedCategories: Array.isArray(b.allowed_categories) ? b.allowed_categories : [],
     allowedMerchants: Array.isArray(b.allowed_merchants) ? b.allowed_merchants : [],
-    paymentRail: b.payment_rail === 'PAY360_COUPON' ? 'PAY360_COUPON' : 'KUOTA_BALANCE',
+    paymentRail: b.payment_rail === 'KUOTA_BALANCE' && config.sandboxEnabled ? 'KUOTA_BALANCE' : 'PAY360_COUPON',
     validDays: Number(b.valid_days || 90)
   });
 

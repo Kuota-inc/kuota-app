@@ -38,8 +38,10 @@ import {
   Sliders,
   Sparkles,
   Star,
+  Store,
   Trash2,
-  Wallet
+  Wallet,
+  X
 } from 'lucide-react';
 
 interface BuyerAgenticHomeProps {
@@ -47,6 +49,9 @@ interface BuyerAgenticHomeProps {
   hasCommerceAccount?: boolean;
   onSwitchToCommerce?: () => void;
   onOpenPrefs: () => void;
+  onOpenNetwork?: () => void;
+  agentShortcut?: { storeSlug: string; storeName: string; prompt?: string } | null;
+  onConsumeAgentShortcut?: () => void;
 }
 
 type BuyerSubView = 'B1' | 'B2' | 'B4' | 'B5' | 'B7' | 'B9';
@@ -71,10 +76,13 @@ export const BuyerAgenticHome: React.FC<BuyerAgenticHomeProps> = ({
   buyerName,
   hasCommerceAccount = false,
   onSwitchToCommerce,
-  onOpenPrefs
+  onOpenPrefs,
+  onOpenNetwork,
+  agentShortcut = null,
+  onConsumeAgentShortcut
 }) => {
   const toast = useToast();
-  const [view, setView] = useState<BuyerSubView>('B1');
+  const [view, setView] = useState<BuyerSubView>(() => (agentShortcut ? 'B2' : 'B1'));
   const [budget, setBudget] = useState<BuyerBudgetSummary | null>(null);
   const [messages, setMessages] = useState<BuyerAgentChatMessage[]>([]);
   const [proposals, setProposals] = useState<BuyerAgentProposal[]>([]);
@@ -85,9 +93,12 @@ export const BuyerAgenticHome: React.FC<BuyerAgenticHomeProps> = ({
   const [isSandbox, setIsSandbox] = useState(false);
 
   // B2 Chat / Voz
-  const [inputText, setInputText] = useState('');
+  const [inputText, setInputText] = useState(() => agentShortcut?.prompt ?? '');
   const [district, setDistrict] = useState('');
   const [deliveryAddr, setDeliveryAddr] = useState('');
+  const [targetStore, setTargetStore] = useState<{ slug: string; name: string } | null>(() =>
+    agentShortcut ? { slug: agentShortcut.storeSlug, name: agentShortcut.storeName } : null
+  );
   const [listening, setListening] = useState(false);
 
   // B6 Valoración y Devolución
@@ -97,9 +108,10 @@ export const BuyerAgenticHome: React.FC<BuyerAgenticHomeProps> = ({
   const [refundPhoto, setRefundPhoto] = useState('');
   const [showRefundForm, setShowRefundForm] = useState(false);
 
-  // B7 Presupuesto (protegido con PIN)
+  // B7 Presupuesto (protegido con PIN · Fase 1 obligatorio con tope diario opcional)
   const [monthlyPen, setMonthlyPen] = useState('600');
-  const [maxOrderPen, setMaxOrderPen] = useState('200');
+  const [maxOrderPen, setMaxOrderPen] = useState('150');
+  const [dailyPen, setDailyPen] = useState('');
   const [budgetPin, setBudgetPin] = useState('');
 
   // B9 BYO-Agent MCP (Claude / ChatGPT / Grok) + Mandatos Delegados AP2
@@ -149,6 +161,7 @@ export const BuyerAgenticHome: React.FC<BuyerAgenticHomeProps> = ({
       setBudget(b);
       setMonthlyPen(String(Math.round(b.monthly_cents / 100)));
       setMaxOrderPen(String(Math.round(b.per_order_max_cents / 100)));
+      setDailyPen(b.daily_cents ? String(Math.round(b.daily_cents / 100)) : '');
       setMessages(chat.messages || []);
       setProposals(chat.proposals || []);
       const list = ord.items || [];
@@ -173,6 +186,12 @@ export const BuyerAgenticHome: React.FC<BuyerAgenticHomeProps> = ({
     return () => clearTimeout(t);
   }, [loadAll]);
 
+  // Limpiar atajo una vez montado con el comercio objetivo
+  useEffect(() => {
+    if (!agentShortcut) return;
+    onConsumeAgentShortcut?.();
+  }, [agentShortcut, onConsumeAgentShortcut]);
+
   // B4 · Polling automático cada 4 s mientras el pedido esté pendiente de pago en 360 Pay
   useEffect(() => {
     if (view !== 'B4' || !activePayOrder) return;
@@ -184,11 +203,16 @@ export const BuyerAgenticHome: React.FC<BuyerAgenticHomeProps> = ({
   }, [view, activePayOrder, loadAll]);
 
   const sendMessage = async (textOverride?: string, channel: 'APP' | 'VOICE' = 'APP') => {
+    if (budget && budget.limits_configured === false) {
+      toast.info('Define primero tus límites de gasto con tu PIN para activar tu agente.');
+      setView('B7');
+      return;
+    }
     const body = (textOverride ?? inputText).trim();
     if (body.length < 2 || busy) return;
     setBusy(true);
     try {
-      const res = await v3Api.sendBuyerAgentMessage(body, channel, district.trim() || undefined);
+      const res = await v3Api.sendBuyerAgentMessage(body, channel, district.trim() || undefined, targetStore?.slug);
       setInputText('');
       await loadAll();
       setView('B2');
@@ -198,6 +222,9 @@ export const BuyerAgenticHome: React.FC<BuyerAgenticHomeProps> = ({
         toast.info('Tu agente respondió en el chat.');
       }
     } catch (e: any) {
+      if (e?.code === 'BUYER_LIMITS_REQUIRED') {
+        setView('B7');
+      }
       toast.error(e?.message || 'No pudimos consultar a tu agente.');
     } finally {
       setBusy(false);
@@ -260,19 +287,31 @@ export const BuyerAgenticHome: React.FC<BuyerAgenticHomeProps> = ({
 
   const saveBudgetB7 = async () => {
     if (!/^\d{6}$/.test(budgetPin)) {
-      toast.error('Ingresa tu PIN de 6 dígitos para guardar tu presupuesto.');
+      toast.error('Ingresa tu PIN de 6 dígitos para guardar tus límites.');
       return;
     }
+    const monthlyCents = Math.max(1000, Math.round((Number(monthlyPen) || 600) * 100));
+    const perOrderCents = Math.max(1000, Math.round((Number(maxOrderPen) || 150) * 100));
+    if (perOrderCents > monthlyCents) {
+      toast.error('Tu máximo por compra no puede superar tu presupuesto mensual.');
+      return;
+    }
+    const rawDaily = dailyPen.trim() ? Number(dailyPen) : null;
+    const dailyCents =
+      rawDaily !== null && Number.isFinite(rawDaily) && rawDaily >= 10
+        ? Math.max(perOrderCents, Math.min(monthlyCents, Math.round(rawDaily * 100)))
+        : null;
     setBusy(true);
     try {
       const updated = await v3Api.updateBuyerBudget({
-        monthly_cents: Math.max(1000, Math.round((Number(monthlyPen) || 600) * 100)),
-        per_order_max_cents: Math.max(1000, Math.round((Number(maxOrderPen) || 200) * 100)),
+        monthly_cents: monthlyCents,
+        per_order_max_cents: perOrderCents,
+        daily_cents: dailyCents,
         pin: budgetPin
       });
       setBudget(updated);
       setBudgetPin('');
-      toast.success('Presupuesto autorizado actualizado');
+      toast.success('¡Límites guardados! Tu agente de compras y 360 Pay están activos.');
       setView('B1');
     } catch (e: any) {
       toast.error(e?.message || 'PIN incorrecto o datos inválidos.');
@@ -358,10 +397,10 @@ export const BuyerAgenticHome: React.FC<BuyerAgenticHomeProps> = ({
     setBusy(true);
     try {
       await v3Api.createBuyerMandate({
-        label: mandateLabel.trim() || 'Compras delegadas AP2',
+        label: mandateLabel.trim() || 'Órdenes 360 Pay delegadas',
         max_per_order_cents: Math.max(500, Math.round((Number(mandateMaxPen) || 120) * 100)),
         monthly_limit_cents: Math.max(1000, Math.round((Number(mandateMonthPen) || 500) * 100)),
-        payment_rail: 'KUOTA_BALANCE',
+        payment_rail: 'PAY360_COUPON',
         pin: mandatePin
       });
       setMandatePin('');
@@ -389,7 +428,9 @@ export const BuyerAgenticHome: React.FC<BuyerAgenticHomeProps> = ({
 
   const openProposals = proposals.filter((p) => p.status === 'PROPOSED');
   const activeOrders = orders.filter((o) => !['DELIVERED', 'FULFILLED', 'CANCELLED', 'REFUNDED', 'REJECTED'].includes(o.status));
-  const usedPct = budget && budget.monthly_cents > 0 ? Math.min(100, Math.round((budget.spent_this_month_cents / budget.monthly_cents) * 100)) : 0;
+  const limitsLocked = Boolean(budget && budget.limits_configured === false);
+  const usedMonthWithPending = (budget?.spent_this_month_cents ?? 0) + (budget?.pending_orders_cents ?? 0);
+  const usedPct = budget && budget.monthly_cents > 0 ? Math.min(100, Math.round((usedMonthWithPending / budget.monthly_cents) * 100)) : 0;
 
   return (
     <div className="flex-1 p-4 space-y-4 bg-[#f9f9ff] overflow-y-auto pb-8">
@@ -439,46 +480,108 @@ export const BuyerAgenticHome: React.FC<BuyerAgenticHomeProps> = ({
       {/* ── B1 · Inicio del Comprador ─────────────────────────────────────────── */}
       {view === 'B1' && (
         <>
+          {/* Hard-Gate Fase 1: límites obligatorios antes de comprar o emitir órdenes 360 Pay */}
+          {limitsLocked && (
+            <section className="p-4 rounded-3xl bg-amber-50 border-2 border-amber-400 space-y-2.5 shadow-sm">
+              <div className="flex items-start gap-2.5">
+                <div className="w-9 h-9 rounded-xl bg-amber-400 text-[#0b2545] flex items-center justify-center shrink-0">
+                  <Lock size={18} />
+                </div>
+                <div className="min-w-0">
+                  <p className="text-xs font-black text-amber-950">Configura tus límites antes de empezar a comprar</p>
+                  <p className="text-[11px] text-amber-900 mt-0.5 leading-snug">
+                    Por seguridad, tu agente (y tus conectores MCP) están bloqueados hasta que definas tu tope por compra y presupuesto mensual con tu PIN.
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setView('B7')}
+                className="w-full py-2.5 rounded-2xl bg-[#00248b] text-white text-xs font-black cursor-pointer"
+              >
+                Definir mis límites ahora (con PIN)
+              </button>
+            </section>
+          )}
+
           <section className="p-5 rounded-3xl bg-gradient-to-br from-[#00248b] to-[#1a3bb0] text-white space-y-3 shadow-lg">
             <div className="flex items-center justify-between gap-2">
               <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-white/15 text-[10px] font-black uppercase">
-                <ShieldCheck size={12} /> Cero custodia · Modo A (360 Pay)
+                <ShieldCheck size={12} /> 360 Pay · Cero custodia
               </span>
               <button type="button" onClick={() => setView('B7')} className="text-[11px] font-black underline cursor-pointer">
-                Ajustar con PIN
+                {limitsLocked ? 'Configurar con PIN' : 'Ajustar con PIN'}
               </button>
             </div>
             <div>
-              <p className="text-[11px] text-blue-100">Presupuesto disponible este mes</p>
+              <p className="text-[11px] text-blue-100">Cupo disponible este mes</p>
               <p className="text-3xl font-black tracking-tight">{soles(budget?.remaining_month_cents ?? 60000)}</p>
               <p className="text-[11px] text-blue-100 mt-0.5">
-                Usado: {soles(budget?.spent_this_month_cents ?? 0)} de {soles(budget?.monthly_cents ?? 60000)} · Máx. {soles(budget?.per_order_max_cents ?? 20000)}/compra
+                Usado: {soles(budget?.spent_this_month_cents ?? 0)} de {soles(budget?.monthly_cents ?? 60000)} · Máx. {soles(budget?.per_order_max_cents ?? 15000)}/compra
               </p>
+              {budget?.daily_cents ? (
+                <p className="text-[10.5px] text-emerald-200 font-bold mt-0.5">
+                  Tope diario restante: {soles(budget.remaining_today_cents ?? budget.daily_cents)} de {soles(budget.daily_cents)}
+                </p>
+              ) : null}
+              {(budget?.pending_orders_count ?? 0) > 0 && (
+                <p className="text-[10.5px] text-amber-200 font-bold mt-0.5">
+                  {budget?.pending_orders_count}/{budget?.max_pending_orders ?? 3} órdenes 360 Pay pendientes ({soles(budget?.pending_orders_cents ?? 0)} reservados)
+                </p>
+              )}
             </div>
             <div className="w-full h-2 rounded-full bg-white/20 overflow-hidden">
               <div className="h-full bg-emerald-400 rounded-full transition-all" style={{ width: `${usedPct}%` }} />
             </div>
             <p className="text-[10px] text-blue-100/90 leading-snug">
-              Tu presupuesto es un tope autorizado, no dinero guardado en Kuota. Apruebas cada compra y pagas directo en tu banco o Yape vía 360 Pay.
+              Sin recargar saldo: tus límites protegen contra errores de IA y cada compra se paga en tu banco o Yape vía 360 Pay.
             </p>
           </section>
 
           <button
             type="button"
-            onClick={() => setView('B2')}
-            className="w-full p-4 rounded-3xl bg-white border-2 border-[#1a3bb0] flex items-center justify-between text-left cursor-pointer shadow-xs"
+            onClick={() => setView(limitsLocked ? 'B7' : 'B2')}
+            className={`w-full p-4 rounded-3xl bg-white border-2 flex items-center justify-between text-left cursor-pointer shadow-xs ${
+              limitsLocked ? 'border-amber-300 opacity-85' : 'border-[#1a3bb0]'
+            }`}
           >
             <div className="flex items-center gap-3">
               <div className="w-11 h-11 rounded-2xl bg-[#eff3ff] text-[#1a3bb0] flex items-center justify-center">
-                <Bot size={22} />
+                {limitsLocked ? <Lock size={20} /> : <Bot size={22} />}
               </div>
               <div>
-                <p className="text-sm font-black text-[#0b2545]">Pedir algo a mi agente</p>
-                <p className="text-[11px] text-[#4a5f7e]">Busca en tiendas Kuota y compara 1 a 3 opciones por texto o voz</p>
+                <p className="text-sm font-black text-[#0b2545]">
+                  {limitsLocked ? 'Activa tu agente fijando límites' : 'Pedir algo a mi agente'}
+                </p>
+                <p className="text-[11px] text-[#4a5f7e]">
+                  {limitsLocked
+                    ? 'Requiere configurar tus topes con PIN (seguridad anti-error IA)'
+                    : 'Busca en la red Kuota y genera órdenes 360 Pay dentro de tus topes'}
+                </p>
               </div>
             </div>
             <Sparkles size={18} className="text-[#1a3bb0] shrink-0" />
           </button>
+
+          {/* Acceso directo a la Red de Comercios Kuota Commerce */}
+          {onOpenNetwork && (
+            <button
+              type="button"
+              onClick={onOpenNetwork}
+              className="w-full p-4 rounded-3xl bg-white border border-[#dbe3f6] hover:border-[#1a3bb0] flex items-center justify-between text-left cursor-pointer shadow-xs transition"
+            >
+              <div className="flex items-center gap-3">
+                <div className="w-10 h-10 rounded-2xl bg-emerald-100 text-emerald-800 flex items-center justify-center shrink-0">
+                  <Store size={20} />
+                </div>
+                <div>
+                  <p className="text-xs font-black text-[#0b2545]">Explorar Red de Comercios Kuota</p>
+                  <p className="text-[10.5px] text-[#4a5f7e]">Ver tiendas verificadas con RUC y pedir directo con tu agente</p>
+                </div>
+              </div>
+              <span className="px-2.5 py-1 rounded-full bg-[#eff3ff] text-[#00248b] text-[10px] font-black shrink-0">Ver red</span>
+            </button>
+          )}
 
           {/* Pedidos en curso */}
           {activeOrders.length > 0 && (
@@ -552,12 +655,30 @@ export const BuyerAgenticHome: React.FC<BuyerAgenticHomeProps> = ({
       {/* ── B2 · Chat con mi agente + B3 · Propuestas (1 a 3 opciones) ────────── */}
       {view === 'B2' && (
         <div className="space-y-3">
+          {limitsLocked && (
+            <div className="p-4 rounded-3xl bg-amber-50 border-2 border-amber-400 space-y-2">
+              <p className="text-xs font-black text-amber-950 flex items-center gap-1.5">
+                <Lock size={14} /> Configura tus límites para usar tu agente
+              </p>
+              <p className="text-[11px] text-amber-900">
+                Antes de cotizar o generar órdenes 360 Pay, define tu máximo por compra y presupuesto mensual.
+              </p>
+              <button
+                type="button"
+                onClick={() => setView('B7')}
+                className="w-full py-2 rounded-xl bg-[#00248b] text-white text-xs font-black cursor-pointer"
+              >
+                Ir a Presupuesto y límites
+              </button>
+            </div>
+          )}
+
           <div className="flex items-center justify-between bg-white p-3 rounded-2xl border border-[#e1e8f8]">
             <div className="flex items-center gap-2">
               <Bot size={18} className="text-[#1a3bb0]" />
               <div>
                 <p className="text-xs font-black text-[#0b2545]">Agente de compras Kuota</p>
-                <p className="text-[10px] text-[#4a5f7e]">Tope: {soles(budget?.per_order_max_cents ?? 20000)}/compra · Modo A</p>
+                <p className="text-[10px] text-[#4a5f7e]">Tope: {soles(budget?.per_order_max_cents ?? 15000)}/compra · 360 Pay</p>
               </div>
             </div>
             <a
@@ -569,6 +690,22 @@ export const BuyerAgenticHome: React.FC<BuyerAgenticHomeProps> = ({
               <MessageCircle size={12} /> WhatsApp
             </a>
           </div>
+
+          {targetStore && (
+            <div className="px-3 py-2 rounded-2xl bg-[#eff3ff] border border-[#b6ccfd] flex items-center justify-between gap-2 text-xs">
+              <span className="font-bold text-[#00248b] truncate flex items-center gap-1.5">
+                <Store size={13} /> Buscando en: <strong>{targetStore.name}</strong>
+              </span>
+              <button
+                type="button"
+                onClick={() => setTargetStore(null)}
+                aria-label="Buscar en toda la red"
+                className="p-1 rounded-full hover:bg-white/60 text-[#00248b] cursor-pointer"
+              >
+                <X size={13} />
+              </button>
+            </div>
+          )}
 
           {/* Hilo de mensajes */}
           <div className="space-y-2 max-h-60 overflow-y-auto pr-1">
@@ -931,16 +1068,21 @@ export const BuyerAgenticHome: React.FC<BuyerAgenticHomeProps> = ({
         </div>
       )}
 
-      {/* ── B7 · Mi presupuesto autorizado (cambiar exige PIN) ───────────────── */}
+      {/* ── B7 · Mi presupuesto y límites obligatorios (cambiar exige PIN) ──── */}
       {view === 'B7' && (
         <section className="p-4 rounded-3xl bg-white border border-[#e1e8f8] space-y-3">
           <div className="flex items-center gap-2">
             <Wallet size={18} className="text-[#1a3bb0]" />
             <div>
-              <h2 className="text-sm font-black text-[#0b2545]">Mi presupuesto autorizado</h2>
-              <p className="text-[11px] text-[#4a5f7e]">Tope de gasto del agente (tu dinero sigue siempre en tu banco)</p>
+              <h2 className="text-sm font-black text-[#0b2545]">Límites de gasto y protección IA</h2>
+              <p className="text-[11px] text-[#4a5f7e]">Barrera de seguridad e idempotencia para tu agente y MCP (360 Pay)</p>
             </div>
           </div>
+          {limitsLocked && (
+            <div className="p-3 rounded-2xl bg-amber-50 border border-amber-300 text-[11px] text-amber-950 font-semibold">
+              Paso obligatorio: guarda tus límites con tu PIN para desbloquear tu agente de compras y conectores MCP.
+            </div>
+          )}
           <div className="grid grid-cols-2 gap-2.5">
             <div>
               <label className="text-[11px] font-bold text-[#4a5f7e]">Presupuesto mensual (S/)</label>
@@ -950,6 +1092,17 @@ export const BuyerAgenticHome: React.FC<BuyerAgenticHomeProps> = ({
               <label className="text-[11px] font-bold text-[#4a5f7e]">Máximo por compra (S/)</label>
               <input type="number" min={10} value={maxOrderPen} onChange={(e) => setMaxOrderPen(e.target.value)} className="mt-1 w-full px-3 py-2.5 rounded-xl border border-[#d3dcf2] text-xs font-bold" />
             </div>
+          </div>
+          <div>
+            <label className="text-[11px] font-bold text-[#4a5f7e]">Tope diario (S/, opcional)</label>
+            <input
+              type="number"
+              min={10}
+              value={dailyPen}
+              onChange={(e) => setDailyPen(e.target.value)}
+              placeholder="Déjalo vacío si no deseas límite diario"
+              className="mt-1 w-full px-3 py-2.5 rounded-xl border border-[#d3dcf2] text-xs font-bold"
+            />
           </div>
           <div>
             <label className="text-[11px] font-bold text-[#4a5f7e] flex items-center gap-1"><KeyRound size={12} /> Confirma con tu PIN de 6 dígitos</label>
@@ -962,17 +1115,36 @@ export const BuyerAgenticHome: React.FC<BuyerAgenticHomeProps> = ({
               placeholder="••••••"
               className="mt-1 w-full px-3 py-2.5 rounded-xl bg-[#eff3ff] border border-[#b6ccfd] text-center font-mono tracking-[0.4em] font-black text-sm"
             />
-            <p className="text-[10px] text-[#4a5f7e] mt-1">Tu agente nunca puede subir este límite por su cuenta.</p>
+            <p className="text-[10px] text-[#4a5f7e] mt-1">
+              Ningún agente IA puede subir este límite ni emitir órdenes 360 Pay duplicadas o por encima de tu tope. Máximo {budget?.max_pending_orders ?? 3} órdenes pendientes simultáneas.
+            </p>
           </div>
           <button type="button" disabled={busy || budgetPin.length !== 6} onClick={() => void saveBudgetB7()} className="w-full py-3 rounded-2xl bg-[#00248b] text-white text-xs font-black cursor-pointer disabled:opacity-50">
-            {busy ? 'Guardando…' : 'Guardar presupuesto autorizado'}
+            {busy ? 'Guardando…' : limitsLocked ? 'Guardar límites y activar compras' : 'Guardar límites de gasto'}
           </button>
         </section>
       )}
 
-      {/* ── B9 · BYO-Agent MCP (Claude / ChatGPT / Grok) + Mandatos Delegados AP2 ── */}
+      {/* ── B9 · BYO-Agent MCP (Claude / ChatGPT / Grok) + Mandatos AP2 360 Pay ── */}
       {view === 'B9' && (
         <div className="space-y-4">
+          {limitsLocked && (
+            <section className="p-4 rounded-3xl bg-amber-50 border-2 border-amber-400 space-y-2">
+              <p className="text-xs font-black text-amber-950 flex items-center gap-1.5">
+                <Lock size={14} /> Límites requeridos antes de conectar tu IA (MCP)
+              </p>
+              <p className="text-[11px] text-amber-900">
+                Configura tu máximo por compra y presupuesto mensual para poder emitir llaves MCP y mandatos 360 Pay.
+              </p>
+              <button
+                type="button"
+                onClick={() => setView('B7')}
+                className="w-full py-2 rounded-xl bg-[#00248b] text-white text-xs font-black cursor-pointer"
+              >
+                Configurar límites ahora
+              </button>
+            </section>
+          )}
           {/* Panel 1: Conectar mi propia IA (BYO-Agent MCP) */}
           <section className="p-4 rounded-3xl bg-white border border-[#e1e8f8] space-y-3">
             <div className="flex items-center justify-between gap-2">
@@ -1095,7 +1267,7 @@ export const BuyerAgenticHome: React.FC<BuyerAgenticHomeProps> = ({
               </div>
               <button
                 type="button"
-                disabled={busy || mcpPin.length !== 6}
+                disabled={busy || limitsLocked || mcpPin.length !== 6}
                 onClick={() => void createMcpConnector()}
                 className="w-full py-2.5 rounded-2xl bg-[#00248b] text-white text-xs font-black flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50"
               >
@@ -1148,7 +1320,7 @@ export const BuyerAgenticHome: React.FC<BuyerAgenticHomeProps> = ({
             </div>
 
             <p className="text-xs text-[#4a5f7e] leading-relaxed">
-              Autoriza a tu agente a liquidar compras automáticamente dentro de un tope estricto por pedido y por mes. Cada mandato lleva firma criptográfica AP2 y se revoca en 1 toque.
+              Autoriza a tu agente (Claude, ChatGPT o Grok) a generar órdenes de pago <strong>360 Pay</strong> dentro de un tope estricto por pedido y por mes. Sin recargar saldo: pagas cada orden directo en tu banco o Yape, y revocas en 1 toque.
             </p>
 
             <div className="space-y-2">
@@ -1197,11 +1369,11 @@ export const BuyerAgenticHome: React.FC<BuyerAgenticHomeProps> = ({
               </div>
               <button
                 type="button"
-                disabled={busy || mandatePin.length !== 6}
+                disabled={busy || limitsLocked || mandatePin.length !== 6}
                 onClick={() => void createAp2Mandate()}
                 className="w-full py-2.5 rounded-2xl bg-[#00248b] text-white text-xs font-black flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50"
               >
-                <ShieldCheck size={14} /> Firmar mandato AP2
+                <ShieldCheck size={14} /> Firmar mandato AP2 (360 Pay)
               </button>
             </div>
 

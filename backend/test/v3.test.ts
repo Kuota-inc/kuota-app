@@ -4025,4 +4025,229 @@ describe('Kuota App v3 — Fases 3 y 4 completas', () => {
     assert.ok(studioBundle.includes('/agentic/sandbox'));
     assert.ok(studioBundle.includes('kuota.studio.simple_mode'));
   });
+
+  test('v5.9 Fase 1 Agentic Commerce: límites obligatorios hard-gate, idempotencia 360 Pay, red de comercios y activación Comercio->Comprador', async () => {
+    const f1Pin = '591482';
+    const f1Dni = '75901112';
+    // 1. Crear un comercio formal con tienda publicada y 2 productos para la Red de Comercios
+    const f1Merchant = await createMerchant({
+      dni: f1Dni,
+      phone: '977590111',
+      fullName: 'CARLOS FASE UNO',
+      businessName: 'Bodega Fase 1 Gamarra',
+      deviceId: 'dev_v59_merchant_f1',
+      pin: PIN
+    });
+    const formF1 = await call(
+      'POST',
+      '/merchants/me/formalize',
+      {
+        ruc: validRuc10ForDni(f1Dni),
+        fiscal_address: 'Jr. Gamarra 590, La Victoria',
+        bank: 'BCP',
+        account_type: 'Ahorros Soles',
+        cci: '00219100999888777666',
+        pin: PIN
+      },
+      f1Merchant.headers
+    );
+    assert.equal(formF1.status, 200);
+
+    const f1Prod1 = await call(
+      'POST',
+      '/merchants/me/products',
+      { name: 'Polo Pima Blanco', price_cents: 4500 },
+      f1Merchant.headers
+    );
+    assert.equal(f1Prod1.status, 201);
+    const f1Prod1Id = String(f1Prod1.body.id);
+
+    const f1Prod2 = await call(
+      'POST',
+      '/merchants/me/products',
+      { name: 'Casaca Cuero Premium', price_cents: 22_000 },
+      f1Merchant.headers
+    );
+    assert.equal(f1Prod2.status, 201);
+    const f1Prod2Id = String(f1Prod2.body.id);
+
+    const f1StoreRes = await call(
+      'PUT',
+      '/store/me',
+      {
+        slug: 'bodega-fase1-gamarra',
+        title: 'Bodega Fase 1 Gamarra',
+        tagline: 'Polos y casacas al por mayor',
+        active: true,
+        status: 'LIVE',
+        accept_ai_agents: true,
+        agents_mode: 'ALL',
+        agent_max_order_cents: 50_000
+      },
+      f1Merchant.headers
+    );
+    assert.equal(f1StoreRes.status, 200);
+    const f1Slug = String(f1StoreRes.body.store.slug);
+
+    // 2. Registrar comprador SIN presupuesto -> hard-gate 412 BUYER_LIMITS_REQUIRED activo
+    const regNoLim = await call('POST', '/buyer/register', {
+      phone: '977590222',
+      full_name: 'Mateo Comprador F1',
+      pin: f1Pin
+    });
+    assert.equal(regNoLim.status, 201);
+    assert.equal(regNoLim.body.buyer.budget.limits_configured, false);
+    const f1BuyerHeaders: Record<string, string> = {
+      'X-Buyer-Id': regNoLim.body.buyer_id,
+      'X-Buyer-Token': regNoLim.body.buyer_token
+    };
+
+    const blockedMsg = await call('POST', '/buyer/agent/messages', { body: 'Busco polo pima' }, f1BuyerHeaders);
+    assert.equal(blockedMsg.status, 412);
+    assert.equal(blockedMsg.body.error?.code, 'BUYER_LIMITS_REQUIRED');
+
+    const blockedConn = await call('POST', '/buyer/mcp-connectors', { client_name: 'Claude', pin: f1Pin }, f1BuyerHeaders);
+    assert.equal(blockedConn.status, 412);
+    assert.equal(blockedConn.body.error?.code, 'BUYER_LIMITS_REQUIRED');
+
+    const blockedMand = await call(
+      'POST',
+      '/buyer/mandates',
+      { label: 'Mi agente', max_per_order_cents: 10_000, monthly_limit_cents: 30_000, pin: f1Pin },
+      f1BuyerHeaders
+    );
+    assert.equal(blockedMand.status, 412);
+    assert.equal(blockedMand.body.error?.code, 'BUYER_LIMITS_REQUIRED');
+
+    // 3. Configurar límites obligatorios (máx S/ 150 por compra, S/ 200 por día, S/ 400 al mes) -> desbloquea todo
+    const setBudget = await call(
+      'PUT',
+      '/buyer/budget',
+      { monthly_cents: 40_000, per_order_max_cents: 15_000, daily_cents: 20_000, pin: f1Pin },
+      f1BuyerHeaders
+    );
+    assert.equal(setBudget.status, 200);
+    assert.equal(setBudget.body.limits_configured, true);
+    assert.equal(setBudget.body.daily_cents, 20_000);
+    assert.equal(setBudget.body.per_order_max_cents, 15_000);
+
+    // 4. Explorar Red de Comercios Kuota Commerce desde la app del comprador
+    const netRes = await call('GET', '/buyer/network/stores?q=Bodega%20Fase%201', undefined, f1BuyerHeaders);
+    assert.equal(netRes.status, 200);
+    const foundStore = (netRes.body.stores as Json[]).find((s) => s.slug === f1Slug);
+    assert.ok(foundStore, 'La tienda publicada debe aparecer en /buyer/network/stores');
+    assert.equal(foundStore.pay360_ready, true);
+    assert.ok(Array.isArray(foundStore.featured_products) && foundStore.featured_products.length >= 2);
+    assert.ok(Array.isArray(netRes.body.categories));
+
+    // 5. Crear conector BYO-Agent MCP + Mandato AP2 por defecto (debe ser PAY360_COUPON sin recarga de saldo)
+    const f1Conn = await call('POST', '/buyer/mcp-connectors', { client_name: 'Claude Desktop F1', pin: f1Pin }, f1BuyerHeaders);
+    assert.equal(f1Conn.status, 201);
+    const f1McpHeaders = { Authorization: `Bearer ${f1Conn.body.token}` };
+
+    const f1Mand = await call(
+      'POST',
+      '/buyer/mandates',
+      { label: 'Mandato 360 Pay F1', connector_id: f1Conn.body.connector.id, max_per_order_cents: 15_000, monthly_limit_cents: 40_000, pin: f1Pin },
+      f1BuyerHeaders
+    );
+    assert.equal(f1Mand.status, 201);
+    assert.equal(f1Mand.body.mandate.payment_rail, 'PAY360_COUPON');
+
+    // 6. Guardrail por compra en MCP: intentar crear checkout por Casaca S/ 220 (> tope S/ 150) debe fallar
+    const overOrderRes = await call(
+      'POST',
+      '/mcp',
+      {
+        jsonrpc: '2.0',
+        id: 901,
+        method: 'tools/call',
+        params: {
+          name: 'create_checkout',
+          arguments: { slug: f1Slug, items: [{ product_id: f1Prod2Id, qty: 1 }], delivery_type: 'PICKUP' }
+        }
+      },
+      f1McpHeaders
+    );
+    assert.equal(overOrderRes.status, 200);
+    assert.equal(overOrderRes.body.result.isError, true);
+    assert.equal(overOrderRes.body.result.structuredContent?.error?.code, 'BUYER_PER_ORDER_LIMIT_EXCEEDED');
+
+    // 7. Orden 360 Pay válida vía MCP + deduplicación idempotente automática (anti-loop IA en 5 min)
+    const ord1 = await call(
+      'POST',
+      '/mcp',
+      {
+        jsonrpc: '2.0',
+        id: 902,
+        method: 'tools/call',
+        params: {
+          name: 'order.create',
+          arguments: { slug: f1Slug, items: [{ product_id: f1Prod1Id, qty: 1 }], delivery_type: 'PICKUP', idempotency_key: 'ai-retry-key-1' }
+        }
+      },
+      f1McpHeaders
+    );
+    assert.equal(ord1.status, 200);
+    assert.equal(ord1.body.result.isError, false);
+    const createdOrd1 = ord1.body.result.structuredContent.order;
+    assert.equal(createdOrd1.status, 'PENDING_PAYMENT');
+    assert.ok(createdOrd1.payment?.payment_code || ord1.body.result.structuredContent.payment?.payment_code);
+    const ord1PayCode = createdOrd1.payment?.payment_code || ord1.body.result.structuredContent.payment?.payment_code;
+
+    const ord1Retry = await call(
+      'POST',
+      '/mcp',
+      {
+        jsonrpc: '2.0',
+        id: 903,
+        method: 'tools/call',
+        params: {
+          name: 'order.create',
+          arguments: { slug: f1Slug, items: [{ product_id: f1Prod1Id, qty: 1 }], delivery_type: 'PICKUP', idempotency_key: 'ai-retry-key-1' }
+        }
+      },
+      f1McpHeaders
+    );
+    assert.equal(ord1Retry.status, 200);
+    assert.equal(ord1Retry.body.result.isError, false);
+    assert.equal(ord1Retry.body.result.structuredContent.idempotent_replayed, true);
+    assert.equal(ord1Retry.body.result.structuredContent.order.id, createdOrd1.id);
+    const ord1RetryPayCode =
+      ord1Retry.body.result.structuredContent.order.payment?.payment_code || ord1Retry.body.result.structuredContent.payment?.payment_code;
+    assert.equal(ord1RetryPayCode, ord1PayCode);
+
+    // Verificar que la orden pendiente descuenta del cupo mensual/diario y cuenta como 1/3 pendientes
+    const budgetAfterOrd1 = await call('GET', '/buyer/budget', undefined, f1BuyerHeaders);
+    assert.equal(budgetAfterOrd1.status, 200);
+    assert.equal(budgetAfterOrd1.body.pending_orders_count, 1);
+    assert.equal(budgetAfterOrd1.body.pending_orders_cents, 4500);
+    assert.equal(budgetAfterOrd1.body.remaining_today_cents, 15_500);
+
+    // 8. Activación 1-toque Comercio -> Comprador (sin headers debe fallar 401; con comercio autenticado crea comprador reutilizando celular y PIN)
+    const noAuthAct = await call('POST', '/buyer/activate-from-merchant', {});
+    assert.equal(noAuthAct.status, 401);
+
+    const act1 = await call('POST', '/buyer/activate-from-merchant', { device_id: 'dev_v59_merchant_f1' }, f1Merchant.headers);
+    assert.equal(act1.status, 201);
+    assert.equal(act1.body.created, true);
+    assert.equal(act1.body.buyer.phone, '+51977590111');
+    assert.equal(act1.body.buyer.budget.limits_configured, false);
+
+    // Segunda llamada reutiliza el mismo perfil comprador (created: false)
+    const act2 = await call('POST', '/buyer/activate-from-merchant', { device_id: 'dev_v59_merchant_f1' }, f1Merchant.headers);
+    assert.equal(act2.status, 200);
+    assert.equal(act2.body.created, false);
+    assert.equal(act2.body.buyer_id, act1.body.buyer_id);
+
+    // Login directo de comprador funciona con el MISMO celular y PIN del comercio (sin repetir OTP)
+    const buyerLoginSamePin = await call('POST', '/buyer/login', {
+      phone: '977590111',
+      pin: PIN,
+      device_id: 'dev_v59_merchant_f1'
+    });
+    assert.ok([200, 201].includes(buyerLoginSamePin.status));
+    assert.equal(buyerLoginSamePin.body.buyer_id, act1.body.buyer_id);
+    assert.ok(buyerLoginSamePin.body.buyer_token);
+  });
 });

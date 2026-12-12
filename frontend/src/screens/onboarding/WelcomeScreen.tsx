@@ -51,21 +51,21 @@ export const WelcomeScreen: React.FC<WelcomeScreenProps> = ({ onSelectRole, onLo
           </span>
         </div>
 
-        {/* A1 · Imagen protagonista (ilustración vectorial nítida: validador + agente + POS 1%) */}
+        {/* A1 · Imagen protagonista (Kuota Commerce + Comercios) */}
         <div className="relative rounded-3xl bg-gradient-to-br from-[#00248b] via-[#1a3bb0] to-[#2e57e5] p-4 text-white overflow-hidden shadow-lg shadow-blue-900/20">
           <div className="absolute -right-6 -top-6 w-28 h-28 rounded-full bg-white/10" aria-hidden="true" />
           <div className="absolute -left-6 -bottom-8 w-24 h-24 rounded-full bg-emerald-400/20" aria-hidden="true" />
           <div className="relative flex items-center gap-3.5">
             <div className="w-16 h-16 rounded-2xl bg-white/15 backdrop-blur border border-white/25 flex flex-col items-center justify-center shrink-0 shadow-inner">
               <CheckCircle2 size={28} className="text-emerald-300" />
-              <span className="text-[9px] font-black tracking-wider mt-0.5 text-blue-100">VALIDADO</span>
+              <span className="text-[9px] font-black tracking-wider mt-0.5 text-blue-100">360 PAY</span>
             </div>
             <div className="min-w-0 flex-1 space-y-1">
               <div className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-400/20 border border-emerald-300/30 text-[10px] font-black text-emerald-200">
-                <ShieldCheck size={11} /> Te yapearon S/ 45.00 · Validado
+                <ShieldCheck size={11} /> Kuota Agentic Commerce · Activo
               </div>
               <p className="text-[11px] text-blue-100 leading-snug">
-                Validador Yape y Plin gratis, Agente WhatsApp y Kuota POS al {FEE_PCT}% desde una sola app.
+                Vende con Validador Yape/Plin, WhatsApp y POS al {FEE_PCT}%, o compra con tu Agente IA en la red de comercios vía 360 Pay.
               </p>
             </div>
           </div>
@@ -73,13 +73,13 @@ export const WelcomeScreen: React.FC<WelcomeScreenProps> = ({ onSelectRole, onLo
 
         {/* Propuesta en una línea */}
         <h1 className="text-xl font-black text-[#0b2545] tracking-tight leading-snug">
-          Valida tus pagos, vende por WhatsApp y cobra al {FEE_PCT}%.
+          Tu comercio y tus compras con IA en una sola app.
         </h1>
       </div>
 
-      {/* A1: Dos caminos principales + Ya tengo cuenta */}
+      {/* A1: Dos caminos principales (Soy comercio / Quiero comprar) + Iniciar sesión */}
       <div className="space-y-2.5 pt-4 pb-1">
-        {/* Primario: Soy comercio */}
+        {/* Opción 1: Soy comercio (unifica comercio informal DNI y formal RUC) */}
         <button
           type="button"
           disabled={!!creatingRole}
@@ -94,21 +94,21 @@ export const WelcomeScreen: React.FC<WelcomeScreenProps> = ({ onSelectRole, onLo
               <div className="flex items-center justify-between gap-2">
                 <span className="font-black text-sm">Soy comercio</span>
                 <span className="text-[10px] font-bold bg-white/20 px-2 py-0.5 rounded-full">
-                  Gratis con DNI
+                  DNI o RUC · Gratis
                 </span>
               </div>
               <p className="text-[11px] text-blue-100 mt-0.5 leading-snug">
-                Valido Yape y Plin con sonido, activo mi agente WhatsApp y cobro al {FEE_PCT}% con RUC
+                Validador Yape/Plin, Agente WhatsApp, tienda MCP y Kuota POS al {FEE_PCT}% en un solo perfil
               </p>
             </div>
           </div>
         </button>
 
-        {/* Secundario: Quiero comprar */}
+        {/* Opción 2: Quiero comprar (Kuota Commerce Fase 1 ON · 360 Pay sin recargar saldo) */}
         <button
           type="button"
           onClick={() => handleChoose('BUYER')}
-          className="w-full text-left p-3.5 bg-white rounded-2xl border-2 border-[#dce5fb] hover:border-[#1a3bb0] shadow-sm active:scale-[0.98] transition cursor-pointer"
+          className="w-full text-left p-3.5 bg-white rounded-2xl border-2 border-[#1a3bb0]/35 hover:border-[#1a3bb0] shadow-sm active:scale-[0.98] transition cursor-pointer"
         >
           <div className="flex items-center gap-3">
             <div className="w-11 h-11 rounded-xl bg-[#eff3ff] text-[#1a3bb0] flex items-center justify-center shrink-0">
@@ -118,11 +118,11 @@ export const WelcomeScreen: React.FC<WelcomeScreenProps> = ({ onSelectRole, onLo
               <div className="flex items-center justify-between gap-2">
                 <span className="font-black text-sm text-[#0b2545]">Quiero comprar</span>
                 <span className="text-[10px] font-bold text-emerald-800 bg-emerald-100 px-2 py-0.5 rounded-full">
-                  Agente IA activo
+                  360 Pay · Activo
                 </span>
               </div>
               <p className="text-[11px] text-[#4a5f7e] mt-0.5 leading-snug">
-                Crea tu perfil y dile a tu agente de compras qué te gustaría que consiga por ti
+                Fija tus límites de gasto, explora la red de comercios y deja que tu agente genere órdenes 360 Pay
               </p>
             </div>
           </div>

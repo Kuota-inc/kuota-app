@@ -10,6 +10,7 @@ import {
   Lock,
   Receipt,
   SlidersHorizontal,
+  Store,
   User,
   Wifi
 } from 'lucide-react';
@@ -24,7 +25,7 @@ interface PhoneSimulatorProps {
   activeTab?: string;
   onTabChange?: (tab: string) => void;
   showBottomNav?: boolean;
-  /** 'commerce' = 5 pestañas Comercio v2; 'buyer' = 3 pestañas Comprador en espera. */
+  /** 'commerce' = 5 pestañas Comercio; 'buyer' = 4 pestañas Quiero comprar (Inicio, Comercios, Preferencias, Cuenta). */
   navMode?: 'commerce' | 'buyer';
   /** Muestra candado sobre el botón central Cobrar cuando el comercio es informal. */
   isFormal?: boolean;
@@ -261,12 +262,13 @@ export const PhoneSimulator: React.FC<PhoneSimulatorProps> = ({
           </nav>
         )}
 
-        {/* Barra inferior v2 · Comprador en lista de espera (U6 · U7 · U8) */}
+        {/* Barra inferior · Quiero comprar (Inicio · Comercios · Preferencias · Cuenta) */}
         {showBottomNav && !isOnboarding && currentScreenKey !== 'welcome' && currentScreenKey !== 'login' && navMode === 'buyer' && (
-          <nav aria-label="Navegación del comprador" className="bg-white border-t border-[#e1e8f8] px-2 py-2 grid grid-cols-3 items-center z-40 shadow-lg">
+          <nav aria-label="Navegación del comprador" className="bg-white border-t border-[#e1e8f8] px-2 py-2 grid grid-cols-4 items-center z-40 shadow-lg">
             {[
               { id: 'buyer_home', Icon: Home, label: 'Inicio' },
-              { id: 'buyer_prefs', Icon: SlidersHorizontal, label: 'Preferencias' },
+              { id: 'buyer_network', Icon: Store, label: 'Comercios' },
+              { id: 'buyer_prefs', Icon: SlidersHorizontal, label: 'Prefs' },
               { id: 'buyer_account', Icon: User, label: 'Cuenta' }
             ].map(({ id, Icon, label }) => (
               <m.button

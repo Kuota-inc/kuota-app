@@ -30,6 +30,7 @@ import {
   Receipt,
   Send,
   Shield,
+  ShoppingBag,
   Smartphone,
   Store,
   Sun,
@@ -95,6 +96,7 @@ interface ProfileScreenProps {
   onOpenProducts?: () => void;
   onOpenCatalog?: () => void;
   onFormalStatusChange?: (formal: boolean) => void;
+  onSwitchToBuyer?: () => void | Promise<void>;
   initialFocus?: 'validator' | null;
 }
 
@@ -135,6 +137,7 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
   onOpenProducts,
   onOpenCatalog,
   onFormalStatusChange,
+  onSwitchToBuyer,
   initialFocus = null
 }) => {
   const toast = useToast();
@@ -621,6 +624,36 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
             </div>
           </div>
         </section>
+
+        {/* Cambio 1-toque a modo Comprador (Kuota Commerce · 360 Pay) */}
+        {onSwitchToBuyer && (
+          <button
+            type="button"
+            disabled={busy}
+            onClick={async () => {
+              setBusy(true);
+              try {
+                await onSwitchToBuyer();
+              } finally {
+                setBusy(false);
+              }
+            }}
+            className="w-full p-3.5 rounded-3xl bg-gradient-to-r from-[#eff3ff] to-emerald-50 border border-[#b6ccfd] flex items-center justify-between gap-3 text-left cursor-pointer active:scale-[0.99] transition disabled:opacity-60"
+          >
+            <div className="flex items-center gap-3 min-w-0">
+              <div className="w-10 h-10 rounded-2xl bg-[#00248b] text-white flex items-center justify-center shrink-0 shadow-xs">
+                <ShoppingBag size={18} />
+              </div>
+              <div className="min-w-0">
+                <p className="text-xs font-black text-[#0b2545]">Cambiar a «Quiero comprar»</p>
+                <p className="text-[10px] text-[#4a5f7e] truncate">
+                  Explora la Red de Comercios y compra con tu Agente IA + 360 Pay
+                </p>
+              </div>
+            </div>
+            <ChevronRight size={17} className="text-[#00248b] shrink-0" />
+          </button>
+        )}
 
         {/* Grupo 1 · NEGOCIO (P2, P3, V5) */}
         <section className="bg-white rounded-3xl p-4 shadow-sm border border-[#e1e8f8] space-y-2">

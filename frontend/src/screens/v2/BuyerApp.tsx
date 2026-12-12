@@ -10,6 +10,7 @@ import { LoadState } from '../../components/LoadState';
 import { Avatar } from '../../components/Avatar';
 import { PhotoSourceSheet } from '../../components/PhotoSourceSheet';
 import { BuyerAgenticHome } from '../v3/BuyerAgenticHome';
+import { BuyerNetworkView } from '../v3/BuyerNetworkView';
 import {
   Brain,
   Camera,
@@ -20,12 +21,13 @@ import {
   Send,
   Shield,
   Smartphone,
+  Store,
   Trash2
 } from 'lucide-react';
 
 interface BuyerAppProps {
-  activeTab: 'buyer_home' | 'buyer_prefs' | 'buyer_account';
-  onTabChange: (tab: 'buyer_home' | 'buyer_prefs' | 'buyer_account') => void;
+  activeTab: 'buyer_home' | 'buyer_network' | 'buyer_prefs' | 'buyer_account';
+  onTabChange: (tab: 'buyer_home' | 'buyer_network' | 'buyer_prefs' | 'buyer_account') => void;
   onLogout: () => void;
   hasCommerceAccount?: boolean;
   onSwitchToCommerce?: () => void;
@@ -62,6 +64,7 @@ export const BuyerApp: React.FC<BuyerAppProps> = ({
   const [loadError, setLoadError] = useState(false);
   const [retryTick, setRetryTick] = useState(0);
   const [saving, setSaving] = useState(false);
+  const [agentShortcut, setAgentShortcut] = useState<{ storeSlug: string; storeName: string; prompt?: string } | null>(null);
 
   // B8 / U7 editable state + lo que el agente aprendió (borrable Ley 29733)
   const [categories, setCategories] = useState<string[]>([]);
@@ -220,7 +223,7 @@ export const BuyerApp: React.FC<BuyerAppProps> = ({
     );
   }
 
-  // ── B1–B7 & B9 · Inicio del Comprador (Presupuesto autorizado + Agente + 360 Pay Modo A) ──
+  // ── B1–B7 & B9 · Inicio del Comprador (Límites obligatorios + Agente + 360 Pay Modo A) ──
   if (activeTab === 'buyer_home') {
     return (
       <BuyerAgenticHome
@@ -228,6 +231,21 @@ export const BuyerApp: React.FC<BuyerAppProps> = ({
         hasCommerceAccount={hasCommerceAccount}
         onSwitchToCommerce={onSwitchToCommerce}
         onOpenPrefs={() => onTabChange('buyer_prefs')}
+        onOpenNetwork={() => onTabChange('buyer_network')}
+        agentShortcut={agentShortcut}
+        onConsumeAgentShortcut={() => setAgentShortcut(null)}
+      />
+    );
+  }
+
+  // ── Red de Comercios Kuota Commerce ───────────────────────────────────────────
+  if (activeTab === 'buyer_network') {
+    return (
+      <BuyerNetworkView
+        onShopWithAgent={(storeSlug, storeName, prompt) => {
+          setAgentShortcut({ storeSlug, storeName, prompt });
+          onTabChange('buyer_home');
+        }}
       />
     );
   }
@@ -413,6 +431,25 @@ export const BuyerApp: React.FC<BuyerAppProps> = ({
           </button>
         </div>
       </div>
+
+      {hasCommerceAccount && onSwitchToCommerce && (
+        <button
+          type="button"
+          onClick={onSwitchToCommerce}
+          className="w-full p-3.5 rounded-3xl bg-gradient-to-r from-[#00248b] to-[#1a3bb0] text-white flex items-center justify-between gap-3 text-left shadow-sm cursor-pointer active:scale-[0.99] transition"
+        >
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="w-10 h-10 rounded-2xl bg-white/15 flex items-center justify-center shrink-0">
+              <Store size={18} />
+            </div>
+            <div className="min-w-0">
+              <p className="text-xs font-black">Cambiar a «Soy comercio»</p>
+              <p className="text-[10px] text-blue-100 truncate">Ventas, Validador Yape/Plin, POS y Tienda</p>
+            </div>
+          </div>
+          <span className="text-[11px] font-black bg-white/20 px-2.5 py-1 rounded-full shrink-0">Entrar</span>
+        </button>
+      )}
 
       <section className="p-4 rounded-3xl bg-white border border-[#e1e8f8] space-y-3">
         <h2 className="text-xs font-black uppercase tracking-wider text-[#4a5f7e]">Tus datos</h2>

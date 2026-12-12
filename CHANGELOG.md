@@ -2,6 +2,13 @@
 
 Formato libre por fecha, de lo más reciente a lo más antiguo. Los detalles están en `git log`.
 
+## v5.9.0 (versionCode 36) — 2026-12-12
+- **Agentic Commerce Fase 1 ON (100 % vía órdenes de pago 360 Pay · Modo A cero custodia, sin recarga de saldo):** el agente de compras (in-app y BYO-Agent MCP `kbm_...`) genera órdenes de pago 360 Pay dentro de topes estrictos y los mandatos AP2 operan por defecto en riel `PAY360_COUPON`.
+- **Hard-gate obligatorio de límites + barrera idempotente anti-error IA (`0060_v5_9_agentic_buyer_guardrails.sql`):** ningún comprador puede chatear, crear conectores MCP, firmar mandatos AP2 ni emitir órdenes 360 Pay hasta configurar su máximo por compra, presupuesto mensual y tope diario opcional con PIN (`412 BUYER_LIMITS_REQUIRED`); incluye conteo de órdenes pendientes (`max 3`) y deduplicación idempotente automática de 5 minutos (`order_intent_hash`) frente a reintentos o loops de IA.
+- **Red de Comercios Kuota Commerce en la App (`GET /api/v1/buyer/network/stores` + pestaña `Comercios`):** directorio vivo filtrable por búsqueda, rubro y distrito con badges RUC/360 Pay, productos destacados tocables y botón 1-toque *«Pedir aquí con mi agente»*.
+- **Acceso dual unificado (`Quiero comprar` / `Soy comercio`) + cambio 1-toque:** todo comercio (informal DNI + formal RUC) queda bajo **Soy comercio**; selector doble en Bienvenida e Iniciar sesión, más `POST /api/v1/buyer/activate-from-merchant` para activar o alternar al perfil comprador con el mismo celular y PIN sin repetir OTP.
+- **Verificación completa:** `170/170` pruebas backend en 39 suites (60 migraciones), `oxlint --deny-warnings` en `0` warnings/errores y `15/15` pruebas frontend.
+
 ## v5.8.0 (versionCode 35) — 2026-12-10
 - **Infraestructura 100 % Vercel Fluid Compute + Supabase PostgreSQL:** migración completa de API (`kuota-studio.vercel.app`), portal de auditoría con PIN server-side (`auditoria-archify.vercel.app`), Growth CRM (`kuota-contenido.vercel.app`), Kuota Office (`kuota-growth-office.vercel.app`) y Kuota CX (`kuota-cx.vercel.app`).
 - **Planes KuotaPay v5.8 + Multi-POS (`0057_v5_8_pricing_and_pos_points.sql`):** Freemium (`S/ 0`, tope 3 ventas/día con `sqlTime(limaDayStart())`), Basic (`S/ 80 + IGV`, hasta `S/ 5,000/tx`), Pro (`S/ 120 + IGV`, sin límite, 5 usuarios y QRs por sede `pos_label`) + promo Early Adopter diciembre `S/ 0` suscripción.

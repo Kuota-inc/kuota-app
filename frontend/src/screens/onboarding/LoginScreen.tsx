@@ -1,5 +1,6 @@
 import { applyLoginProfiles, type ProfileKind } from '../../api/profiles';
 import { setBuyerSession, v2Api } from '../../api/v2';
+import { v3Api } from '../../api/v3';
 import React, { useEffect, useState } from 'react';
 import { m, AnimatePresence } from 'framer-motion';
 import { apiRequest, setMerchantId, setMerchantToken, setRefreshToken, setProviderId, setProviderToken } from '../../api/client';
@@ -17,12 +18,14 @@ import {
   CheckCircle2,
   IdCard,
   KeyRound,
+  ShoppingBag,
+  Store
 } from 'lucide-react';
 
 export type V2AccountKind = 'COMMERCE' | 'BUYER';
 
 interface LoginScreenProps {
-  onSuccess: (role?: 'PROVIDER' | 'BUYER', profiles?: ProfileKind[], accounts?: V2AccountKind[]) => void;
+  onSuccess: (role?: 'PROVIDER' | 'BUYER', profiles?: ProfileKind[], accounts?: V2AccountKind[], preferredMode?: V2AccountKind) => void;
   onBack: () => void;
 }
 
@@ -37,6 +40,7 @@ const DIGITS = [
 
 export const LoginScreen: React.FC<LoginScreenProps> = ({ onSuccess, onBack }) => {
   const [step, setStep] = useState<LoginStep>('phone');
+  const [loginIntent, setLoginIntent] = useState<V2AccountKind>('COMMERCE');
   const [phone, setPhone] = useState('');
   const [pin, setPin] = useState<string[]>([]);
   const [recoveryDni, setRecoveryDni] = useState('');
@@ -73,7 +77,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onSuccess, onBack }) =
         title: 'Ingresar a Kuota con huella',
         subtitle: 'Tu teléfono firmará el acceso con su chip seguro'
       });
-      onSuccess(undefined, applyLoginProfiles(res), res.accounts ?? ['COMMERCE']);
+      onSuccess(undefined, applyLoginProfiles(res), res.accounts ?? ['COMMERCE'], loginIntent);
     } catch (err: any) {
       if (err?.code === 'INVALIDATED' || err?.code === 'NOT_REGISTERED' || err?.code === 'BIOMETRIC_KEY_NOT_FOUND') {
         setBioReady(false);
@@ -171,26 +175,39 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onSuccess, onBack }) =
         setMerchantId(null);
         setProviderId(null);
         setBuyerSession(res.buyer_id, res.buyer_token);
-        onSuccess('BUYER', undefined, ['BUYER']);
+        onSuccess('BUYER', undefined, ['BUYER'], 'BUYER');
         return;
       }
       if (res.role === 'PROVIDER' && res.provider_id && !res.merchant_id) {
         setMerchantId(null);
         setProviderId(res.provider_id);
         if (res.provider_token) setProviderToken(res.provider_token);
-        setError('Esta cuenta es solo de proveedor v1. Regístrate en «Soy comercio» para activar Kuota v2.');
+        setError('Esta cuenta fue migrada. Regístrate en «Soy comercio» para activar Kuota.');
         setPin([]);
         return;
       }
       if (res.merchant_id) setMerchantId(res.merchant_id);
       if (res.identity_token) setMerchantToken(res.identity_token);
       if ((res as any).refresh_token) setRefreshToken((res as any).refresh_token);
+      let resolvedAccounts: V2AccountKind[] = res.accounts ?? ['COMMERCE'];
       if (res.buyer?.buyer_id && res.buyer?.buyer_token) {
         setBuyerSession(res.buyer.buyer_id, res.buyer.buyer_token);
+      } else if (loginIntent === 'BUYER' && res.merchant_id) {
+        // Usuario comercio eligió entrar a "Quiero comprar": activar perfil comprador al vuelo con mismo celular y PIN
+        try {
+          const activated = await v3Api.activateBuyerFromMerchant({
+            device_id: deviceId(),
+            device_label: Capacitor.isNativePlatform() ? 'App Kuota (Android)' : 'Navegador (Web)'
+          });
+          setBuyerSession(activated.buyer_id, activated.buyer_token);
+          resolvedAccounts = ['COMMERCE', 'BUYER'];
+        } catch {
+          setBuyerSession(null, null);
+        }
       } else {
         setBuyerSession(null, null);
       }
-      onSuccess(undefined, applyLoginProfiles(res), res.accounts ?? ['COMMERCE']);
+      onSuccess(undefined, applyLoginProfiles(res), resolvedAccounts, loginIntent);
     } catch (err: any) {
       const msg: string = err?.message ?? '';
       const srvLeft = err?.data?.error?.attempts_left;
@@ -344,7 +361,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onSuccess, onBack }) =
         setBuyerSession(null, null);
       }
       const accounts: V2AccountKind[] = Array.isArray(res.accounts) ? res.accounts : res.role === 'BUYER' ? ['BUYER'] : ['COMMERCE'];
-      onSuccess(res.role === 'BUYER' ? 'BUYER' : undefined, undefined, accounts);
+      onSuccess(res.role === 'BUYER' ? 'BUYER' : undefined, undefined, accounts, loginIntent);
     } catch (e: any) {
       setError(e?.message || 'No pudimos restablecer tu PIN.');
     } finally {
@@ -381,11 +398,53 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onSuccess, onBack }) =
               <div className="space-y-5 pt-3">
                 <div>
                   <h1 className="text-2xl font-black text-[#0b2545] tracking-tight">
-                    Bienvenido de vuelta
+                    Iniciar sesión
                   </h1>
                   <p className="text-xs text-[#4a5f7e] mt-1 leading-relaxed">
-                    Ingresa el número con el que te registraste en Kuota.
+                    Elige cómo quieres entrar e ingresa tu número de celular.
                   </p>
+                </div>
+
+                {/* Selector doble al iniciar sesión: Quiero comprar vs Soy comercio */}
+                <div className="grid grid-cols-2 gap-2" role="radiogroup" aria-label="Tipo de cuenta">
+                  <button
+                    type="button"
+                    role="radio"
+                    aria-checked={loginIntent === 'BUYER'}
+                    onClick={() => setLoginIntent('BUYER')}
+                    className={`p-3 rounded-2xl border-2 text-left transition cursor-pointer ${
+                      loginIntent === 'BUYER'
+                        ? 'bg-[#eff3ff] border-[#1a3bb0] shadow-xs'
+                        : 'bg-white border-[#dbe3f6] hover:border-[#b6ccfd]'
+                    }`}
+                  >
+                    <div className={`w-8 h-8 rounded-xl flex items-center justify-center mb-1.5 ${
+                      loginIntent === 'BUYER' ? 'bg-[#1a3bb0] text-white' : 'bg-[#f1f5ff] text-[#1a3bb0]'
+                    }`}>
+                      <ShoppingBag size={16} />
+                    </div>
+                    <p className="text-xs font-black text-[#0b2545]">Quiero comprar</p>
+                    <p className="text-[10px] text-[#4a5f7e] leading-snug mt-0.5">Agente IA · 360 Pay</p>
+                  </button>
+                  <button
+                    type="button"
+                    role="radio"
+                    aria-checked={loginIntent === 'COMMERCE'}
+                    onClick={() => setLoginIntent('COMMERCE')}
+                    className={`p-3 rounded-2xl border-2 text-left transition cursor-pointer ${
+                      loginIntent === 'COMMERCE'
+                        ? 'bg-[#eff3ff] border-[#1a3bb0] shadow-xs'
+                        : 'bg-white border-[#dbe3f6] hover:border-[#b6ccfd]'
+                    }`}
+                  >
+                    <div className={`w-8 h-8 rounded-xl flex items-center justify-center mb-1.5 ${
+                      loginIntent === 'COMMERCE' ? 'bg-[#00248b] text-white' : 'bg-[#f1f5ff] text-[#00248b]'
+                    }`}>
+                      <Store size={16} />
+                    </div>
+                    <p className="text-xs font-black text-[#0b2545]">Soy comercio</p>
+                    <p className="text-[10px] text-[#4a5f7e] leading-snug mt-0.5">Ventas, POS y Tienda</p>
+                  </button>
                 </div>
 
                 <div className="space-y-1.5">

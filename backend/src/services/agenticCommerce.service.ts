@@ -491,6 +491,7 @@ export async function createAgenticOrder(params: {
   agentId?: string | null;
   agentName?: string | null;
   quoteId?: string | null;
+  orderIntentHash?: string | null;
   autoMarkPaid?: boolean;
 }) {
   const agentType = params.channel === 'EXTERNAL_AGENT' ? 'EXTERNAL' : params.channel === 'KUOTA_AGENT' || params.channel === 'BUYER_AGENT' ? 'KUOTA' : null;
@@ -533,8 +534,8 @@ export async function createAgenticOrder(params: {
          id, store_slug, merchant_id, buyer_id, buyer_name, buyer_phone, channel,
          agent_id, agent_name, items_json, subtotal_cents, shipping_cents, total_cents,
          delivery_type, delivery_address, delivery_district, delivery_eta, delivery_code,
-         payment_method, status, expires_at, created_at
-       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'PENDING_PAYMENT', ?, ?)`
+         payment_method, status, expires_at, order_intent_hash, created_at
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'PENDING_PAYMENT', ?, ?, ?)`
     )
     .run(
       orderId,
@@ -557,6 +558,7 @@ export async function createAgenticOrder(params: {
       deliveryCode,
       paymentMethod,
       expiresAt,
+      params.orderIntentHash ?? null,
       ts
     );
 

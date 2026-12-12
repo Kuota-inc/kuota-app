@@ -1,4 +1,4 @@
-// Flujo de registro "Quiero comprar" (lista de espera · U1–U5 + A4 OTP + PIN).
+// Flujo de registro "Quiero comprar" (Kuota Commerce · U1–U5 + Límites obligatorios + A4 OTP + PIN · 360 Pay Modo A).
 import React, { useState } from 'react';
 import { v2Api } from '../../api/v2';
 import {
@@ -14,7 +14,8 @@ import {
   ShieldCheck,
   ShoppingBag,
   Sparkles,
-  User
+  User,
+  Wallet
 } from 'lucide-react';
 
 interface BuyerOnboardingFlowProps {
@@ -23,7 +24,7 @@ interface BuyerOnboardingFlowProps {
   onGoToLogin: () => void;
 }
 
-type Step = 'U1' | 'A4' | 'U2' | 'U3' | 'U4' | 'PIN_CREATE' | 'PIN_CONFIRM' | 'U5';
+type Step = 'U1' | 'A4' | 'U2' | 'U3' | 'LIMITS' | 'U4' | 'PIN_CREATE' | 'PIN_CONFIRM' | 'U5';
 
 const CATEGORIES = [
   'Ropa y moda',
@@ -55,10 +56,11 @@ const STEP_NUM: Record<Step, number> = {
   A4: 2,
   U2: 3,
   U3: 4,
-  U4: 5,
-  PIN_CREATE: 6,
-  PIN_CONFIRM: 6,
-  U5: 7
+  LIMITS: 5,
+  U4: 6,
+  PIN_CREATE: 7,
+  PIN_CONFIRM: 7,
+  U5: 8
 };
 
 export const BuyerOnboardingFlow: React.FC<BuyerOnboardingFlowProps> = ({
@@ -81,6 +83,11 @@ export const BuyerOnboardingFlow: React.FC<BuyerOnboardingFlowProps> = ({
   const [brands, setBrands] = useState('');
   const [restrictions, setRestrictions] = useState('');
   const [frequency, setFrequency] = useState('WEEKLY');
+
+  // Límites de gasto obligatorios (Fase 1 · barrera de seguridad e idempotencia anti-error IA)
+  const [perOrderPen, setPerOrderPen] = useState('150');
+  const [monthlyPen, setMonthlyPen] = useState('600');
+  const [dailyPen, setDailyPen] = useState('');
 
   const [whatsappAuthorized, setWhatsappAuthorized] = useState(true);
   const [pin, setPin] = useState<string[]>([]);
@@ -134,6 +141,13 @@ export const BuyerOnboardingFlow: React.FC<BuyerOnboardingFlowProps> = ({
   const submitRegistration = async (confirmedPinStr: string) => {
     setBusy(true);
     setError(null);
+    const monthlyCents = Math.max(1000, Math.round((Number(monthlyPen) || 600) * 100));
+    const perOrderCents = Math.max(1000, Math.min(monthlyCents, Math.round((Number(perOrderPen) || 150) * 100)));
+    const rawDaily = dailyPen.trim() ? Number(dailyPen) : null;
+    const dailyCents =
+      rawDaily !== null && Number.isFinite(rawDaily) && rawDaily >= 10
+        ? Math.max(perOrderCents, Math.min(monthlyCents, Math.round(rawDaily * 100)))
+        : null;
     try {
       await v2Api.registerBuyer({
         phone: phone.replace(/\D/g, ''),
@@ -146,6 +160,11 @@ export const BuyerOnboardingFlow: React.FC<BuyerOnboardingFlowProps> = ({
           brands_or_tastes: brands.trim(),
           restrictions: restrictions.trim(),
           frequency
+        },
+        budget: {
+          monthly_cents: monthlyCents,
+          per_order_max_cents: perOrderCents,
+          daily_cents: dailyCents
         }
       });
       setStep('U5');
@@ -211,7 +230,8 @@ export const BuyerOnboardingFlow: React.FC<BuyerOnboardingFlowProps> = ({
     else if (step === 'U3') {
       if (prefSub > 0) setPrefSub((prefSub - 1) as 0 | 1 | 2);
       else setStep('U2');
-    } else if (step === 'U4') setStep('U3');
+    } else if (step === 'LIMITS') setStep('U3');
+    else if (step === 'U4') setStep('LIMITS');
     else if (step === 'PIN_CREATE') setStep('U4');
     else if (step === 'PIN_CONFIRM') {
       setPin([]);
@@ -233,13 +253,13 @@ export const BuyerOnboardingFlow: React.FC<BuyerOnboardingFlowProps> = ({
               <ArrowLeft size={15} /> Atrás
             </button>
             <span className="text-[11px] font-bold text-[#4a5f7e]">
-              Quiero comprar · Paso {STEP_NUM[step]} de 6
+              Quiero comprar · Paso {STEP_NUM[step]} de 7
             </span>
           </div>
           <div className="h-1.5 w-full rounded-full bg-[#e7eefe] overflow-hidden">
             <div
               className="h-full bg-[#1a3bb0] rounded-full transition-all duration-300"
-              style={{ width: `${(STEP_NUM[step] / 6) * 100}%` }}
+              style={{ width: `${(STEP_NUM[step] / 7) * 100}%` }}
             />
           </div>
         </div>
@@ -254,14 +274,14 @@ export const BuyerOnboardingFlow: React.FC<BuyerOnboardingFlowProps> = ({
                 <ShoppingBag size={24} />
               </div>
               <div>
-                <span className="inline-block px-2.5 py-0.5 rounded-full bg-amber-100 text-amber-900 text-[10px] font-black mb-2">
-                  Lista de espera prioritaria
+                <span className="inline-block px-2.5 py-0.5 rounded-full bg-emerald-100 text-emerald-800 text-[10px] font-black mb-2">
+                  Kuota Commerce · 360 Pay activo
                 </span>
                 <h1 className="text-xl font-black text-[#0b2545] tracking-tight">
-                  Compra sin fricciones con tu futuro agente Kuota
+                  Compra con tu Agente IA sin recargar saldo
                 </h1>
                 <p className="text-xs text-[#4a5f7e] mt-1.5 leading-relaxed">
-                  Registra tus preferencias hoy. Cuando abramos tu turno, tu agente personal buscará y comprará por ti usando saldo prepagado en comercios afiliados.
+                  Define tus límites de gasto y preferencias. Tu agente buscará en la red de comercios Kuota y generará órdenes de pago 360 Pay dentro de tus topes.
                 </p>
               </div>
 
@@ -372,7 +392,7 @@ export const BuyerOnboardingFlow: React.FC<BuyerOnboardingFlowProps> = ({
               <div>
                 <h1 className="text-xl font-black text-[#0b2545]">¿Cómo te llamamos?</h1>
                 <p className="text-xs text-[#4a5f7e] mt-1">
-                  Con estos datos personalizamos tu lista de espera y tus alertas.
+                  Con estos datos personalizamos tus pedidos, boletas y alertas 360 Pay.
                 </p>
               </div>
               <div className="space-y-3">
@@ -543,11 +563,145 @@ export const BuyerOnboardingFlow: React.FC<BuyerOnboardingFlowProps> = ({
                   }
                   setError(null);
                   if (prefSub < 2) setPrefSub((prefSub + 1) as 0 | 1 | 2);
-                  else setStep('U4');
+                  else setStep('LIMITS');
                 }}
                 className="w-full h-12 rounded-full bg-gradient-to-r from-[#00248b] to-[#1a3bb0] text-white font-bold text-sm flex items-center justify-center gap-2 shadow-md cursor-pointer"
               >
-                <span>{prefSub < 2 ? 'Continuar' : 'Guardar preferencias'}</span>
+                <span>{prefSub < 2 ? 'Continuar' : 'Definir límites de gasto'}</span>
+                <ArrowRight size={16} />
+              </button>
+            </div>
+          </>
+        )}
+
+        {/* LIMITS · Límites de gasto obligatorios (seguridad + idempotencia anti-error IA) */}
+        {step === 'LIMITS' && (
+          <>
+            <div className="space-y-4 pt-1">
+              <div className="w-12 h-12 rounded-2xl bg-[#eff3ff] text-[#1a3bb0] flex items-center justify-center">
+                <Wallet size={24} />
+              </div>
+              <div>
+                <span className="inline-block px-2.5 py-0.5 rounded-full bg-emerald-100 text-emerald-800 text-[10px] font-black mb-1.5">
+                  Requisito de seguridad · Cero custodia
+                </span>
+                <h1 className="text-xl font-black text-[#0b2545]">Define tus límites de gasto</h1>
+                <p className="text-xs text-[#4a5f7e] mt-1 leading-relaxed">
+                  Es obligatorio fijar un tope antes de empezar a comprar. Ninguna IA (in-app o MCP) podrá emitir órdenes 360 Pay mayores a estos montos.
+                </p>
+              </div>
+
+              <div className="p-3.5 rounded-2xl bg-white border border-[#dbe3f6] space-y-3">
+                <div className="space-y-1.5">
+                  <label className="text-[11px] font-bold text-[#0b2545]">Máximo por compra (S/) *</label>
+                  <input
+                    type="number"
+                    inputMode="decimal"
+                    min={10}
+                    value={perOrderPen}
+                    onChange={(e) => {
+                      setPerOrderPen(e.target.value);
+                      setError(null);
+                    }}
+                    className="w-full h-11 px-3.5 rounded-xl bg-[#f9f9ff] border border-[#c5cfe8] text-sm font-black text-[#00248b] outline-none focus:ring-2 focus:ring-[#1a3bb0]/40"
+                  />
+                  <div className="flex gap-1.5">
+                    {['80', '150', '250', '500'].map((v) => (
+                      <button
+                        key={v}
+                        type="button"
+                        onClick={() => setPerOrderPen(v)}
+                        className={`px-2.5 py-1 rounded-full text-[10px] font-black border cursor-pointer ${
+                          perOrderPen === v ? 'bg-[#00248b] text-white border-[#00248b]' : 'bg-[#f7f9ff] text-[#4a5f7e] border-[#dbe3f6]'
+                        }`}
+                      >
+                        S/ {v}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="space-y-1.5">
+                  <label className="text-[11px] font-bold text-[#0b2545]">Presupuesto mensual (S/) *</label>
+                  <input
+                    type="number"
+                    inputMode="decimal"
+                    min={10}
+                    value={monthlyPen}
+                    onChange={(e) => {
+                      setMonthlyPen(e.target.value);
+                      setError(null);
+                    }}
+                    className="w-full h-11 px-3.5 rounded-xl bg-[#f9f9ff] border border-[#c5cfe8] text-sm font-black text-[#00248b] outline-none focus:ring-2 focus:ring-[#1a3bb0]/40"
+                  />
+                  <div className="flex gap-1.5">
+                    {['300', '600', '1200', '2500'].map((v) => (
+                      <button
+                        key={v}
+                        type="button"
+                        onClick={() => setMonthlyPen(v)}
+                        className={`px-2.5 py-1 rounded-full text-[10px] font-black border cursor-pointer ${
+                          monthlyPen === v ? 'bg-[#00248b] text-white border-[#00248b]' : 'bg-[#f7f9ff] text-[#4a5f7e] border-[#dbe3f6]'
+                        }`}
+                      >
+                        S/ {v}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="space-y-1">
+                  <label className="text-[11px] font-bold text-[#4a5f7e]">Tope diario (S/, opcional)</label>
+                  <input
+                    type="number"
+                    inputMode="decimal"
+                    min={10}
+                    value={dailyPen}
+                    onChange={(e) => {
+                      setDailyPen(e.target.value);
+                      setError(null);
+                    }}
+                    placeholder="Ej. 250 (sin tope diario si queda vacío)"
+                    className="w-full h-10 px-3.5 rounded-xl bg-[#f9f9ff] border border-[#c5cfe8] text-xs font-bold text-[#0b2545] outline-none focus:ring-2 focus:ring-[#1a3bb0]/40"
+                  />
+                </div>
+              </div>
+
+              <div className="p-3 rounded-2xl bg-[#eff3ff] text-[11px] text-[#0b2545] leading-relaxed">
+                <strong>No recargas dinero en Kuota:</strong> estos topes solo limitan qué órdenes 360 Pay puede generar tu agente. Tú apruebas y pagas cada compra directo en tu banco o Yape.
+              </div>
+            </div>
+
+            <div className="space-y-2">
+              {error && (
+                <div role="alert" className="p-2.5 rounded-xl bg-red-50 border border-red-200 text-xs text-red-700">
+                  {error}
+                </div>
+              )}
+              <button
+                type="button"
+                onClick={() => {
+                  const perOrder = Number(perOrderPen);
+                  const monthly = Number(monthlyPen);
+                  const daily = dailyPen.trim() ? Number(dailyPen) : null;
+                  if (!Number.isFinite(perOrder) || perOrder < 10) {
+                    setError('Define un máximo por compra de al menos S/ 10.');
+                    return;
+                  }
+                  if (!Number.isFinite(monthly) || monthly < perOrder) {
+                    setError('Tu presupuesto mensual debe ser igual o mayor a tu máximo por compra.');
+                    return;
+                  }
+                  if (daily !== null && (!Number.isFinite(daily) || daily < perOrder || daily > monthly)) {
+                    setError('El tope diario debe estar entre tu máximo por compra y tu presupuesto mensual.');
+                    return;
+                  }
+                  setError(null);
+                  setStep('U4');
+                }}
+                className="w-full h-12 rounded-full bg-gradient-to-r from-[#00248b] to-[#1a3bb0] text-white font-bold text-sm flex items-center justify-center gap-2 shadow-md cursor-pointer"
+              >
+                <span>Confirmar límites</span>
                 <ArrowRight size={16} />
               </button>
             </div>
@@ -564,7 +718,7 @@ export const BuyerOnboardingFlow: React.FC<BuyerOnboardingFlowProps> = ({
               <div>
                 <h1 className="text-xl font-black text-[#0b2545]">Conecta tu WhatsApp</h1>
                 <p className="text-xs text-[#4a5f7e] mt-1.5 leading-relaxed">
-                  Tu futuro agente de compras coordinará pedidos contigo por WhatsApp y te avisará en cuanto se abra tu turno en la lista de espera.
+                  Tu agente de compras puede coordinar pedidos, códigos 360 Pay y avisos de entrega directamente contigo por WhatsApp.
                 </p>
               </div>
               <label className="flex items-start gap-3 p-4 rounded-2xl bg-white border border-[#d3dcf2] cursor-pointer">
@@ -575,7 +729,7 @@ export const BuyerOnboardingFlow: React.FC<BuyerOnboardingFlowProps> = ({
                   className="mt-1 w-4 h-4 accent-[#1a3bb0]"
                 />
                 <span className="text-xs text-[#151c27] leading-relaxed">
-                  Autorizo a Kuota a contactarme por WhatsApp al <strong>+51 {phone}</strong> para avisarme cuando mi acceso esté listo y atender mis compras.
+                  Autorizo a Kuota a contactarme por WhatsApp al <strong>+51 {phone}</strong> para atender mis compras y enviarme confirmaciones 360 Pay.
                 </span>
               </label>
             </div>
@@ -631,7 +785,7 @@ export const BuyerOnboardingFlow: React.FC<BuyerOnboardingFlowProps> = ({
                   {error}
                 </p>
               )}
-              {busy && <p className="text-xs text-[#1a3bb0] font-bold pt-2">Registrando tu lugar…</p>}
+              {busy && <p className="text-xs text-[#1a3bb0] font-bold pt-2">Activando tu perfil Kuota Commerce…</p>}
             </div>
 
             <div className="grid grid-cols-3 gap-2.5 max-w-[270px] mx-auto w-full pt-4">
@@ -654,21 +808,22 @@ export const BuyerOnboardingFlow: React.FC<BuyerOnboardingFlowProps> = ({
           </div>
         )}
 
-        {/* U5 · Ya estás en la lista */}
+        {/* U5 · Cuenta activa desde el minuto 1 */}
         {step === 'U5' && (
           <div className="flex-1 flex flex-col justify-between py-6 text-center">
             <div className="space-y-4 my-auto">
               <div className="w-16 h-16 mx-auto rounded-full bg-emerald-500 text-white flex items-center justify-center shadow-lg">
                 <CheckCircle2 size={36} />
               </div>
-              <h1 className="text-2xl font-black text-[#0b2545]">¡Tu cuenta está lista!</h1>
+              <h1 className="text-2xl font-black text-[#0b2545]">¡Kuota Commerce listo!</h1>
               <p className="text-xs text-[#4a5f7e] max-w-xs mx-auto leading-relaxed">
-                Hola <strong>{fullName}</strong>, guardamos tus preferencias. Ya puedes pedirle productos a tu agente de compras IA con presupuesto autorizado.
+                Hola <strong>{fullName}</strong>, guardamos tus límites (máx. S/ {perOrderPen}/compra · S/ {monthlyPen}/mes) y tus preferencias.
               </p>
               <div className="p-3.5 rounded-2xl bg-[#eff3ff] text-left text-[11px] text-[#0b2545] space-y-1.5 max-w-xs mx-auto">
-                <p className="font-black text-[#1a3bb0]">¿Qué puedes hacer ahora?</p>
-                <p>• Pedir productos por texto o voz a tu agente de compras.</p>
-                <p>• Definir tu presupuesto mensual con PIN y aprobar cada pago con 360 Pay.</p>
+                <p className="font-black text-[#1a3bb0]">¿Qué puedes hacer desde hoy?</p>
+                <p>• Explorar la Red de Comercios verificados de Kuota.</p>
+                <p>• Pedir productos a tu agente IA (en la app o conectando Claude/ChatGPT vía MCP).</p>
+                <p>• Pagar cada orden directo en tu banco o Yape con 360 Pay (sin recargar saldo).</p>
               </div>
             </div>
 
@@ -677,7 +832,7 @@ export const BuyerOnboardingFlow: React.FC<BuyerOnboardingFlowProps> = ({
               onClick={onComplete}
               className="w-full h-12 rounded-full bg-gradient-to-r from-[#00248b] to-[#1a3bb0] text-white font-bold text-sm shadow-md cursor-pointer"
             >
-              Ir a mi inicio
+              Empezar a comprar
             </button>
           </div>
         )}

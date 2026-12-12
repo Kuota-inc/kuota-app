@@ -73,7 +73,7 @@ export async function createSignedAp2Mandate(params: {
   const monthlyLimitCents = Math.max(maxPerOrderCents, Math.min(2_000_000, Math.round(params.monthlyLimitCents)));
   const allowedCategories = (params.allowedCategories || []).map((c) => c.trim()).filter(Boolean).slice(0, 15);
   const allowedMerchants = (params.allowedMerchants || []).map((m) => m.trim().toLowerCase()).filter(Boolean).slice(0, 20);
-  const paymentRail = params.paymentRail === 'PAY360_COUPON' ? 'PAY360_COUPON' : 'KUOTA_BALANCE';
+  const paymentRail = params.paymentRail === 'KUOTA_BALANCE' ? 'KUOTA_BALANCE' : 'PAY360_COUPON';
 
   const payload: Ap2MandatePayload = {
     protocol: 'ap2/2026-01',

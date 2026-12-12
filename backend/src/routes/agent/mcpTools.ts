@@ -24,7 +24,7 @@ export const MCP_TOOLS = [
   },
   {
     name: 'create_checkout',
-    description: 'Abre una sesión de checkout con estado persistente (Persona ↔ Comercio ↔ Cotización) con reserva de precios por 30 minutos.',
+    description: 'Abre una sesión de checkout con estado persistente (Persona ↔ Comercio ↔ Cotización) con reserva de precios por 30 minutos. Valida los límites de gasto configurados del comprador.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -35,7 +35,8 @@ export const MCP_TOOLS = [
         delivery_address: { type: 'string' },
         buyer_name: { type: 'string' },
         buyer_phone: { type: 'string' },
-        mandate_id: { type: 'string' }
+        mandate_id: { type: 'string' },
+        idempotency_key: { type: 'string', description: 'Clave única de idempotencia para evitar duplicados ante reintentos de la IA.' }
       },
       required: ['slug', 'items']
     }
@@ -64,13 +65,14 @@ export const MCP_TOOLS = [
   },
   {
     name: 'complete_checkout',
-    description: 'Confirma y cierra la sesión de checkout: ejecuta pago delegado si incluye mandato AP2 válido del comprador o genera cupón 360 Pay (Yape/Plin/bancos) con boleta SUNAT.',
+    description: 'Confirma el checkout validando límites obligatorios del comprador e idempotencia, y genera orden de pago 360 Pay (Yape/Plin/bancos sin recarga de saldo) con boleta SUNAT.',
     inputSchema: {
       type: 'object',
       properties: {
         checkout_id: { type: 'string' },
         mandate_id: { type: 'string' },
-        buyer_name: { type: 'string' }
+        buyer_name: { type: 'string' },
+        idempotency_key: { type: 'string', description: 'Clave única de idempotencia para evitar generar órdenes 360 Pay duplicadas.' }
       },
       required: ['checkout_id']
     }
@@ -106,7 +108,7 @@ export const MCP_TOOLS = [
   },
   {
     name: 'order.create',
-    description: 'Crea un pedido en estado Por pagar, reserva stock y genera el cupón 360 Pay (Modo A: el usuario paga en su banco/Yape).',
+    description: 'Crea un pedido en estado Por pagar validando límites del comprador e idempotencia, reserva stock y genera la orden de pago 360 Pay (Modo A: el usuario paga en su banco/Yape).',
     inputSchema: {
       type: 'object',
       properties: {
@@ -117,7 +119,8 @@ export const MCP_TOOLS = [
         buyer_phone: { type: 'string' },
         delivery_type: { type: 'string', enum: ['PICKUP', 'LOCAL', 'PROVINCE'] },
         delivery_address: { type: 'string' },
-        delivery_district: { type: 'string' }
+        delivery_district: { type: 'string' },
+        idempotency_key: { type: 'string', description: 'Clave única de idempotencia anti-duplicados.' }
       },
       required: ['buyer_name']
     }
