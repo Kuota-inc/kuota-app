@@ -239,9 +239,9 @@ export async function createApp() {
     res.setHeader('Content-Type', 'text/plain; charset=utf-8');
     res.send(
       [
-        'Contact: mailto:seguridad@kuota.pe',
+        'Contact: mailto:seguridad@kuota.pro',
         'Preferred-Languages: es, en',
-        'Policy: https://kuota.pe/privacidad',
+        'Policy: https://kuota.pro/privacidad',
         'Expires: 2027-12-31T23:59:59.000Z',
         ''
       ].join('\n')

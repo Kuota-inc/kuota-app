@@ -4,8 +4,7 @@ Kuota es una app móvil (Android) y un backend para que **emprendedores** compre
 **proveedores** (aKuotas!) y cobren a sus clientes con **link, QR o código de pago** (Kuota Payments).
 Los proveedores reciben pedidos, cobran y ven sus liquidaciones desde su propio panel.
 
-> **Estado:** fase de pruebas. Los pagos funcionan en **modo simulado** (`KUOTA_SANDBOX=1`): no mueven dinero
-> real. Antes de operar con dinero hay que cerrar la lista de [docs/DESPLIEGUE.md](docs/DESPLIEGUE.md#antes-de-mover-dinero-real).
+> **Estado (v5.9.0):** plataforma y APK desplegados; los cobros con tarjeta funcionan en **modo simulado** (`KUOTA_SANDBOX=1`) y **no mueven dinero real**. El módulo de crédito **`aKuotas!`** permanece en **pre-lanzamiento / Fase 2** (no presta dinero real hasta constituir la S.A.C., completar Registro UIF Res. SBS 650-2024, SPLAFT y Hoja Resumen TCEA). Antes de operar con dinero real cerrar la lista de [docs/DESPLIEGUE.md](docs/DESPLIEGUE.md#antes-de-mover-dinero-real) y [docs/CUMPLIMIENTO-REGULATORIO.md](docs/CUMPLIMIENTO-REGULATORIO.md).
 
 APK de pruebas listo para instalar: [`releases/Kuota.apk`](releases/) (también en el release `v0.1.0-pitch`).
 
@@ -113,4 +112,4 @@ vulnerabilidad: [SECURITY.md](SECURITY.md). Historial de cambios: [CHANGELOG.md]
 
 ## Licencia
 
-Todos los derechos reservados (ver [LICENSE](LICENSE)). El repositorio es público para consultarlo y descargar el APK de pruebas; no concede permiso de uso, copia ni distribución. `scrapers/scrap-sunat` es un submódulo de terceros bajo MIT.
+Todos los derechos reservados (ver [LICENSE](LICENSE)). El código y la marca corresponden al proyecto **Kuota** (sociedad S.A.C. en proceso de constitución en Perú; cesión formal de IP en curso). El repositorio es público para consultarlo y descargar el APK de pruebas; no concede permiso de uso, copia ni distribución. `scrapers/scrap-sunat` es un submódulo de terceros bajo MIT.

@@ -415,7 +415,7 @@ providerRouter.post('/geo/reverse', async (req, res) => {
 
     const nominatimUrl = `https://nominatim.openstreetmap.org/reverse?format=json&lat=${latitude}&lon=${longitude}&zoom=18&addressdetails=1`;
     const response = await fetch(nominatimUrl, {
-      headers: { 'User-Agent': 'KuotaApp/1.0 (contacto@kuota.pe)' },
+      headers: { 'User-Agent': 'KuotaApp/1.0 (contacto@kuota.pro)' },
       signal: controller.signal
     });
     clearTimeout(timeout);
@@ -491,7 +491,7 @@ providerRouter.get('/geo/ip-lookup', async (req, res) => {
     const isPrivateIp = !rawIp || rawIp === '127.0.0.1' || rawIp === '::1' || /^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|169\.254\.)/.test(rawIp);
     const ipUrl = isPrivateIp ? 'https://ipwho.is/' : `https://ipwho.is/${encodeURIComponent(rawIp)}`;
     const response = await fetch(ipUrl, {
-      headers: { 'User-Agent': 'KuotaApp/1.0 (contacto@kuota.pe)' },
+      headers: { 'User-Agent': 'KuotaApp/1.0 (contacto@kuota.pro)' },
       signal: AbortSignal.timeout(5000)
     });
 
@@ -507,7 +507,7 @@ providerRouter.get('/geo/ip-lookup', async (req, res) => {
         try {
           const nomUrl = `https://nominatim.openstreetmap.org/reverse?format=json&lat=${lat}&lon=${lng}&zoom=18&addressdetails=1`;
           const nomRes = await fetch(nomUrl, {
-            headers: { 'User-Agent': 'KuotaApp/1.0 (contacto@kuota.pe)' },
+            headers: { 'User-Agent': 'KuotaApp/1.0 (contacto@kuota.pro)' },
             signal: AbortSignal.timeout(5000)
           });
           if (nomRes.ok) {
@@ -572,7 +572,7 @@ providerRouter.get('/geo/search', async (req, res) => {
     const encoded = encodeURIComponent(`${query}, Peru`);
     const searchUrl = `https://nominatim.openstreetmap.org/search?q=${encoded}&format=json&limit=5&addressdetails=1`;
     const response = await fetch(searchUrl, {
-      headers: { 'User-Agent': 'KuotaApp/1.0 (contacto@kuota.pe)' }
+      headers: { 'User-Agent': 'KuotaApp/1.0 (contacto@kuota.pro)' }
     });
 
     if (response.ok) {
