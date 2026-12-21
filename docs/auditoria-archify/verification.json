@@ -1,5 +1,5 @@
 {
-  "generado": "2026-12-21 05:53 UTC",
+  "generado": "2026-12-21 23:15 UTC",
   "version_app": "v5.9.0",
   "fecha_version": "2026-12-12",
   "endpoints_en_codigo": 345,
@@ -38,8 +38,8 @@
     "endpoints": 14,
     "hallazgos": 6
   },
-  "migraciones": 63,
-  "pruebas_backend": 20,
+  "migraciones": 64,
+  "pruebas_backend": 21,
   "pruebas_frontend": 3,
   "hallazgos": [
     {

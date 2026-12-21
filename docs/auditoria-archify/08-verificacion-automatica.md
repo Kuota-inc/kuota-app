@@ -1,6 +1,6 @@
 # Verificación Automática de la Auditoría contra el Código Actual
 
-> **Generado:** 2026-12-21 05:53 UTC  
+> **Generado:** 2026-12-21 23:15 UTC  
 > **Versión de la app en el código:** v5.9.0 (2026-12-12)  
 > **Cómo se genera:** el agente `kuota-portal-agent` ejecuta `.github/scripts/audit-verify.py` en cada push a `main`. Lee el código y compara; no usa los informes manuales como fuente de verdad.
 
@@ -13,8 +13,8 @@
 | Endpoints HTTP declarados en `backend/src/routes` | **345** | 14 (críticos, inventario 02) | El inventario cubre solo los críticos; hay 331 rutas sin documentar. |
 | Controles de seguridad (`CTL-*`) | n/d (se catalogan a mano) | 27 | Revisar si hay controles nuevos desde v4.0. |
 | Hallazgos (`FND-*`) | 6 verificados | 6 | Ver sección 2. |
-| Migraciones SQL | **63** | n/d | Las migraciones nuevas pueden afectar controles de datos. |
-| Archivos de prueba backend / frontend | **20** / **3** | n/d | |
+| Migraciones SQL | **64** | n/d | Las migraciones nuevas pueden afectar controles de datos. |
+| Archivos de prueba backend / frontend | **21** / **3** | n/d | |
 
 ### Endpoints por archivo de rutas
 
