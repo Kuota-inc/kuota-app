@@ -331,31 +331,97 @@ export async function sendDailyCloseSummary(merchantId: string, opts?: { date?: 
   };
 }
 
-/** Ejecutado periódicamente en el servidor: despacha el cierre diario a los comercios cuya hora Lima llegó. */
-export async function runDueDailyCloses() {
+/**
+ * Ejecutado periódicamente en el servidor: despacha el cierre diario a los comercios cuya hora Lima llegó.
+ * v5.22 (escala 5,000+ comercios):
+ *   - Filtra directamente en SQL solo comercios con ventas validadas hoy (evita escanear comercios sin movimiento).
+ *   - Pagina por lotes (default 120, KUOTA_DAILY_CLOSE_BATCH_SIZE) con concurrencia acotada (default 8)
+ *     y presupuesto de tiempo (22 s) para nunca hacer timeout a las 21:00 Lima dentro de Vercel Fluid Compute.
+ */
+export async function runDueDailyCloses(opts?: {
+  batchSize?: number;
+  concurrency?: number;
+  maxDurationMs?: number;
+}): Promise<{ today: string; hour: number; dispatched: number; failed: number; remaining: number; timed_out: boolean }> {
   const today = limaDate();
   const hourNow = limaHour();
+  const { startIso, endIso } = limaRangeForDate(today);
+  const defaultBatch = Number(process.env.KUOTA_DAILY_CLOSE_BATCH_SIZE) || 120;
+  const batchSize = Math.max(1, Math.min(500, opts?.batchSize ?? defaultBatch));
+  const concurrency = Math.max(1, Math.min(16, opts?.concurrency ?? (Number(process.env.KUOTA_DAILY_CLOSE_CONCURRENCY) || 8)));
+  const maxDurationMs = Math.max(2000, opts?.maxDurationMs ?? 22_000);
+  const deadline = Date.now() + maxDurationMs;
+
   const candidates = (await db
     .prepare(
-      `SELECT m.id, coalesce(s.enabled, TRUE) AS enabled, coalesce(s.close_hour, 21) AS close_hour, s.last_sent_date
+      `SELECT m.id
        FROM merchant_profiles m
        LEFT JOIN daily_close_settings s ON s.merchant_id = m.id
        WHERE coalesce(s.enabled, TRUE) = TRUE
          AND coalesce(s.close_hour, 21) <= ?
-         AND (s.last_sent_date IS NULL OR s.last_sent_date <> ?)`
+         AND (s.last_sent_date IS NULL OR s.last_sent_date <> ?)
+         AND EXISTS (
+           SELECT 1 FROM sales sa
+           WHERE sa.merchant_id = m.id
+             AND sa.status = 'VALIDATED'
+             AND sa.occurred_at >= ?
+             AND sa.occurred_at < ?
+         )
+       ORDER BY m.id ASC
+       LIMIT ?`
     )
-    .all(hourNow, today)) as Array<{ id: string }>;
+    .all(hourNow, today, startIso, endIso, batchSize)) as Array<{ id: string }>;
 
   let dispatched = 0;
-  for (const c of candidates) {
-    try {
-      const report = await buildDailyCloseReport(c.id, today);
-      if (report.count <= 0) continue; // No molestar a comercios sin movimiento ese día
-      await sendDailyCloseSummary(c.id, { date: today });
-      dispatched += 1;
-    } catch {
-      /* continuar con el siguiente comercio */
-    }
-  }
-  return { today, hour: hourNow, dispatched };
+  let failed = 0;
+  let timedOut = false;
+  let cursor = 0;
+
+  const workerCount = Math.min(concurrency, Math.max(1, candidates.length));
+  await Promise.all(
+    Array.from({ length: workerCount }, async () => {
+      while (cursor < candidates.length) {
+        if (Date.now() >= deadline) {
+          timedOut = true;
+          return;
+        }
+        const idx = cursor++;
+        if (idx >= candidates.length) return;
+        const c = candidates[idx];
+        try {
+          await sendDailyCloseSummary(c.id, { date: today });
+          dispatched += 1;
+        } catch {
+          failed += 1;
+        }
+      }
+    })
+  );
+
+  const remRow = (await db
+    .prepare(
+      `SELECT count(*) AS n
+       FROM merchant_profiles m
+       LEFT JOIN daily_close_settings s ON s.merchant_id = m.id
+       WHERE coalesce(s.enabled, TRUE) = TRUE
+         AND coalesce(s.close_hour, 21) <= ?
+         AND (s.last_sent_date IS NULL OR s.last_sent_date <> ?)
+         AND EXISTS (
+           SELECT 1 FROM sales sa
+           WHERE sa.merchant_id = m.id
+             AND sa.status = 'VALIDATED'
+             AND sa.occurred_at >= ?
+             AND sa.occurred_at < ?
+         )`
+    )
+    .get(hourNow, today, startIso, endIso)) as { n?: number } | undefined;
+
+  return {
+    today,
+    hour: hourNow,
+    dispatched,
+    failed,
+    remaining: Number(remRow?.n || 0),
+    timed_out: timedOut
+  };
 }

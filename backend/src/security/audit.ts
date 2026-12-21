@@ -112,6 +112,38 @@ export async function verifyAuditChain(): Promise<{ ok: boolean; count: number; 
   return { ok: true, count: rows.length };
 }
 
+/**
+ * Verificación incremental de la cola de la bitácora (últimos N eventos, por defecto 1,000).
+ * Evita OOM y timeouts en el cron cada 15 min cuando audit_log supera decenas de miles de filas.
+ */
+export async function verifyAuditChainTail(limit = 1000): Promise<{ ok: boolean; count: number; total_rows: number; mode: 'full' | 'tail'; broken_at_seq?: number; reason?: string }> {
+  const safeLimit = Math.max(10, Math.min(5000, Math.floor(limit)));
+  const totalRow = (await db.prepare('SELECT count(*) AS n FROM audit_log').get()) as { n?: number } | undefined;
+  const totalRows = Number(totalRow?.n || 0);
+  if (totalRows <= safeLimit) {
+    const full = await verifyAuditChain();
+    return { ...full, total_rows: totalRows, mode: 'full' };
+  }
+  const rows = (await db
+    .prepare('SELECT * FROM (SELECT * FROM audit_log ORDER BY seq DESC LIMIT ?) sub ORDER BY seq ASC')
+    .all(safeLimit)) as Row[];
+  if (rows.length === 0) return { ok: true, count: 0, total_rows: totalRows, mode: 'tail' };
+
+  let prev = rows[0].prev_hash;
+  let prevHmac = rows[0].prev_hmac_hash ?? HMAC_GENESIS;
+  for (const r of rows) {
+    if (r.prev_hash !== prev) return { ok: false, count: rows.length, total_rows: totalRows, mode: 'tail', broken_at_seq: r.seq, reason: 'eslabón SHA-256 faltante o reordenado' };
+    if (rowHash(r) !== r.hash) return { ok: false, count: rows.length, total_rows: totalRows, mode: 'tail', broken_at_seq: r.seq, reason: 'contenido alterado (SHA-256)' };
+    if (r.hmac_hash !== null) {
+      if (r.prev_hmac_hash !== prevHmac) return { ok: false, count: rows.length, total_rows: totalRows, mode: 'tail', broken_at_seq: r.seq, reason: 'eslabón HMAC faltante o reordenado' };
+      if (rowHmac(r, prevHmac) !== r.hmac_hash) return { ok: false, count: rows.length, total_rows: totalRows, mode: 'tail', broken_at_seq: r.seq, reason: 'contenido alterado (HMAC)' };
+      prevHmac = r.hmac_hash;
+    }
+    prev = r.hash;
+  }
+  return { ok: true, count: rows.length, total_rows: totalRows, mode: 'tail' };
+}
+
 /** P1-6: congela el HMAC tail actual en audit_anchors (tabla WORM). */
 export async function anchorAuditChain(note?: string): Promise<{ seq: number; hmac_hash: string }> {
   const tail = await db.prepare('SELECT seq, hmac_hash FROM audit_log WHERE hmac_hash IS NOT NULL ORDER BY seq DESC LIMIT 1').get() as { seq: number; hmac_hash: string } | undefined;

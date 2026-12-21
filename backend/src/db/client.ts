@@ -61,11 +61,38 @@ export function isTransactionPoolerUrl(url: string): boolean {
   return /-pooler\./i.test(url) || /pooler\.supabase\.com:6543/i.test(url) || /[?&]pgbouncer=true/i.test(url);
 }
 
+/**
+ * Resuelve la URL principal de Postgres para tráfico HTTP/API:
+ * - En Vercel Serverless (o cuando KUOTA_PG_PREFER_POOLER=1), PREFIERE la URL con pooler de transacciones
+ *   (DATABASE_URL / POSTGRES_URL, ej. Supabase puerto 6543 o Neon -pooler) para evitar agotar max_connections a 5,000+ comercios.
+ * - Solo fuerza DATABASE_URL_UNPOOLED si KUOTA_PG_PREFER_POOLER=0 o fuera de serverless cuando se pidió explícitamente.
+ */
 export function resolvePrimaryPostgresUrl(env: NodeJS.ProcessEnv = process.env): string {
   const raw = (env.DATABASE_URL || env.POSTGRES_URL || '').trim();
   const unpooled = (env.DATABASE_URL_UNPOOLED || env.POSTGRES_URL_NON_POOLING || '').trim();
+  const preferPooler =
+    env.KUOTA_PG_PREFER_POOLER === '1' ||
+    (Boolean(env.VERCEL) && env.KUOTA_PG_PREFER_POOLER !== '0');
+  if (preferPooler && raw) return raw;
   if (unpooled && (!raw || isTransactionPoolerUrl(raw))) return unpooled;
-  return raw;
+  return raw || unpooled;
+}
+
+/** Resuelve la URL directa/sin pooler para migraciones DDL y LISTEN/NOTIFY (en servidores dedicados). */
+export function resolveMigrationPostgresUrl(env: NodeJS.ProcessEnv = process.env): string {
+  return (
+    env.MIGRATE_DATABASE_URL ||
+    env.DATABASE_URL_UNPOOLED ||
+    env.POSTGRES_URL_NON_POOLING ||
+    env.DATABASE_URL ||
+    env.POSTGRES_URL ||
+    ''
+  ).trim();
+}
+
+export function isPoolerActive(env: NodeJS.ProcessEnv = process.env): boolean {
+  const url = resolvePrimaryPostgresUrl(env);
+  return Boolean(url) && isTransactionPoolerUrl(url);
 }
 
 export function normalizePgConnection(url: string): { connectionString: string; ssl?: { rejectUnauthorized: boolean } } {
@@ -135,9 +162,40 @@ async function pgDriver(url: string): Promise<Driver> {
       await c.query(sql); // sin parámetros: admite varias sentencias
     }
   });
+  const poolExecutor: Executor = isPooler
+    ? {
+        query: async <T>(sql: string, params?: unknown[]) => {
+          try {
+            return (await pool.query(sql, params)) as unknown as { rows: T[]; affectedRows?: number; rowCount?: number | null };
+          } catch (err: any) {
+            // En PgBouncer Transaction Pooler, una conexión reciclada puede perder `search_path=payments,public`:
+            // reintento transparente 1 sola vez dentro de una transacción con SET LOCAL search_path.
+            if (err?.code === '42P01') {
+              const client = await pool.connect();
+              try {
+                await client.query('BEGIN');
+                await client.query(`SET LOCAL search_path TO ${SEARCH_PATH}; SET LOCAL TIME ZONE 'UTC';`);
+                const res = (await client.query(sql, params)) as unknown as { rows: T[]; affectedRows?: number; rowCount?: number | null };
+                await client.query('COMMIT');
+                return res;
+              } catch (inner) {
+                await client.query('ROLLBACK').catch(() => {});
+                throw inner;
+              } finally {
+                client.release();
+              }
+            }
+            throw err;
+          }
+        },
+        exec: async (sql: string) => {
+          await pool.query(sql);
+        }
+      }
+    : fromClient(pool);
   return {
     kind: 'pg',
-    ...fromClient(pool),
+    ...poolExecutor,
     transaction: async (fn) => {
       const client = await pool.connect();
       try {

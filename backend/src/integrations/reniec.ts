@@ -1,7 +1,8 @@
 // Integración plug-and-play con proveedores peruanos de consulta RENIEC por DNI.
 // Soporta Decolecta / apis.net.pe (default), apiperu.dev, Factiliza o endpoint personalizado.
 // Se activa automáticamente al definir KUOTA_RENIEC_API_TOKEN (sin cambiar código).
-// Incluye caché en memoria de 24 h para evitar gastar créditos repetidos en reintentos.
+// Incluye caché de 2 niveles (L1 memoria 24 h + L2 PostgreSQL 30 días) para ahorrar 50-80 % de créditos en serverless.
+import { db } from '../db/client.js';
 
 export type ReniecProvider = 'DECOLECTA' | 'APISNET' | 'APIPERU' | 'FACTILIZA' | 'CUSTOM';
 
@@ -36,6 +37,74 @@ const cache = new Map<string, { value: ReniecIdentity; expiresAt: number }>();
 
 export function clearReniecCache(): void {
   cache.clear();
+}
+
+function dbCacheTtlMs(): number {
+  const days = Number(process.env.KUOTA_RENIEC_CACHE_DAYS);
+  const safeDays = Number.isFinite(days) && days >= 1 ? Math.min(180, days) : 30;
+  return safeDays * 24 * 60 * 60 * 1000;
+}
+
+async function readReniecDbCache(dni: string): Promise<ReniecIdentity | null> {
+  try {
+    const row = (await db.get<{
+      dni: string;
+      nombres: string;
+      apellido_paterno: string;
+      apellido_materno: string;
+      full_name: string;
+      verification_digit: string | null;
+      source: string;
+      expires_at: string;
+    }>('SELECT dni, nombres, apellido_paterno, apellido_materno, full_name, verification_digit, source, expires_at FROM public.reniec_identity_cache WHERE dni = ?', dni)) ?? null;
+    if (!row) return null;
+    if (Date.parse(row.expires_at) <= Date.now()) return null;
+    return {
+      dni: row.dni,
+      nombres: row.nombres,
+      apellido_paterno: row.apellido_paterno,
+      apellido_materno: row.apellido_materno,
+      full_name: row.full_name,
+      verification_digit: row.verification_digit,
+      source: (row.source as ReniecProvider) || 'DECOLECTA',
+      verified: true,
+      cached: true
+    };
+  } catch {
+    return null;
+  }
+}
+
+async function writeReniecDbCache(identity: ReniecIdentity): Promise<void> {
+  try {
+    const now = new Date();
+    const expiresAt = new Date(now.getTime() + dbCacheTtlMs()).toISOString();
+    await db.run(
+      `INSERT INTO public.reniec_identity_cache
+         (dni, nombres, apellido_paterno, apellido_materno, full_name, verification_digit, source, cached_at, expires_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT (dni) DO UPDATE SET
+         nombres = excluded.nombres,
+         apellido_paterno = excluded.apellido_paterno,
+         apellido_materno = excluded.apellido_materno,
+         full_name = excluded.full_name,
+         verification_digit = excluded.verification_digit,
+         source = excluded.source,
+         cached_at = excluded.cached_at,
+         expires_at = excluded.expires_at`,
+      identity.dni,
+      identity.nombres,
+      identity.apellido_paterno,
+      identity.apellido_materno,
+      identity.full_name,
+      identity.verification_digit,
+      identity.source,
+      now.toISOString(),
+      expiresAt
+    );
+  } catch {
+    /* silencioso si la BD no está inicializada en pruebas unitarias aisladas */
+  }
 }
 
 export function reniecEnabled(): boolean {
@@ -201,6 +270,12 @@ export async function lookupReniecDni(rawDni: string): Promise<ReniecIdentity> {
   }
   if (cached) cache.delete(dni);
 
+  const dbCached = await readReniecDbCache(dni);
+  if (dbCached) {
+    cache.set(dni, { value: dbCached, expiresAt: Date.now() + CACHE_TTL_MS });
+    return dbCached;
+  }
+
   const token = (process.env.KUOTA_RENIEC_API_TOKEN || '').trim();
   const provider = reniecProviderName();
   if (!token || !provider) {
@@ -229,6 +304,7 @@ export async function lookupReniecDni(rawDni: string): Promise<ReniecIdentity> {
       if (oldestKey) cache.delete(oldestKey);
     }
     cache.set(dni, { value: parsed, expiresAt: Date.now() + CACHE_TTL_MS });
+    await writeReniecDbCache(parsed);
     return parsed;
   } catch (err) {
     if (err instanceof ReniecError) throw err;

@@ -145,10 +145,22 @@ export async function processSingleOutboxJobById(jobId: string): Promise<'COMPLE
   return executeClaimedJob(claimed);
 }
 
-/** Procesa un lote de trabajos vencidos en `async_outbox_jobs` (seguro para múltiples réplicas). */
-export async function processPendingOutboxJobs(limit = 20): Promise<{ processed: number; completed: number; retried: number; dead: number }> {
+/**
+ * Procesa un lote de trabajos vencidos en `async_outbox_jobs` (seguro para múltiples réplicas).
+ * v5.22: concurrencia acotada (default 8) + límite configurable hasta 500 + presupuesto de tiempo
+ * para drenar miles de eventos/hora en Vercel Fluid Compute sin exceder maxDuration.
+ */
+export async function processPendingOutboxJobs(
+  limit?: number,
+  opts?: { concurrency?: number; maxDurationMs?: number }
+): Promise<{ processed: number; completed: number; retried: number; dead: number; remaining: number; timed_out: boolean }> {
   const ts = nowIso();
   const staleLockCutoff = addMinutes(new Date(ts), -5).toISOString();
+  const defaultLimit = Number(process.env.KUOTA_OUTBOX_BATCH_SIZE) || 150;
+  const effectiveLimit = Math.max(1, Math.min(500, Number.isFinite(limit) ? Number(limit) : defaultLimit));
+  const concurrency = Math.max(1, Math.min(20, opts?.concurrency ?? (Number(process.env.KUOTA_OUTBOX_CONCURRENCY) || 8)));
+  const maxDurationMs = Math.max(1000, opts?.maxDurationMs ?? 15_000);
+  const deadline = Date.now() + maxDurationMs;
 
   // Recuperar trabajos bloqueados si un contenedor murió a mitad de ejecución (>5 min en PROCESSING)
   await db
@@ -162,18 +174,38 @@ export async function processPendingOutboxJobs(limit = 20): Promise<{ processed:
        ORDER BY next_run_at ASC
        LIMIT ?`
     )
-    .all(ts, Math.max(1, Math.min(100, limit)))) as Array<{ id: string }>;
+    .all(ts, effectiveLimit)) as Array<{ id: string }>;
 
   let completed = 0;
   let retried = 0;
   let dead = 0;
-  for (const row of due) {
-    const res = await processSingleOutboxJobById(row.id);
-    if (res === 'COMPLETED') completed++;
-    else if (res === 'RETRY') retried++;
-    else if (res === 'DEAD') dead++;
-  }
-  return { processed: completed + retried + dead, completed, retried, dead };
+  let timedOut = false;
+  let cursor = 0;
+
+  const workerCount = Math.min(concurrency, Math.max(1, due.length));
+  await Promise.all(
+    Array.from({ length: workerCount }, async () => {
+      while (cursor < due.length) {
+        if (Date.now() >= deadline) {
+          timedOut = true;
+          return;
+        }
+        const idx = cursor++;
+        if (idx >= due.length) return;
+        const res = await processSingleOutboxJobById(due[idx].id);
+        if (res === 'COMPLETED') completed++;
+        else if (res === 'RETRY') retried++;
+        else if (res === 'DEAD') dead++;
+      }
+    })
+  );
+
+  const remRow = (await db
+    .prepare("SELECT count(*) AS n FROM async_outbox_jobs WHERE status = 'PENDING' AND next_run_at <= ?")
+    .get(nowIso())) as { n?: number } | undefined;
+  const remaining = Number(remRow?.n || 0);
+
+  return { processed: completed + retried + dead, completed, retried, dead, remaining, timed_out: timedOut };
 }
 
 export async function getOutboxMetrics(): Promise<{ pending: number; processing: number; dead: number; completed_total: number }> {
@@ -222,14 +254,16 @@ export async function reapExpiredAgenticCheckoutsAndOrders(): Promise<{
       `SELECT id, merchant_id, items_json
        FROM store_orders
        WHERE status IN ('PENDING', 'PENDING_PAYMENT') AND expires_at IS NOT NULL AND expires_at < ?
-       LIMIT 50`
+       LIMIT 200`
     )
     .all(ts)) as Array<{ id: string; merchant_id: string; items_json: string }>;
 
   let ordersCancelled = 0;
   let releasedUnits = 0;
+  const reapDeadline = Date.now() + 10_000;
 
   for (const ord of expiredOrders) {
+    if (Date.now() >= reapDeadline) break;
     const units = await db.tx(async () => {
       const upd = await db
         .prepare("UPDATE store_orders SET status = 'CANCELLED' WHERE id = ? AND status IN ('PENDING', 'PENDING_PAYMENT')")

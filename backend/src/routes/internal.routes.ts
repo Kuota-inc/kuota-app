@@ -2,7 +2,7 @@
 // verificación de la bitácora, reglas y listas antifraude, cola de revisión,
 // revocación masiva de sesiones e interruptores de funciones.
 import { Router, type Request } from 'express';
-import { paymentsDb as db, db as coreDb } from '../db/client.js';
+import { paymentsDb as db, db as coreDb, isPoolerActive } from '../db/client.js';
 import { config, secrets } from '../security/config.js';
 import { anchorAuditChain, audit, recentAudit, verifyAuditChain } from '../security/audit.js';
 import { revokeSessions } from '../security/auth.js';
@@ -25,6 +25,9 @@ import { sentryEnabled } from '../services/sentryClient.js';
 import { internalBuildAllowlist } from '../integrations/playIntegrity.js';
 import { playIntegrityMode } from '../security/playIntegrity.js';
 import { runMaintenanceCycle } from '../services/maintenance.service.js';
+import { getMediaStorageProvider } from '../services/mediaStorage.service.js';
+import { isFcmConfigured } from '../services/pushNotification.service.js';
+import { upstashRedisEnabled } from '../integrations/upstashRedis.js';
 import { dispatchDuePaymentReminders } from './paymentLink.routes.js';
 
 export const internalRouter = Router();
@@ -539,6 +542,11 @@ internalRouter.get('/golive-readiness', async (_req, res) => {
   const dualControlEnabled = Boolean(process.env.KUOTA_ADMIN_SECOND_TOKEN || process.env.KUOTA_REQUIRE_DUAL_CONTROL === '1');
   const adminRbacSeparated = Boolean(process.env.KUOTA_ADMIN_READ_TOKEN && process.env.KUOTA_ADMIN_OPS_TOKEN);
   const mailReady = mailEnabled();
+  const pgPoolerReady = isPoolerActive();
+  const redisReady = upstashRedisEnabled();
+  const mediaProvider = getMediaStorageProvider();
+  const mediaExternalReady = mediaProvider !== 'postgres';
+  const fcmReady = isFcmConfigured();
   let payDbPingOk = false;
   try {
     await db.get('SELECT 1 AS ok');
@@ -669,10 +677,12 @@ internalRouter.get('/golive-readiness', async (_req, res) => {
     },
     {
       id: 'sunat_ose_live',
-      label: 'Emisor OSE/SUNAT para boletas reales',
+      label: 'Emisor OSE/SUNAT para boletas reales (plataforma o por comercio)',
       ok: sunatOseReady,
       required: false,
-      detail: sunatOseReady ? 'Token OSE/SUNAT configurado.' : 'Opcional en beta: configura NUBEFACT_TOKEN o KUOTA_OSE_TOKEN para emitir boletas reales.'
+      detail: sunatOseReady
+        ? 'Credenciales OSE/SUNAT globales configuradas (además cada comercio puede cargar su propio token en PUT /billing).'
+        : 'Opcional global: define NUBEFACT_API_URL + NUBEFACT_API_TOKEN o habilita que cada comercio formal cargue su propio token OSE en PUT /billing.'
     },
     {
       id: 'whatsapp_cloud_api',
@@ -727,6 +737,42 @@ internalRouter.get('/golive-readiness', async (_req, res) => {
       detail: mailReady
         ? 'Proveedor de correo configurado para Libro de Reclamaciones y avisos.'
         : 'Configura KUOTA_SMTP_URL o RESEND_API_KEY (+ KUOTA_MAIL_FROM).'
+    },
+    {
+      id: 'scale_pg_pooler',
+      label: 'Escala 5K · PostgreSQL Transaction Pooler (PgBouncer / Supavisor 6543)',
+      ok: pgPoolerReady,
+      required: false,
+      detail: pgPoolerReady
+        ? 'Pooler de transacciones activo (DATABASE_URL en modo pooler para serverless).'
+        : 'Para 5,000+ comercios en Vercel apunta DATABASE_URL al Transaction Pooler (puerto 6543 / -pooler) con KUOTA_PG_PREFER_POOLER=1.'
+    },
+    {
+      id: 'scale_upstash_redis',
+      label: 'Escala 5K · Upstash Redis (rate limit distribuido + bus realtime)',
+      ok: redisReady,
+      required: false,
+      detail: redisReady
+        ? 'Upstash Redis REST activo para rate limiting fuera de PostgreSQL y difusión realtime.'
+        : 'Define UPSTASH_REDIS_REST_URL + UPSTASH_REDIS_REST_TOKEN para liberar I/O de payments.rate_limit_buckets.'
+    },
+    {
+      id: 'scale_media_storage',
+      label: 'Escala 5K · Almacenamiento de fotos fuera de PostgreSQL (R2 / S3 / Blob)',
+      ok: mediaExternalReady,
+      required: false,
+      detail: mediaExternalReady
+        ? `Almacenamiento externo activo (${mediaProvider}).`
+        : 'Configura Cloudflare R2 (KUOTA_S3_*) o BLOB_READ_WRITE_TOKEN para no inflar PostgreSQL con fotos de catálogo.'
+    },
+    {
+      id: 'scale_fcm_push',
+      label: 'Escala 5K · Push FCM HTTP v1 (alertas con app cerrada)',
+      ok: fcmReady,
+      required: false,
+      detail: fcmReady
+        ? 'FIREBASE_SERVICE_ACCOUNT_JSON configurado para notificaciones push instantáneas.'
+        : 'Agrega FIREBASE_SERVICE_ACCOUNT_JSON para enviar alertas con sonido sin depender de polling.'
     }
   ];
 

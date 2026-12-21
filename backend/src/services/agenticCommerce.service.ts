@@ -752,7 +752,7 @@ export async function confirmAgenticOrderPayment(
 
   // Emitir boleta electrónica automática (comercio formal): reserva correlativo en tx corta y llama a OSE fuera del lock.
   const merchantRow = (await db
-    .prepare('SELECT id, ruc, ruc_verified, business_name, address, billing_series, billing_enabled FROM merchant_profiles WHERE id = ?')
+    .prepare('SELECT id, ruc, ruc_verified, business_name, address, billing_series, billing_enabled, ose_api_url, ose_api_token_enc FROM merchant_profiles WHERE id = ?')
     .get(order.merchant_id)) as Record<string, any> | undefined;
 
   let boletaNumber: string | null = null;
@@ -801,7 +801,8 @@ export async function confirmAgenticOrderPayment(
       customerName: String(order.buyer_name || 'Cliente Tienda Kuota'),
       concept: concept || 'Pedido Tienda Kuota',
       amountCents: totalCents,
-      issuedAtIso: ts
+      issuedAtIso: ts,
+      merchantOse: { apiUrl: merchantRow.ose_api_url, apiTokenEnc: merchantRow.ose_api_token_enc }
     });
     await db
       .prepare(

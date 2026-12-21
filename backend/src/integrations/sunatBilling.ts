@@ -1,6 +1,14 @@
-// Adaptador OSE/PSE SUNAT para boletas electrónicas automáticas de Kuota Payments (APK-027 / V2-014).
-// Soporta Nubefact JSON API en producción (NUBEFACT_API_URL + NUBEFACT_API_TOKEN) y modo SANDBOX estructurado.
+// Adaptador OSE/PSE SUNAT multi-comercio para boletas electrónicas automáticas de Kuota Payments (APK-027 / V2-014).
+// v5.22: soporta credenciales OSE/Nubefact propias por comercio (cifradas AES-256-GCM en merchant_profiles)
+// con fallback a credenciales globales de plataforma (NUBEFACT_API_URL + NUBEFACT_API_TOKEN) o comprobante interno.
 import crypto from 'node:crypto';
+import { decryptSecret } from '../security/crypto.js';
+
+export interface MerchantOseCredentials {
+  apiUrl?: string | null;
+  apiTokenEnc?: string | null;
+  apiTokenPlain?: string | null;
+}
 
 export interface BoletaInput {
   merchantRuc: string;
@@ -14,10 +22,11 @@ export interface BoletaInput {
   concept: string;
   amountCents: number;
   issuedAtIso: string;
+  merchantOse?: MerchantOseCredentials | null;
 }
 
 export interface BoletaEmissionResult {
-  provider: 'NUBEFACT_OSE' | 'SANDBOX';
+  provider: 'NUBEFACT_OSE' | 'NUBEFACT_OSE_MERCHANT' | 'SANDBOX';
   sunat_accepted: boolean;
   sunat_hash: string;
   pdf_url: string | null;
@@ -26,8 +35,57 @@ export interface BoletaEmissionResult {
   error?: string;
 }
 
-export function oseConfigured(): boolean {
-  return Boolean(process.env.NUBEFACT_API_URL && process.env.NUBEFACT_API_TOKEN);
+/** Valida que una URL OSE proporcionada por un comercio sea HTTPS pública (bloquea SSRF a IPs privadas/locales). */
+export function isValidPublicOseUrl(rawUrl: string): boolean {
+  try {
+    const u = new URL(rawUrl.trim());
+    if (u.protocol !== 'https:' && !(process.env.NODE_ENV === 'test' && u.protocol === 'http:')) return false;
+    const host = u.hostname.toLowerCase();
+    if (process.env.NODE_ENV !== 'test') {
+      if (
+        host === 'localhost' ||
+        host === '::1' ||
+        host.endsWith('.local') ||
+        host.endsWith('.internal') ||
+        /^127\./.test(host) ||
+        /^10\./.test(host) ||
+        /^192\.168\./.test(host) ||
+        /^169\.254\./.test(host) ||
+        /^172\.(1[6-9]|2\d|3[01])\./.test(host)
+      ) {
+        return false;
+      }
+    }
+    return Boolean(host);
+  } catch {
+    return false;
+  }
+}
+
+export function resolveOseCredentials(merchantOse?: MerchantOseCredentials | null): {
+  url: string;
+  token: string;
+  provider: 'NUBEFACT_OSE_MERCHANT' | 'NUBEFACT_OSE';
+} | null {
+  const mUrl = (merchantOse?.apiUrl || '').trim();
+  const mToken = (
+    merchantOse?.apiTokenPlain ||
+    (merchantOse?.apiTokenEnc ? decryptSecret(merchantOse.apiTokenEnc) : '') ||
+    ''
+  ).trim();
+  if (mUrl && mToken && isValidPublicOseUrl(mUrl)) {
+    return { url: mUrl, token: mToken, provider: 'NUBEFACT_OSE_MERCHANT' };
+  }
+  const gUrl = (process.env.NUBEFACT_API_URL || '').trim();
+  const gToken = (process.env.NUBEFACT_API_TOKEN || '').trim();
+  if (gUrl && gToken) {
+    return { url: gUrl, token: gToken, provider: 'NUBEFACT_OSE' };
+  }
+  return null;
+}
+
+export function oseConfigured(merchantOse?: MerchantOseCredentials | null): boolean {
+  return resolveOseCredentials(merchantOse) !== null;
 }
 
 /** Emite boleta electrónica (tipo_de_comprobante = 2) ante OSE/PSE Nubefact o modo sandbox determinístico. */
@@ -41,7 +99,8 @@ export async function emitElectronicBoleta(input: BoletaInput): Promise<BoletaEm
     .digest('base64')
     .slice(0, 28);
 
-  if (!oseConfigured()) {
+  const ose = resolveOseCredentials(input.merchantOse);
+  if (!ose) {
     return {
       provider: 'SANDBOX',
       sunat_accepted: false,
@@ -90,10 +149,10 @@ export async function emitElectronicBoleta(input: BoletaInput): Promise<BoletaEm
       ]
     };
 
-    const res = await fetch(process.env.NUBEFACT_API_URL!, {
+    const res = await fetch(ose.url, {
       method: 'POST',
       headers: {
-        Authorization: `Token token="${process.env.NUBEFACT_API_TOKEN!}"`,
+        Authorization: `Token token="${ose.token}"`,
         'Content-Type': 'application/json'
       },
       signal: AbortSignal.timeout(8000),
@@ -102,7 +161,7 @@ export async function emitElectronicBoleta(input: BoletaInput): Promise<BoletaEm
     const json = (await res.json().catch(() => ({}))) as Record<string, any>;
     if (!res.ok || json.errors) {
       return {
-        provider: 'NUBEFACT_OSE',
+        provider: ose.provider,
         sunat_accepted: false,
         sunat_hash: localHash,
         pdf_url: null,
@@ -113,7 +172,7 @@ export async function emitElectronicBoleta(input: BoletaInput): Promise<BoletaEm
     }
 
     return {
-      provider: 'NUBEFACT_OSE',
+      provider: ose.provider,
       sunat_accepted: Boolean(json.aceptada_por_sunat),
       sunat_hash: String(json.codigo_hash || localHash),
       pdf_url: json.enlace_del_pdf ? String(json.enlace_del_pdf) : null,
@@ -122,7 +181,7 @@ export async function emitElectronicBoleta(input: BoletaInput): Promise<BoletaEm
     };
   } catch (e: any) {
     return {
-      provider: 'NUBEFACT_OSE',
+      provider: ose.provider,
       sunat_accepted: false,
       sunat_hash: localHash,
       pdf_url: null,
@@ -181,7 +240,7 @@ body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;b
     ${b.merchant_address ? `<p>${esc(b.merchant_address)}</p>` : ''}
     <p style="font-weight:800;color:#00248b;margin-top:8px">BOLETA DE VENTA ELECTRÓNICA</p>
     <p style="font-family:monospace;font-size:15px;font-weight:900">${esc(b.number)}</p>
-    <span class="badge">${isSandbox ? 'SIMULADO · SANDBOX (SIN TIMBRADO SUNAT)' : 'EMITIDA · ACEPTADA SUNAT'}</span>
+    <span class="badge">${isSandbox ? 'COMPROBANTE INTERNO · SIN TIMBRADO OSE/SUNAT' : 'EMITIDA · ACEPTADA SUNAT'}</span>
   </div>
   <div class="row"><span>Fecha emisión</span><b>${esc(b.issued_at.slice(0, 19).replace('T', ' '))}</b></div>
   <div class="row"><span>Cliente</span><b>${esc(b.customer_name || 'Clientes varios')}</b></div>

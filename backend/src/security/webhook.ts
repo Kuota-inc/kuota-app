@@ -409,7 +409,7 @@ async function processEvent(
   let boletaPdfUrl: string | null = null;
   const merchantRow = (await db
     .prepare(
-      'SELECT ruc, ruc_verified, business_name, address, settlement_bank, settlement_account_masked, billing_series, billing_enabled FROM public.merchant_profiles WHERE id = ?'
+      'SELECT ruc, ruc_verified, business_name, address, settlement_bank, settlement_account_masked, billing_series, billing_enabled, ose_api_url, ose_api_token_enc FROM public.merchant_profiles WHERE id = ?'
     )
     .get(link.merchant_id)) as
     | {
@@ -421,6 +421,8 @@ async function processEvent(
         settlement_account_masked: string | null;
         billing_series: string | null;
         billing_enabled: boolean | null;
+        ose_api_url: string | null;
+        ose_api_token_enc: string | null;
       }
     | undefined;
 
@@ -445,7 +447,8 @@ async function processEvent(
       customerEmail: link.customer_email ?? null,
       concept: link.concept ?? 'Cobro Kuota Payments',
       amountCents: link.amount_cents,
-      issuedAtIso: paidAt
+      issuedAtIso: paidAt,
+      merchantOse: { apiUrl: merchantRow.ose_api_url, apiTokenEnc: merchantRow.ose_api_token_enc }
     });
     boletaPdfUrl = emission.pdf_url;
     await db

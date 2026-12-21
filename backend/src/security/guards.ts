@@ -1,18 +1,37 @@
 // Límites de tasa e idempotencia.
 //
-// P1-7: el limitador usa PostgreSQL (upsert atómico en rate_limit_buckets)
-// para compartir contadores entre todas las instancias Railway.
+// v5.22 (escala 5,000+ comercios): usa Upstash Redis (Lua atómico en 1 round-trip) cuando
+// UPSTASH_REDIS_REST_URL + UPSTASH_REDIS_REST_TOKEN están configurados, liberando I/O de PostgreSQL;
+// con fallback automático a PostgreSQL (payments.rate_limit_buckets) si Redis no está activo o falla.
 import type { NextFunction, Request, Response } from 'express';
 import { paymentsDb as db } from '../db/client.js';
+import { redisRateLimitIncrement, upstashRedisEnabled } from '../integrations/upstashRedis.js';
 import { canonicalJson, safeEqual, sha256Hex } from './crypto.js';
 import { clientIp, fail, headerString } from './http.js';
 import { nowIso } from './time.js';
 
+export function getRateLimiterBackend(): 'upstash_redis' | 'postgres' {
+  return upstashRedisEnabled() ? 'upstash_redis' : 'postgres';
+}
+
 export function rateLimit(opts: { name: string; windowMs: number; max: number; key?: (req: Request) => string }) {
   return async (req: Request, res: Response, next: NextFunction) => {
     const now = Date.now();
-    const resetAt = now + opts.windowMs;
     const key = `${opts.name}:${opts.key ? opts.key(req) : clientIp(req)}`;
+
+    if (upstashRedisEnabled()) {
+      const redisHit = await redisRateLimitIncrement(key, opts.windowMs);
+      if (redisHit) {
+        if (redisHit.count > opts.max) {
+          const retryAfter = Math.max(1, Math.ceil(redisHit.ttlMs / 1000));
+          res.setHeader('Retry-After', String(retryAfter));
+          return fail(res, 429, 'RATE_LIMITED', 'Demasiadas solicitudes. Espera un momento e inténtalo otra vez.');
+        }
+        return next();
+      }
+    }
+
+    const resetAt = now + opts.windowMs;
     const row = await db.prepare(`
       INSERT INTO payments.rate_limit_buckets (key, count, reset_at)
       VALUES (?, 1, ?)

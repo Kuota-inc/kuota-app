@@ -484,7 +484,7 @@ async function settleOrderFromReconciledVoucher(merchantId: string, voucher: Rec
   }
 
   const merchantRow = (await db
-    .prepare('SELECT id, ruc, ruc_verified, business_name, address, billing_series, billing_enabled FROM merchant_profiles WHERE id = ?')
+    .prepare('SELECT id, ruc, ruc_verified, business_name, address, billing_series, billing_enabled, ose_api_url, ose_api_token_enc FROM merchant_profiles WHERE id = ?')
     .get(merchantId)) as Record<string, any> | undefined;
 
   let boletaNumber: string | null = order.boleta_number ?? null;
@@ -508,7 +508,8 @@ async function settleOrderFromReconciledVoucher(merchantId: string, voucher: Rec
       customerName: String(order.buyer_name || voucher.payer_name || 'Cliente Kuota'),
       concept: `Pedido ${order.id} conciliado automáticamente`,
       amountCents: Number(order.total_cents),
-      issuedAtIso: ts
+      issuedAtIso: ts,
+      merchantOse: { apiUrl: merchantRow.ose_api_url, apiTokenEnc: merchantRow.ose_api_token_enc }
     });
     await db
       .prepare(

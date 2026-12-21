@@ -210,7 +210,7 @@ export async function createStoreOrderAndReconcile(params: CreateStoreOrderParam
 
   const merchantRow = (await db
     .prepare(
-      'SELECT id, ruc, ruc_verified, business_name, address, billing_series, billing_enabled FROM merchant_profiles WHERE id = ?'
+      'SELECT id, ruc, ruc_verified, business_name, address, billing_series, billing_enabled, ose_api_url, ose_api_token_enc FROM merchant_profiles WHERE id = ?'
     )
     .get(params.merchantId)) as Record<string, any> | undefined;
 
@@ -239,7 +239,8 @@ export async function createStoreOrderAndReconcile(params: CreateStoreOrderParam
         customerName: params.buyerName || 'Cliente Tienda Kuota',
         concept: concept || 'Pedido Tienda Agentic',
         amountCents: totalCents,
-        issuedAtIso: ts
+        issuedAtIso: ts,
+        merchantOse: { apiUrl: merchantRow.ose_api_url, apiTokenEnc: merchantRow.ose_api_token_enc }
       });
 
       await db

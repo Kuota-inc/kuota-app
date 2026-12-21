@@ -1,6 +1,7 @@
 import express, { type NextFunction, type Request, type Response } from 'express';
 import cors from 'cors';
 import { db, initDatabase, paymentsDb } from './db/database.js';
+import { isPoolerActive } from './db/client.js';
 import { publicRouter } from './routes/public.routes.js';
 import { onboardingRouter } from './routes/onboarding.routes.js';
 import { merchantRouter } from './routes/merchant.routes.js';
@@ -32,7 +33,7 @@ import { MCP_TOOLS } from './routes/agent/mcpTools.js';
 import { mcpOAuthRouter, mcpOAuthWellKnownRouter } from './routes/mcpOAuth.routes.js';
 import { phase4Router } from './routes/phase4.routes.js';
 import { assertProductionEnv, config, isAllowedOrigin } from './security/config.js';
-import { rateLimit } from './security/guards.js';
+import { getRateLimiterBackend, rateLimit } from './security/guards.js';
 import { httpCompression } from './security/compression.js';
 import { requestTracing } from './security/observability.js';
 import { serverErrorTracker } from './services/errorMonitor.service.js';
@@ -40,6 +41,8 @@ import { captureBackendException } from './services/sentryClient.js';
 import { getRealtimeBusStatus } from './services/paymentEventsBus.js';
 import { getMediaStorageProvider } from './services/mediaStorage.service.js';
 import { getOutboxMetrics } from './services/resilience.service.js';
+import { isFcmConfigured } from './services/pushNotification.service.js';
+import { redisPing } from './integrations/upstashRedis.js';
 import { getAssetLinksCertFingerprints } from './integrations/playIntegrity.js';
 import { KUOTA_API_VERSION, KUOTA_LATEST_APP_VERSION_CODE } from './version.js';
 
@@ -219,12 +222,17 @@ export async function createApp() {
     const metaWaConfigured = Boolean(process.env.WHATSAPP_PHONE_NUMBER_ID && process.env.WHATSAPP_ACCESS_TOKEN);
     const allDbOk = dbOk && payDbOk;
     const outbox = dbOk ? await getOutboxMetrics() : { pending: 0, processing: 0, dead: 0, completed_total: 0 };
+    const redis = await redisPing();
     res.status(allDbOk ? 200 : 503).json({
       status: allDbOk ? 'ok' : 'degraded',
       version: KUOTA_API_VERSION,
       checks: {
-        postgres: { status: dbOk ? 'ok' : 'down', latency_ms: dbLatencyMs },
+        postgres: { status: dbOk ? 'ok' : 'down', latency_ms: dbLatencyMs, pooler: isPoolerActive() },
         postgres_payments: { status: payDbOk ? 'ok' : 'down', latency_ms: payDbLatencyMs },
+        rate_limiter: { backend: getRateLimiterBackend() },
+        redis,
+        fcm_push: { configured: isFcmConfigured() },
+        reniec_db_cache: { enabled: true },
         whatsapp_cloud_api: { status: metaWaConfigured ? 'ok' : 'direct_link' },
         media_storage: { provider: getMediaStorageProvider() },
         realtime_bus: getRealtimeBusStatus(),

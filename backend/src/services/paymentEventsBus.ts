@@ -3,7 +3,8 @@
 // con reconexión exponencial automática y respaldo local en memoria para desarrollo/pruebas.
 import crypto from 'node:crypto';
 import { EventEmitter } from 'node:events';
-import { normalizePgConnection, resolvePrimaryPostgresUrl } from '../db/client.js';
+import { normalizePgConnection, resolveMigrationPostgresUrl } from '../db/client.js';
+import { redisPublishRealtimeEvent, upstashRedisEnabled } from '../integrations/upstashRedis.js';
 import type { CashierFeedItem } from './cashierLink.service.js';
 
 export type MerchantSyncTopic = 'store' | 'catalog' | 'collections' | 'orders' | 'delivery' | 'sales' | 'refunds';
@@ -81,8 +82,11 @@ function drainPgNotifyQueue() {
 }
 
 function publishToPgBridge(env: BridgeEnvelope) {
-  if (!pgBridgeActive || !pgListenerClient) return;
   const raw = JSON.stringify(env);
+  if (upstashRedisEnabled()) {
+    void redisPublishRealtimeEvent(env.merchantId, raw).catch(() => {});
+  }
+  if (!pgBridgeActive || !pgListenerClient) return;
   if (Buffer.byteLength(raw, 'utf8') > 7400) return; // límite NOTIFY PostgreSQL = 8000 bytes
   if (pgNotifyQueue.length >= MAX_PG_NOTIFY_QUEUE) pgNotifyQueue.shift();
   pgNotifyQueue.push(raw);
@@ -150,10 +154,17 @@ function scheduleReconnect(databaseUrl: string) {
   pgReconnectTimer.unref?.();
 }
 
-/** Inicia el puente multi-réplica PG LISTEN/NOTIFY si DATABASE_URL / POSTGRES_URL está configurado (producción/staging). */
+/**
+ * Inicia el puente multi-réplica PG LISTEN/NOTIFY SOLO en servidores persistentes (Railway / VPS / Docker).
+ * En Vercel Serverless (process.env.VERCEL), pg_listen se omite por defecto para no abrir conexiones
+ * PostgreSQL directas persistentes por cada instancia efímera (a 5,000 comercios saturaría max_connections).
+ */
 export async function startRealtimeEventBridge(): Promise<void> {
-  const url = resolvePrimaryPostgresUrl(process.env);
-  if (!url || process.env.NODE_ENV === 'test' || process.env.KUOTA_DISABLE_PG_LISTEN === '1') return;
+  const isServerless = Boolean(process.env.VERCEL);
+  if (process.env.NODE_ENV === 'test' || process.env.KUOTA_DISABLE_PG_LISTEN === '1') return;
+  if (isServerless && process.env.KUOTA_ENABLE_PG_LISTEN_SERVERLESS !== '1') return;
+  const url = resolveMigrationPostgresUrl(process.env);
+  if (!url) return;
   pgBridgeStopped = false;
   await connectPgListener(url);
 }
@@ -173,9 +184,20 @@ export async function stopRealtimeEventBridge(): Promise<void> {
   }
 }
 
-export function getRealtimeBusStatus(): { mode: 'pg_listen' | 'local'; instance_id: string; channel: string } {
+export function getRealtimeBusStatus(): {
+  mode: 'pg_listen' | 'upstash_redis' | 'local_serverless' | 'local';
+  instance_id: string;
+  channel: string;
+} {
+  const mode = pgBridgeActive
+    ? 'pg_listen'
+    : upstashRedisEnabled()
+      ? 'upstash_redis'
+      : process.env.VERCEL
+        ? 'local_serverless'
+        : 'local';
   return {
-    mode: pgBridgeActive ? 'pg_listen' : 'local',
+    mode,
     instance_id: INSTANCE_ID,
     channel: PG_CHANNEL
   };

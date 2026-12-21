@@ -8,7 +8,7 @@ import { Router } from 'express';
 import { v4 as uuidv4 } from 'uuid';
 import { db } from '../db/database.js';
 import { config } from '../security/config.js';
-import { sha256Hex, randomToken } from '../security/crypto.js';
+import { encryptSecret, sha256Hex, randomToken } from '../security/crypto.js';
 import { diditEnabled, DiditError } from '../integrations/didit.js';
 import { pay360, pay360Enabled, Pay360Error } from '../integrations/pay360.js';
 import { lookupReniecDni, namesMatchReniec, reniecEnabled } from '../integrations/reniec.js';
@@ -27,7 +27,7 @@ import { addHours, formatSoles, limaDate, limaDayStart, nowIso, parseTime } from
 import { sunatService } from '../services/sunat.service.js';
 import { sendWhatsAppText } from '../integrations/messaging.js';
 import { sendMerchantWhatsAppText } from './agent.routes.js';
-import { renderBoletaHtml } from '../integrations/sunatBilling.js';
+import { isValidPublicOseUrl, oseConfigured, renderBoletaHtml } from '../integrations/sunatBilling.js';
 import { chargeRecurringSubscription, verifyBankAccountOwnership } from '../integrations/billingAndBank.js';
 import { nextWorkshop, unreadCount } from './notifications.js';
 import { classifyPaymentNotification } from '../security/paymentNotificationClassifier.js';
@@ -879,7 +879,13 @@ merchantV2Router.get('/v2/subscriptions', async (req, res) => {
   const rows = await db
     .prepare('SELECT * FROM merchant_subscriptions WHERE merchant_id = ? ORDER BY started_at DESC')
     .all(merchant.id);
-  res.json({ billing_mode: 'SIMULATED_SANDBOX', data: rows });
+  const billingMode =
+    process.env.KUOTA_BILLING_API_URL && process.env.KUOTA_BILLING_SECRET_KEY
+      ? 'LIVE'
+      : !config.sandboxEnabled
+        ? 'FREE_AND_PROMO'
+        : 'SIMULATED_SANDBOX';
+  res.json({ billing_mode: billingMode, data: rows });
 });
 
 merchantV2Router.post('/v2/subscriptions', async (req, res) => {
@@ -929,7 +935,12 @@ merchantV2Router.post('/v2/subscriptions', async (req, res) => {
   if (charge.status === 'FAILED') {
     return fail(res, 402, 'SUBSCRIPTION_PAYMENT_FAILED', charge.error || 'No pudimos procesar el cobro de tu suscripción.');
   }
-  const billingMode = charge.provider === 'EXTERNAL_BILLING' ? 'LIVE' : 'SIMULATED_SANDBOX';
+  const billingMode =
+    charge.provider === 'EXTERNAL_BILLING'
+      ? 'LIVE'
+      : charge.provider === 'FREE_PLAN'
+        ? 'FREE_PLAN'
+        : 'SIMULATED_SANDBOX';
 
   await db.tx(async () => {
     await db
@@ -1142,18 +1153,72 @@ merchantV2Router.put('/business', async (req, res) => {
   res.json({ business_name: businessName, category, zone, address, district });
 });
 
+merchantV2Router.get('/billing', async (req, res) => {
+  const merchant = (await getMerchantProfile(req)) as Record<string, any>;
+  const merchantOseConfigured = Boolean(merchant.ose_api_url && merchant.ose_api_token_enc);
+  res.json({
+    ruc_verified: merchant.ruc_verified === true,
+    billing_series: merchant.billing_series || 'B001',
+    billing_email: merchant.billing_email || null,
+    billing_enabled: merchant.billing_enabled !== false,
+    ose_provider: merchant.ose_provider || (merchantOseConfigured ? 'NUBEFACT' : null),
+    ose_api_url: merchant.ose_api_url || null,
+    ose_configured: oseConfigured({ apiUrl: merchant.ose_api_url, apiTokenEnc: merchant.ose_api_token_enc }),
+    ose_merchant_own: merchantOseConfigured
+  });
+});
+
 merchantV2Router.put('/billing', async (req, res) => {
   const merchant = (await getMerchantProfile(req)) as Record<string, any>;
   if (merchant.ruc_verified !== true) return fail(res, 403, 'RUC_REQUIRED', 'Necesitas RUC verificado para configurar boletas automáticas.');
-  const series = typeof req.body?.billing_series === 'string' && /^B\d{3}$/i.test(req.body.billing_series.trim())
+  const series = typeof req.body?.billing_series === 'string' && /^[BF]\d{3}$/i.test(req.body.billing_series.trim())
     ? req.body.billing_series.trim().toUpperCase()
     : (merchant.billing_series || 'B001');
   const email = typeof req.body?.billing_email === 'string' ? req.body.billing_email.trim().toLowerCase().slice(0, 120) : merchant.billing_email;
   const enabled = typeof req.body?.billing_enabled === 'boolean' ? req.body.billing_enabled : true;
+
+  let oseProvider: string | null = merchant.ose_provider ?? null;
+  let oseApiUrl: string | null = merchant.ose_api_url ?? null;
+  let oseApiTokenEnc: string | null = merchant.ose_api_token_enc ?? null;
+
+  if (req.body?.clear_ose === true) {
+    oseProvider = null;
+    oseApiUrl = null;
+    oseApiTokenEnc = null;
+  } else if (req.body?.ose_api_url !== undefined || req.body?.ose_api_token !== undefined) {
+    const rawUrl = typeof req.body?.ose_api_url === 'string' ? req.body.ose_api_url.trim().slice(0, 240) : (oseApiUrl || '');
+    const rawToken = typeof req.body?.ose_api_token === 'string' ? req.body.ose_api_token.trim().slice(0, 240) : '';
+    if (!rawUrl || !isValidPublicOseUrl(rawUrl)) {
+      return fail(res, 422, 'OSE_URL_INVALID', 'La URL del OSE/PSE (ej. Nubefact) debe usar HTTPS público válido.');
+    }
+    if (!rawToken && !oseApiTokenEnc) {
+      return fail(res, 422, 'OSE_TOKEN_REQUIRED', 'Ingresa el token API de tu cuenta OSE/PSE (Nubefact).');
+    }
+    oseProvider = typeof req.body?.ose_provider === 'string' && req.body.ose_provider.trim()
+      ? req.body.ose_provider.trim().toUpperCase().slice(0, 32)
+      : 'NUBEFACT';
+    oseApiUrl = rawUrl;
+    if (rawToken) oseApiTokenEnc = encryptSecret(rawToken);
+  }
+
   await db
-    .prepare('UPDATE merchant_profiles SET billing_series = ?, billing_email = ?, billing_enabled = ?, updated_at = utc_now_text() WHERE id = ?')
-    .run(series, email || null, enabled, merchant.id);
-  res.json({ billing_series: series, billing_email: email || null, billing_enabled: enabled });
+    .prepare(
+      `UPDATE merchant_profiles
+       SET billing_series = ?, billing_email = ?, billing_enabled = ?,
+           ose_provider = ?, ose_api_url = ?, ose_api_token_enc = ?, updated_at = utc_now_text()
+       WHERE id = ?`
+    )
+    .run(series, email || null, enabled, oseProvider, oseApiUrl, oseApiTokenEnc, merchant.id);
+
+  res.json({
+    billing_series: series,
+    billing_email: email || null,
+    billing_enabled: enabled,
+    ose_provider: oseProvider,
+    ose_api_url: oseApiUrl,
+    ose_configured: oseConfigured({ apiUrl: oseApiUrl, apiTokenEnc: oseApiTokenEnc }),
+    ose_merchant_own: Boolean(oseApiUrl && oseApiTokenEnc)
+  });
 });
 
 merchantV2Router.put('/settlement-account', v2SensitiveLimiter, async (req, res) => {
