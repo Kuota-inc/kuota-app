@@ -262,12 +262,16 @@ describe('5K Readiness · Caché RENIEC L2 en Postgres + Upstash Redis Mock + OS
     }
   });
 
-  test('Upstash Redis REST ejecuta PING y rate limit atómico en 1 round-trip', async () => {
+  test('Upstash Redis REST ejecuta PING y rate limit atómico en 1 round-trip (soporta UPSTASH_* y KV_REST_API_*)', async () => {
     const prevUrl = process.env.UPSTASH_REDIS_REST_URL;
     const prevTok = process.env.UPSTASH_REDIS_REST_TOKEN;
+    const prevKvUrl = process.env.KV_REST_API_URL;
+    const prevKvTok = process.env.KV_REST_API_TOKEN;
     try {
-      process.env.UPSTASH_REDIS_REST_URL = `${mockBase}/redis`;
-      process.env.UPSTASH_REDIS_REST_TOKEN = 'upstash_tok';
+      delete process.env.UPSTASH_REDIS_REST_URL;
+      delete process.env.UPSTASH_REDIS_REST_TOKEN;
+      process.env.KV_REST_API_URL = `${mockBase}/redis`;
+      process.env.KV_REST_API_TOKEN = 'kv_tok';
       const ping = await redisPing();
       assert.equal(ping.configured, true);
       assert.equal(ping.ok, true);
@@ -281,6 +285,10 @@ describe('5K Readiness · Caché RENIEC L2 en Postgres + Upstash Redis Mock + OS
       else process.env.UPSTASH_REDIS_REST_URL = prevUrl;
       if (prevTok === undefined) delete process.env.UPSTASH_REDIS_REST_TOKEN;
       else process.env.UPSTASH_REDIS_REST_TOKEN = prevTok;
+      if (prevKvUrl === undefined) delete process.env.KV_REST_API_URL;
+      else process.env.KV_REST_API_URL = prevKvUrl;
+      if (prevKvTok === undefined) delete process.env.KV_REST_API_TOKEN;
+      else process.env.KV_REST_API_TOKEN = prevKvTok;
     }
   });
 
