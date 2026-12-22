@@ -23,7 +23,41 @@ const INSTANCE_ID = crypto.randomUUID().slice(0, 12);
 const PG_CHANNEL = 'kuota_realtime_events';
 
 const bus = new EventEmitter();
-bus.setMaxListeners(1000);
+bus.setMaxListeners(0); // Sin límite artificial para picos de 10,000 conexiones SSE/eventos
+
+let activeSseConnections = 0;
+
+export function maxSsePerInstance(): number {
+  const raw = Number(process.env.KUOTA_MAX_SSE_PER_INSTANCE);
+  if (Number.isInteger(raw) && raw > 0) return raw;
+  return process.env.VERCEL ? 250 : 5000;
+}
+
+/**
+ * Reserva un slot SSE acotado por instancia para proteger contra tormentas de 10,000 streams en serverless.
+ * Devuelve la función de liberación o `null` si la instancia alcanzó su tope seguro (el cliente degrada a polling ETag).
+ */
+export function acquireSseSlot(): (() => void) | null {
+  if (activeSseConnections >= maxSsePerInstance()) return null;
+  activeSseConnections += 1;
+  let released = false;
+  return () => {
+    if (released) return;
+    released = true;
+    activeSseConnections = Math.max(0, activeSseConnections - 1);
+  };
+}
+
+export function getSseStats(): { active: number; max_per_instance: number } {
+  return { active: activeSseConnections, max_per_instance: maxSsePerInstance() };
+}
+
+/** Jitter aleatorio para retry y reciclaje serverless (evita reconexiones sincronizadas de 10,000 clientes). */
+export function jitteredSseTiming(): { retryMs: number; recycleMs: number } {
+  const retryMs = 3000 + Math.floor(Math.random() * 4500);
+  const recycleMs = 42_000 + Math.floor(Math.random() * 10_000);
+  return { retryMs, recycleMs };
+}
 
 const syncVersions = new Map<string, { version: number; lastEvent: MerchantSyncEvent | null }>();
 const MAX_SYNC_STATES = 5000;

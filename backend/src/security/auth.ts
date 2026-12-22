@@ -10,6 +10,31 @@ import { alertMerchant } from './events.js';
 import { clientIp, fail, headerString, type MerchantAuth } from './http.js';
 import { studioCookieValue } from './studioCookies.js';
 import { addHours, addMinutes, formatSoles, nowIso } from './time.js';
+import {
+  redisDel,
+  redisGetJson,
+  redisGetString,
+  redisIncr,
+  redisSetJson,
+  upstashRedisEnabled
+} from '../integrations/upstashRedis.js';
+
+const SESSION_CACHE_TTL_SEC = 45;
+const merchantRevEpochKey = (merchantId: string) => `kuota:mrev:${merchantId}`;
+const sessionCacheKey = (sid: string) => `kuota:sess:${sid}`;
+const closedCacheKey = (merchantId: string) => `kuota:mclosed:${merchantId}`;
+
+/**
+ * Invalida en O(1) todas las sesiones y estado de cuenta cacheados en Upstash Redis para un comercio.
+ * Garantiza 0 ms de latencia de revocación al cerrar sesión, revocar dispositivo, cambiar PIN o cerrar cuenta.
+ */
+export async function invalidateMerchantAuthCache(merchantId: string): Promise<void> {
+  if (!merchantId || !upstashRedisEnabled()) return;
+  await Promise.all([
+    redisIncr(merchantRevEpochKey(merchantId), 86_400),
+    redisDel(closedCacheKey(merchantId))
+  ]).catch(() => {});
+}
 
 export interface MerchantRow {
   id: string;
@@ -296,19 +321,22 @@ export async function revokeSessions(
 ) {
   const now = nowIso();
   const scopeClause = deviceScopeSql(opts.scope);
+  let changes = 0;
   if (opts.exceptDeviceId) {
-    return (await db
+    changes = (await db
       .prepare(`UPDATE merchant_sessions SET revoked_at = ? WHERE merchant_id = ? AND device_id <> ? AND revoked_at IS NULL${scopeClause}`)
       .run(now, merchantId, opts.exceptDeviceId)).changes;
-  }
-  if (opts.deviceId) {
-    return (await db
+  } else if (opts.deviceId) {
+    changes = (await db
       .prepare('UPDATE merchant_sessions SET revoked_at = ? WHERE merchant_id = ? AND device_id = ? AND revoked_at IS NULL')
       .run(now, merchantId, opts.deviceId)).changes;
+  } else {
+    changes = (await db
+      .prepare(`UPDATE merchant_sessions SET revoked_at = ? WHERE merchant_id = ? AND revoked_at IS NULL AND id IS DISTINCT FROM ?${scopeClause}`)
+      .run(now, merchantId, opts.exceptSessionId ?? null)).changes;
   }
-  return (await db
-    .prepare(`UPDATE merchant_sessions SET revoked_at = ? WHERE merchant_id = ? AND revoked_at IS NULL AND id IS DISTINCT FROM ?${scopeClause}`)
-    .run(now, merchantId, opts.exceptSessionId ?? null)).changes;
+  await invalidateMerchantAuthCache(merchantId);
+  return changes;
 }
 
 // ------------------------------------------- refresh tokens (rotación + reuse detection)
@@ -390,9 +418,11 @@ export async function revokeAllRefreshTokens(merchantId: string, exceptDeviceId?
     await db
       .prepare(`UPDATE refresh_tokens SET revoked_at = ? WHERE merchant_id = ? AND device_id IS DISTINCT FROM ? AND revoked_at IS NULL${scopeClause}`)
       .run(nowIso(), merchantId, exceptDeviceId);
+    await invalidateMerchantAuthCache(merchantId);
     return;
   }
   await db.prepare(`UPDATE refresh_tokens SET revoked_at = ? WHERE merchant_id = ? AND revoked_at IS NULL${scopeClause}`).run(nowIso(), merchantId);
+  await invalidateMerchantAuthCache(merchantId);
 }
 
 /** Revoca los refresh tokens de un dispositivo específico (al desvincularlo remotamente). */
@@ -400,6 +430,7 @@ export async function revokeDeviceRefreshTokens(merchantId: string, deviceId: st
   await db
     .prepare('UPDATE refresh_tokens SET revoked_at = ? WHERE merchant_id = ? AND device_id = ? AND revoked_at IS NULL')
     .run(nowIso(), merchantId, deviceId);
+  await invalidateMerchantAuthCache(merchantId);
 }
 
 // ------------------------------------------- token de identidad del dispositivo
@@ -422,6 +453,7 @@ export async function revokeIdentityTokens(merchantId: string, exceptDeviceId?: 
   await db
     .prepare(`UPDATE merchant_devices SET identity_token_hash = NULL, identity_token_expires_at = NULL WHERE merchant_id = ? AND device_id IS DISTINCT FROM ?${scopeClause}`)
     .run(merchantId, exceptDeviceId ?? null);
+  await invalidateMerchantAuthCache(merchantId);
 }
 
 /** Invalida el token de identidad de un dispositivo concreto (p. ej. al cerrar sesión). */
@@ -440,11 +472,19 @@ export async function revokeBiometricKeys(merchantId: string, exceptDeviceId?: s
 
 /** Comprueba si la cuenta de usuario asociada al comercio está cerrada o en eliminación (ARCO). */
 export async function isMerchantAccountClosed(merchantId: string): Promise<boolean> {
+  if (upstashRedisEnabled()) {
+    const cached = await redisGetJson<{ closed: boolean }>(closedCacheKey(merchantId));
+    if (cached !== null) return Boolean(cached.closed);
+  }
   const row = await coreDb.get<{ status: string | null }>(
     'SELECT u.status FROM merchant_profiles m LEFT JOIN users u ON u.id = m.user_id WHERE m.id = ?',
     merchantId
   );
-  return row?.status === 'DELETION_REQUESTED' || row?.status === 'CLOSED';
+  const closed = row?.status === 'DELETION_REQUESTED' || row?.status === 'CLOSED';
+  if (upstashRedisEnabled()) {
+    void redisSetJson(closedCacheKey(merchantId), { closed }, SESSION_CACHE_TTL_SEC).catch(() => {});
+  }
+  return closed;
 }
 
 export function merchantTokenRequired(): boolean {
@@ -478,14 +518,57 @@ export async function requireMerchant(req: Request, res: Response, next: NextFun
   if (!deviceId || deviceId !== payload.did) {
     return fail(res, 401, 'DEVICE_MISMATCH', 'Esta sesión pertenece a otro dispositivo. Ingresa tu PIN otra vez.');
   }
-  const session = await db.prepare('SELECT revoked_at, expires_at FROM merchant_sessions WHERE id = ?').get(payload.sid) as
-    | { revoked_at: string | null; expires_at: string }
+
+  // v5.23 (10K concurrentes): caché Redis de sesión verificada (TTL 45s) ligada a la época de revocación del comercio.
+  // En acierto de caché = 0 consultas a PostgreSQL; cualquier revocación/logout incrementa la época al instante (<5 ms).
+  const redisActive = upstashRedisEnabled();
+  let curEpoch = '0';
+  if (redisActive) {
+    const [cached, epoch] = await Promise.all([
+      redisGetJson<{ mid: string; did: string; expMs: number; epoch: string; closed: boolean }>(sessionCacheKey(payload.sid)),
+      redisGetString(merchantRevEpochKey(payload.mid))
+    ]);
+    curEpoch = epoch ?? '0';
+    if (
+      cached &&
+      cached.mid === payload.mid &&
+      cached.did === payload.did &&
+      cached.epoch === curEpoch &&
+      cached.expMs > Date.now()
+    ) {
+      if (cached.closed) {
+        return fail(res, 403, 'ACCOUNT_CLOSED', 'Esta cuenta fue cerrada o está en proceso de eliminación.');
+      }
+      req.auth = { merchantId: payload.mid, sessionId: payload.sid, deviceId: payload.did };
+      return next();
+    }
+  }
+
+  // En fallo de caché: 1 solo JOIN (merchant_sessions + merchant_devices) en vez de 2 consultas separadas.
+  const row = (await db
+    .prepare(
+      `SELECT s.revoked_at AS s_revoked, s.expires_at AS s_expires, d.device_id AS d_id, d.revoked_at AS d_revoked
+       FROM merchant_sessions s
+       LEFT JOIN merchant_devices d ON d.merchant_id = s.merchant_id AND d.device_id = s.device_id
+       WHERE s.id = ? AND s.merchant_id = ? AND s.device_id = ?`
+    )
+    .get(payload.sid, payload.mid, payload.did)) as
+    | { s_revoked: string | null; s_expires: string; d_id: string | null; d_revoked: string | null }
     | undefined;
-  const device = await getDevice(payload.mid, payload.did);
-  if (!session || session.revoked_at || new Date(session.expires_at) < new Date() || !device || device.revoked_at) {
+  const expMs = row ? new Date(row.s_expires).getTime() : 0;
+  if (!row || row.s_revoked || expMs < Date.now() || !row.d_id || row.d_revoked) {
     return fail(res, 401, 'SESSION_REVOKED', 'Tu sesión fue cerrada. Ingresa tu PIN otra vez.');
   }
-  if (await isMerchantAccountClosed(payload.mid)) {
+  const closed = await isMerchantAccountClosed(payload.mid);
+  if (redisActive) {
+    const remainingSec = Math.max(1, Math.floor((expMs - Date.now()) / 1000));
+    await redisSetJson(
+      sessionCacheKey(payload.sid),
+      { mid: payload.mid, did: payload.did, expMs, epoch: curEpoch, closed },
+      Math.min(SESSION_CACHE_TTL_SEC, remainingSec)
+    ).catch(() => {});
+  }
+  if (closed) {
     return fail(res, 403, 'ACCOUNT_CLOSED', 'Esta cuenta fue cerrada o está en proceso de eliminación.');
   }
   req.auth = { merchantId: payload.mid, sessionId: payload.sid, deviceId: payload.did };

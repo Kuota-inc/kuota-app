@@ -6,10 +6,13 @@ import { fail } from '../security/http.js';
 import { rateLimit } from '../security/guards.js';
 import { getCashierLiveFeed, resolveCashierToken } from '../services/cashierLink.service.js';
 import {
+  acquireSseSlot,
+  jitteredSseTiming,
   onStreamShutdown,
   subscribeCashierRevoked,
   subscribeMerchantPayments
 } from '../services/paymentEventsBus.js';
+import { sendJsonWithEtag } from '../security/edgeCache.js';
 
 export const cashierPublicApiRouter = Router();
 export const cashierPageRouter = Router();
@@ -31,12 +34,11 @@ cashierPublicApiRouter.get(
     if (!feed) {
       return fail(res, 404, 'CASHIER_LINK_REVOKED', 'Este enlace de Caja en Vivo fue revocado o ya no es válido.');
     }
-    res.setHeader('Cache-Control', 'no-store');
-    res.json(feed);
+    sendJsonWithEtag(req, res, feed, { isPrivate: true });
   }
 );
 
-// Kuota v3.9 · Stream SSE en tiempo real (< 100 ms, sin polling intensivo a Postgres)
+// Kuota v3.9 / v5.23 · Stream SSE en tiempo real con tope por instancia y jitter anti-tormenta
 cashierPublicApiRouter.get(
   '/:token/stream',
   rateLimit({ name: 'cashier-stream', windowMs: 60_000, max: 30 }),
@@ -46,13 +48,26 @@ cashierPublicApiRouter.get(
       return fail(res, 404, 'CASHIER_LINK_REVOKED', 'Este enlace de Caja en Vivo fue revocado o ya no es válido.');
     }
 
+    const releaseSse = acquireSseSlot();
+    if (!releaseSse) {
+      res.setHeader('Retry-After', '5');
+      return res.status(503).json({
+        error: {
+          code: 'SSE_CAPACITY_POLL_FALLBACK',
+          message: 'Alta concurrencia: usando feed condicional temporalmente.',
+          poll_interval_ms: 5000
+        }
+      });
+    }
+
+    const timing = jitteredSseTiming();
     res.status(200);
     res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
     res.setHeader('Cache-Control', 'no-cache, no-transform');
     res.setHeader('Connection', 'keep-alive');
     res.setHeader('X-Accel-Buffering', 'no');
     res.flushHeaders?.();
-    if (!res.writableEnded) res.write('retry: 2000\n\n');
+    if (!res.writableEnded) res.write(`retry: ${timing.retryMs}\n\n`);
 
     const writeEvent = (event: string, data: unknown) => {
       if (res.writableEnded) return;
@@ -77,7 +92,7 @@ cashierPublicApiRouter.get(
       ? setTimeout(() => {
           if (!res.writableEnded) res.write(': reconnect\n\n');
           cleanup();
-        }, 48_000)
+        }, timing.recycleMs)
       : null;
     serverlessRecycle?.unref?.();
 
@@ -85,6 +100,7 @@ cashierPublicApiRouter.get(
     function cleanup() {
       if (closed) return;
       closed = true;
+      releaseSse?.();
       clearInterval(heartbeat);
       if (serverlessRecycle) clearTimeout(serverlessRecycle);
       unsubPay();

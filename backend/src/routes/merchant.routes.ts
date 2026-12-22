@@ -18,11 +18,14 @@ import { limaDate, limaDayStart, parseTime, sqlTime } from '../security/time.js'
 import { getNotificationState, markSeen, parsePreferences, savePreferences, unreadCount } from './notifications.js';
 import { merchantV2Router } from './merchantV2.routes.js';
 import {
+  acquireSseSlot,
   emitMerchantSync,
   getMerchantSyncState,
+  jitteredSseTiming,
   onStreamShutdown,
   subscribeMerchantSync
 } from '../services/paymentEventsBus.js';
+import { sendJsonWithEtag } from '../security/edgeCache.js';
 
 export const merchantRouter = Router();
 
@@ -475,13 +478,27 @@ merchantRouter.get(
     const merchantId = String(merchant.id);
     const initial = getMerchantSyncState(merchantId);
 
+    const releaseSse = acquireSseSlot();
+    if (!releaseSse) {
+      res.setHeader('Retry-After', '5');
+      return res.status(503).json({
+        error: {
+          code: 'SSE_CAPACITY_POLL_FALLBACK',
+          message: 'Usa sincronización ligera condicional (/sync/state) temporalmente.',
+          poll_interval_ms: 5000,
+          version: initial.version
+        }
+      });
+    }
+
+    const timing = jitteredSseTiming();
     res.status(200);
     res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
     res.setHeader('Cache-Control', 'no-cache, no-transform');
     res.setHeader('Connection', 'keep-alive');
     res.setHeader('X-Accel-Buffering', 'no');
     res.flushHeaders?.();
-    if (!res.writableEnded) res.write('retry: 2000\n\n');
+    if (!res.writableEnded) res.write(`retry: ${timing.retryMs}\n\n`);
 
     const writeEvent = (event: string, data: unknown) => {
       if (res.writableEnded) return;
@@ -503,12 +520,12 @@ merchantRouter.get(
       if (!res.writableEnded) res.write(': ping\n\n');
     }, 25_000);
     heartbeat.unref?.();
-    // En Vercel serverless cerramos suavemente a los 48s (< maxDuration 60s) para reconexión sin 504.
+    // En Vercel serverless cerramos suavemente con jitter (42–52 s < maxDuration 60 s) para evitar tormentas de reconexión.
     const serverlessRecycle = process.env.VERCEL
       ? setTimeout(() => {
           if (!res.writableEnded) res.write(': reconnect\n\n');
           cleanup();
-        }, 48_000)
+        }, timing.recycleMs)
       : null;
     serverlessRecycle?.unref?.();
 
@@ -516,6 +533,7 @@ merchantRouter.get(
     function cleanup() {
       if (closed) return;
       closed = true;
+      releaseSse?.();
       clearInterval(heartbeat);
       if (serverlessRecycle) clearTimeout(serverlessRecycle);
       unsubSync();
@@ -527,6 +545,13 @@ merchantRouter.get(
     req.on('aborted', cleanup);
   }
 );
+
+// Kuota v5.23 · Polling condicional ligero (ETag / 304 Not Modified) como respaldo escalable para 10,000+ clientes.
+merchantRouter.get('/sync/state', async (req, res) => {
+  const merchant = (await getMerchantProfile(req)) as Record<string, any>;
+  const state = getMerchantSyncState(String(merchant.id));
+  sendJsonWithEtag(req, res, { merchant_id: String(merchant.id), ...state }, { isPrivate: true });
+});
 
 // PRD 06 / v2 V1: Ventas de mi negocio (soporta period=today|week|month y desglose por canal/estado)
 merchantRouter.get('/sales/summary', async (req, res) => {

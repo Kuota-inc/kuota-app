@@ -38,11 +38,11 @@ import { httpCompression } from './security/compression.js';
 import { requestTracing } from './security/observability.js';
 import { serverErrorTracker } from './services/errorMonitor.service.js';
 import { captureBackendException } from './services/sentryClient.js';
-import { getRealtimeBusStatus } from './services/paymentEventsBus.js';
+import { getRealtimeBusStatus, getSseStats } from './services/paymentEventsBus.js';
 import { getMediaStorageProvider } from './services/mediaStorage.service.js';
 import { getOutboxMetrics } from './services/resilience.service.js';
 import { isFcmConfigured } from './services/pushNotification.service.js';
-import { redisPing } from './integrations/upstashRedis.js';
+import { redisPing, upstashRedisEnabled } from './integrations/upstashRedis.js';
 import { getAssetLinksCertFingerprints } from './integrations/playIntegrity.js';
 import { KUOTA_API_VERSION, KUOTA_LATEST_APP_VERSION_CODE } from './version.js';
 
@@ -236,6 +236,12 @@ export async function createApp() {
         whatsapp_cloud_api: { status: metaWaConfigured ? 'ok' : 'direct_link' },
         media_storage: { provider: getMediaStorageProvider() },
         realtime_bus: getRealtimeBusStatus(),
+        concurrency_10k: {
+          audit_group_commit: true,
+          session_redis_cache: upstashRedisEnabled(),
+          edge_catalog_cache: true,
+          sse: getSseStats()
+        },
         outbox_queue: outbox,
         mcp: {
           protocol: '2025-06-18',

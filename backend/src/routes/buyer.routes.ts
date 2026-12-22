@@ -14,6 +14,7 @@ import { createStoreOrderAndReconcile, requestOrigin } from './store.routes.js';
 import { parseAvatar } from './merchant.routes.js';
 import { createSignedAp2Mandate } from '../services/ap2Mandate.service.js';
 import { avatarUrl } from '../security/links.js';
+import { mapWithConcurrency, sendJsonWithEtag, withRedisJsonCache } from '../security/edgeCache.js';
 import {
   buildPay360Instructions,
   createAgenticOrder,
@@ -1109,7 +1110,7 @@ buyerRouter.put('/budget', buyerLimiter, async (req, res) => {
   res.json(await getBuyerBudgetSummary(buyer.id));
 });
 
-// Kuota v5.9 · Red de Comercios Kuota Commerce visible en la App del Comprador
+// Kuota v5.9 / v5.23 · Red de Comercios Kuota Commerce (concurrencia acotada anti-N+1 + caché Edge/Redis 30s + ETag 304)
 buyerRouter.get('/network/stores', async (req, res) => {
   const origin = requestOrigin(req);
   const q = typeof req.query.q === 'string' ? req.query.q.trim().toLowerCase() : '';
@@ -1117,192 +1118,213 @@ buyerRouter.get('/network/stores', async (req, res) => {
   const district = typeof req.query.district === 'string' ? req.query.district.trim().toLowerCase() : '';
   const onlyPay360 = req.query.only_pay360 === '1' || req.query.only_pay360 === 'true';
 
-  const rows = (await db
-    .prepare(
-      `SELECT ms.merchant_id, ms.slug, ms.title, ms.tagline, ms.logo_url, ms.theme_color,
-              ms.schedule_text, ms.agents_mode, ms.agent_max_order_cents,
-              mp.category, mp.zone, mp.district, mp.ruc_verified, mp.pay360_business_id
-       FROM merchant_stores ms
-       JOIN merchant_profiles mp ON mp.id = ms.merchant_id
-       WHERE (ms.status = 'LIVE' OR (ms.active = TRUE AND ms.status <> 'PAUSED'))
-         AND COALESCE(ms.agents_mode, CASE WHEN ms.accept_ai_agents THEN 'ALL' ELSE 'NONE' END) IN ('ALL', 'KUOTA_ONLY')
-       ORDER BY mp.ruc_verified DESC, ms.updated_at DESC
-       LIMIT 80`
-    )
-    .all()) as Array<Record<string, any>>;
+  const cacheKey = `kuota:pub:net:${sha256Hex(`${origin}|${q}|${category}|${district}|${onlyPay360}`).slice(0, 16)}`;
+  const { data: payload } = await withRedisJsonCache(cacheKey, 30, async () => {
+    const rows = (await db
+      .prepare(
+        `SELECT ms.merchant_id, ms.slug, ms.title, ms.tagline, ms.logo_url, ms.theme_color,
+                ms.schedule_text, ms.agents_mode, ms.agent_max_order_cents,
+                mp.category, mp.zone, mp.district, mp.ruc_verified, mp.pay360_business_id
+         FROM merchant_stores ms
+         JOIN merchant_profiles mp ON mp.id = ms.merchant_id
+         WHERE (ms.status = 'LIVE' OR (ms.active = TRUE AND ms.status <> 'PAUSED'))
+           AND COALESCE(ms.agents_mode, CASE WHEN ms.accept_ai_agents THEN 'ALL' ELSE 'NONE' END) IN ('ALL', 'KUOTA_ONLY')
+         ORDER BY mp.ruc_verified DESC, ms.updated_at DESC
+         LIMIT 80`
+      )
+      .all()) as Array<Record<string, any>>;
 
-  const categoriesSet = new Set<string>();
-  const districtsSet = new Set<string>();
-  for (const r of rows) {
-    if (r.category) categoriesSet.add(String(r.category));
-    if (r.district) districtsSet.add(String(r.district));
-    else if (r.zone) districtsSet.add(String(r.zone));
-  }
-
-  const preFiltered = rows.filter((r) => {
-    if (onlyPay360 && r.ruc_verified !== true) return false;
-    if (category && !String(r.category || '').toLowerCase().includes(category)) return false;
-    if (district && !`${r.zone || ''} ${r.district || ''}`.toLowerCase().includes(district)) return false;
-    return true;
-  });
-
-  const qTokens = q ? q.split(/\s+/).filter(Boolean) : [];
-  const enriched = [];
-  for (const st of preFiltered.slice(0, 50)) {
-    const catalog = await getEnrichedStoreCatalog(String(st.merchant_id), { onlyVisible: true, forAgent: true });
-    const inStock = catalog.filter((p) => p.available_stock === null || p.available_stock > 0);
-
-    let matchedProducts = inStock;
-    if (qTokens.length > 0) {
-      const storeHay = `${st.title || ''} ${st.tagline || ''} ${st.category || ''} ${st.zone || ''} ${st.district || ''}`.toLowerCase();
-      const storeMatches = qTokens.every((tok) => storeHay.includes(tok));
-      const prodMatches = inStock.filter((p) => {
-        const pHay = `${p.name} ${p.description || ''} ${p.category || ''} ${(p.tags || []).join(' ')}`.toLowerCase();
-        return qTokens.every((tok) => pHay.includes(tok));
-      });
-      if (!storeMatches && prodMatches.length === 0) continue;
-      if (prodMatches.length > 0) {
-        const matchedIds = new Set(prodMatches.map((p) => p.product_id));
-        matchedProducts = [...prodMatches, ...inStock.filter((p) => !matchedIds.has(p.product_id))];
-      }
+    const categoriesSet = new Set<string>();
+    const districtsSet = new Set<string>();
+    for (const r of rows) {
+      if (r.category) categoriesSet.add(String(r.category));
+      if (r.district) districtsSet.add(String(r.district));
+      else if (r.zone) districtsSet.add(String(r.zone));
     }
 
-    const methods = (await ensureDefaultDeliveryMethods(String(st.merchant_id))).filter((m) => m.active);
-    const minPriceCents = inStock.length ? Math.min(...inStock.map((p) => p.price_cents)) : null;
-    enriched.push({
-      merchant_id: String(st.merchant_id),
-      slug: String(st.slug),
-      title: String(st.title),
-      tagline: st.tagline ? String(st.tagline) : '',
-      logo_url: st.logo_url ? String(st.logo_url) : null,
-      theme_color: st.theme_color ? String(st.theme_color) : '#1A3BB0',
-      category: st.category ? String(st.category) : 'General',
-      zone: st.zone ? String(st.zone) : null,
-      district: st.district ? String(st.district) : null,
-      schedule_text: st.schedule_text ? String(st.schedule_text) : null,
-      ruc_verified: Boolean(st.ruc_verified),
-      pay360_ready: Boolean(st.ruc_verified),
-      is_demo: String(st.slug || '').toLowerCase().startsWith('demo-') || /\bdemo\b/i.test(String(st.title || '')),
-      agents_mode: String(st.agents_mode || 'ALL'),
-      agent_max_order_cents: Number(st.agent_max_order_cents || 200000),
-      product_count: inStock.length,
-      min_price_cents: minPriceCents,
-      delivery_types: methods.map((m) => ({
-        type: m.type,
-        label: m.label,
-        fee_cents: m.fee_cents,
-        eta_text: m.eta_text
-      })),
-      featured_products: matchedProducts.slice(0, 6).map((p) => ({
-        product_id: p.product_id,
-        name: p.name,
-        price_cents: p.price_cents,
-        photo_url: p.photos[0] ?? null,
-        description: p.description ?? '',
-        available_stock: p.available_stock,
-        category: p.category
-      })),
-      storefront_url: `${origin}/t/${st.slug}`,
-      ucp_url: `${origin}/api/v1/ucp/stores/${st.slug}`
+    const preFiltered = rows.filter((r) => {
+      if (onlyPay360 && r.ruc_verified !== true) return false;
+      if (category && !String(r.category || '').toLowerCase().includes(category)) return false;
+      if (district && !`${r.zone || ''} ${r.district || ''}`.toLowerCase().includes(district)) return false;
+      return true;
     });
-    if (enriched.length >= 40) break;
-  }
 
-  enriched.sort((a, b) => {
-    if (Boolean(a.is_demo) !== Boolean(b.is_demo)) return a.is_demo ? 1 : -1;
-    if (Boolean(a.ruc_verified) !== Boolean(b.ruc_verified)) return a.ruc_verified ? -1 : 1;
-    return 0;
+    const qTokens = q ? q.split(/\s+/).filter(Boolean) : [];
+    const hydrated = await mapWithConcurrency(preFiltered.slice(0, 50), 8, async (st) => {
+      const [catalog, allMethods] = await Promise.all([
+        getEnrichedStoreCatalog(String(st.merchant_id), { onlyVisible: true, forAgent: true }),
+        ensureDefaultDeliveryMethods(String(st.merchant_id))
+      ]);
+      const inStock = catalog.filter((p) => p.available_stock === null || p.available_stock > 0);
+
+      let matchedProducts = inStock;
+      if (qTokens.length > 0) {
+        const storeHay = `${st.title || ''} ${st.tagline || ''} ${st.category || ''} ${st.zone || ''} ${st.district || ''}`.toLowerCase();
+        const storeMatches = qTokens.every((tok) => storeHay.includes(tok));
+        const prodMatches = inStock.filter((p) => {
+          const pHay = `${p.name} ${p.description || ''} ${p.category || ''} ${(p.tags || []).join(' ')}`.toLowerCase();
+          return qTokens.every((tok) => pHay.includes(tok));
+        });
+        if (!storeMatches && prodMatches.length === 0) return null;
+        if (prodMatches.length > 0) {
+          const matchedIds = new Set(prodMatches.map((p) => p.product_id));
+          matchedProducts = [...prodMatches, ...inStock.filter((p) => !matchedIds.has(p.product_id))];
+        }
+      }
+
+      const methods = allMethods.filter((m) => m.active);
+      const minPriceCents = inStock.length ? Math.min(...inStock.map((p) => p.price_cents)) : null;
+      return {
+        merchant_id: String(st.merchant_id),
+        slug: String(st.slug),
+        title: String(st.title),
+        tagline: st.tagline ? String(st.tagline) : '',
+        logo_url: st.logo_url ? String(st.logo_url) : null,
+        theme_color: st.theme_color ? String(st.theme_color) : '#1A3BB0',
+        category: st.category ? String(st.category) : 'General',
+        zone: st.zone ? String(st.zone) : null,
+        district: st.district ? String(st.district) : null,
+        schedule_text: st.schedule_text ? String(st.schedule_text) : null,
+        ruc_verified: Boolean(st.ruc_verified),
+        pay360_ready: Boolean(st.ruc_verified),
+        is_demo: String(st.slug || '').toLowerCase().startsWith('demo-') || /\bdemo\b/i.test(String(st.title || '')),
+        agents_mode: String(st.agents_mode || 'ALL'),
+        agent_max_order_cents: Number(st.agent_max_order_cents || 200000),
+        product_count: inStock.length,
+        min_price_cents: minPriceCents,
+        delivery_types: methods.map((m) => ({
+          type: m.type,
+          label: m.label,
+          fee_cents: m.fee_cents,
+          eta_text: m.eta_text
+        })),
+        featured_products: matchedProducts.slice(0, 6).map((p) => ({
+          product_id: p.product_id,
+          name: p.name,
+          price_cents: p.price_cents,
+          photo_url: p.photos[0] ?? null,
+          description: p.description ?? '',
+          available_stock: p.available_stock,
+          category: p.category
+        })),
+        storefront_url: `${origin}/t/${st.slug}`,
+        ucp_url: `${origin}/api/v1/ucp/stores/${st.slug}`
+      };
+    });
+
+    const enriched = hydrated
+      .filter((x): x is NonNullable<typeof x> => x !== null)
+      .slice(0, 40)
+      .sort((a, b) => {
+        if (Boolean(a.is_demo) !== Boolean(b.is_demo)) return a.is_demo ? 1 : -1;
+        if (Boolean(a.ruc_verified) !== Boolean(b.ruc_verified)) return a.ruc_verified ? -1 : 1;
+        return 0;
+      });
+
+    return {
+      payment_rail: 'PAY360_COUPON',
+      total: enriched.length,
+      categories: Array.from(categoriesSet).sort(),
+      districts: Array.from(districtsSet).sort(),
+      stores: enriched
+    };
   });
 
-  res.json({
-    payment_rail: 'PAY360_COUPON',
-    total: enriched.length,
-    categories: Array.from(categoriesSet).sort(),
-    districts: Array.from(districtsSet).sort(),
-    stores: enriched
-  });
+  sendJsonWithEtag(req, res, payload, { maxAgeSec: 15, sMaxAgeSec: 30, swrSec: 120 });
 });
 
-// Kuota v5.16 · Catálogo completo in-app de un comercio de la Red Kuota Commerce (para explorar y armar pedido sin salir de la app)
+// Kuota v5.16 / v5.23 · Catálogo completo in-app de un comercio (caché Edge/Redis 30s + ETag 304)
 buyerRouter.get('/network/stores/:slug', async (req, res) => {
   const origin = requestOrigin(req);
   const slug = String(req.params.slug || '').trim().toLowerCase();
   if (!slug) return fail(res, 404, 'STORE_NOT_FOUND', 'Comercio no encontrado.');
 
-  const st = (await db
-    .prepare(
-      `SELECT ms.merchant_id, ms.slug, ms.title, ms.tagline, ms.logo_url, ms.theme_color,
-              ms.schedule_text, ms.return_policy_text, ms.return_window_days,
-              ms.agents_mode, ms.agent_max_order_cents,
-              mp.category, mp.zone, mp.district, mp.ruc_verified
-       FROM merchant_stores ms
-       JOIN merchant_profiles mp ON mp.id = ms.merchant_id
-       WHERE lower(ms.slug) = ?
-         AND (ms.status = 'LIVE' OR (ms.active = TRUE AND ms.status <> 'PAUSED'))
-       LIMIT 1`
-    )
-    .get(slug)) as Record<string, any> | undefined;
+  const { data: payload } = await withRedisJsonCache(
+    `kuota:pub:netstore:${slug}:${sha256Hex(origin).slice(0, 8)}`,
+    30,
+    async () => {
+      const st = (await db
+        .prepare(
+          `SELECT ms.merchant_id, ms.slug, ms.title, ms.tagline, ms.logo_url, ms.theme_color,
+                  ms.schedule_text, ms.return_policy_text, ms.return_window_days,
+                  ms.agents_mode, ms.agent_max_order_cents,
+                  mp.category, mp.zone, mp.district, mp.ruc_verified
+           FROM merchant_stores ms
+           JOIN merchant_profiles mp ON mp.id = ms.merchant_id
+           WHERE lower(ms.slug) = ?
+             AND (ms.status = 'LIVE' OR (ms.active = TRUE AND ms.status <> 'PAUSED'))
+           LIMIT 1`
+        )
+        .get(slug)) as Record<string, any> | undefined;
 
-  if (!st) return fail(res, 404, 'STORE_NOT_FOUND', 'Este comercio no está disponible en este momento.');
+      if (!st) return null;
 
-  const catalog = await getEnrichedStoreCatalog(String(st.merchant_id), { onlyVisible: true, forAgent: true });
-  const inStock = catalog.filter((p) => p.available_stock === null || p.available_stock > 0);
-  const methods = (await ensureDefaultDeliveryMethods(String(st.merchant_id))).filter((m) => m.active);
-  const prodCategories = Array.from(new Set(inStock.map((p) => p.category).filter(Boolean)));
-  const minPriceCents = inStock.length ? Math.min(...inStock.map((p) => p.price_cents)) : null;
+      const [catalog, allMethods] = await Promise.all([
+        getEnrichedStoreCatalog(String(st.merchant_id), { onlyVisible: true, forAgent: true }),
+        ensureDefaultDeliveryMethods(String(st.merchant_id))
+      ]);
+      const inStock = catalog.filter((p) => p.available_stock === null || p.available_stock > 0);
+      const methods = allMethods.filter((m) => m.active);
+      const prodCategories = Array.from(new Set(inStock.map((p) => p.category).filter(Boolean)));
+      const minPriceCents = inStock.length ? Math.min(...inStock.map((p) => p.price_cents)) : null;
 
-  res.json({
-    store: {
-      merchant_id: String(st.merchant_id),
-      slug: String(st.slug),
-      title: String(st.title),
-      tagline: st.tagline ? String(st.tagline) : '',
-      logo_url: st.logo_url ? String(st.logo_url) : null,
-      theme_color: st.theme_color ? String(st.theme_color) : '#1A3BB0',
-      category: st.category ? String(st.category) : 'General',
-      zone: st.zone ? String(st.zone) : null,
-      district: st.district ? String(st.district) : null,
-      schedule_text: st.schedule_text ? String(st.schedule_text) : null,
-      return_policy_text: st.return_policy_text ? String(st.return_policy_text) : null,
-      return_window_days: Number(st.return_window_days || 7),
-      ruc_verified: Boolean(st.ruc_verified),
-      pay360_ready: Boolean(st.ruc_verified),
-      is_demo: String(st.slug || '').toLowerCase().startsWith('demo-') || /\bdemo\b/i.test(String(st.title || '')),
-      agents_mode: String(st.agents_mode || 'ALL'),
-      agent_max_order_cents: Number(st.agent_max_order_cents || 200000),
-      product_count: inStock.length,
-      min_price_cents: minPriceCents,
-      delivery_types: methods.map((m) => ({
-        type: m.type,
-        label: m.label,
-        fee_cents: m.fee_cents,
-        eta_text: m.eta_text
-      })),
-      featured_products: inStock.slice(0, 6).map((p) => ({
-        product_id: p.product_id,
-        name: p.name,
-        price_cents: p.price_cents,
-        photo_url: p.photos[0] ?? null,
-        available_stock: p.available_stock,
-        category: p.category
-      })),
-      storefront_url: `${origin}/t/${st.slug}`,
-      ucp_url: `${origin}/api/v1/ucp/stores/${st.slug}`
-    },
-    categories: prodCategories,
-    products: inStock.map((p) => ({
-      product_id: p.product_id,
-      name: p.name,
-      price_cents: p.price_cents,
-      compare_at_price_cents: p.compare_at_price_cents ?? null,
-      description: p.description || '',
-      category: p.category || 'General',
-      photo_url: p.photos[0] ?? null,
-      photos: p.photos || [],
-      available_stock: p.available_stock,
-      tags: p.tags || []
-    }))
-  });
+      return {
+        store: {
+          merchant_id: String(st.merchant_id),
+          slug: String(st.slug),
+          title: String(st.title),
+          tagline: st.tagline ? String(st.tagline) : '',
+          logo_url: st.logo_url ? String(st.logo_url) : null,
+          theme_color: st.theme_color ? String(st.theme_color) : '#1A3BB0',
+          category: st.category ? String(st.category) : 'General',
+          zone: st.zone ? String(st.zone) : null,
+          district: st.district ? String(st.district) : null,
+          schedule_text: st.schedule_text ? String(st.schedule_text) : null,
+          return_policy_text: st.return_policy_text ? String(st.return_policy_text) : null,
+          return_window_days: Number(st.return_window_days || 7),
+          ruc_verified: Boolean(st.ruc_verified),
+          pay360_ready: Boolean(st.ruc_verified),
+          is_demo: String(st.slug || '').toLowerCase().startsWith('demo-') || /\bdemo\b/i.test(String(st.title || '')),
+          agents_mode: String(st.agents_mode || 'ALL'),
+          agent_max_order_cents: Number(st.agent_max_order_cents || 200000),
+          product_count: inStock.length,
+          min_price_cents: minPriceCents,
+          delivery_types: methods.map((m) => ({
+            type: m.type,
+            label: m.label,
+            fee_cents: m.fee_cents,
+            eta_text: m.eta_text
+          })),
+          featured_products: inStock.slice(0, 6).map((p) => ({
+            product_id: p.product_id,
+            name: p.name,
+            price_cents: p.price_cents,
+            photo_url: p.photos[0] ?? null,
+            available_stock: p.available_stock,
+            category: p.category
+          })),
+          storefront_url: `${origin}/t/${st.slug}`,
+          ucp_url: `${origin}/api/v1/ucp/stores/${st.slug}`
+        },
+        categories: prodCategories,
+        products: inStock.map((p) => ({
+          product_id: p.product_id,
+          name: p.name,
+          price_cents: p.price_cents,
+          compare_at_price_cents: p.compare_at_price_cents ?? null,
+          description: p.description || '',
+          category: p.category || 'General',
+          photo_url: p.photos[0] ?? null,
+          photos: p.photos || [],
+          available_stock: p.available_stock,
+          tags: p.tags || []
+        }))
+      };
+    }
+  );
+
+  if (!payload) return fail(res, 404, 'STORE_NOT_FOUND', 'Este comercio no está disponible en este momento.');
+  sendJsonWithEtag(req, res, payload, { maxAgeSec: 15, sMaxAgeSec: 30, swrSec: 120 });
 });
 
 // B2 · Historial de chat + propuestas recientes con el Agente de compras

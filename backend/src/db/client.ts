@@ -340,6 +340,13 @@ export class Db {
     await this.executor().exec(sql);
   }
 
+  /** Devuelve true si ya existe una transacción activa en este AsyncLocalStorage para este driver. */
+  inTransaction(): boolean {
+    if (!this.driver) return false;
+    const store = txStore.getStore();
+    return Boolean(store && store.driver === this.driver);
+  }
+
   /** Ejecuta `fn` en una transacción; anidada, se une a la que está en curso. */
   async tx<T>(fn: () => Promise<T>): Promise<T> {
     const driver = this.need();

@@ -17,6 +17,7 @@ import { emitElectronicBoleta } from '../integrations/sunatBilling.js';
 import { creditCashbackForPosSale } from '../services/cashback.service.js';
 import { cleanupOrphanProductMedia } from '../services/mediaStorage.service.js';
 import { emitMerchantSync, type MerchantSyncSource } from '../services/paymentEventsBus.js';
+import { sendJsonWithEtag, withRedisJsonCache } from '../security/edgeCache.js';
 import { saveValidatedProductMedia } from './agent/merchantTools.js';
 import { scanProductWithAi, upsertGlobalGtinKnowledge } from '../services/aiProductScanner.service.js';
 import { reindexMerchantCatalogEmbeddings, upsertProductEmbedding } from '../services/semanticSearch.service.js';
@@ -1698,89 +1699,104 @@ storeRouter.post('/me/orders/:id/refunds/:refundId/resolve', async (req, res) =>
 // ── Rutas públicas & Protocolo Agentic Commerce ───────────────────────────────
 
 storeRouter.get('/public/directory', async (req, res) => {
-  const rows = (await db
-    .prepare(
-      `SELECT ms.slug, ms.title, ms.tagline, ms.theme_color, ms.accept_ai_agents,
-              mp.business_name, mp.category, mp.zone, mp.district,
-              (SELECT count(*) FROM products p WHERE p.merchant_id = ms.merchant_id AND p.deleted_at IS NULL) AS product_count
-       FROM merchant_stores ms
-       JOIN merchant_profiles mp ON mp.id = ms.merchant_id
-       WHERE ms.active = TRUE
-       ORDER BY ms.updated_at DESC LIMIT 40`
-    )
-    .all()) as Array<Record<string, any>>;
-
   const origin = requestOrigin(req);
-  res.json({
-    stores: rows.map((r) => ({
-      ...r,
-      product_count: Number(r.product_count || 0),
-      storefront_url: `${origin}/tienda/${r.slug}`,
-      agent_manifest_url: `${origin}/api/v1/store/public/${r.slug}/agent-manifest.json`
-    }))
+  const { data } = await withRedisJsonCache(`kuota:pub:dir:${sha256Hex(origin).slice(0, 10)}`, 30, async () => {
+    const rows = (await db
+      .prepare(
+        `SELECT ms.slug, ms.title, ms.tagline, ms.theme_color, ms.accept_ai_agents,
+                mp.business_name, mp.category, mp.zone, mp.district,
+                (SELECT count(*) FROM products p WHERE p.merchant_id = ms.merchant_id AND p.deleted_at IS NULL) AS product_count
+         FROM merchant_stores ms
+         JOIN merchant_profiles mp ON mp.id = ms.merchant_id
+         WHERE ms.active = TRUE
+         ORDER BY ms.updated_at DESC LIMIT 40`
+      )
+      .all()) as Array<Record<string, any>>;
+
+    return {
+      stores: rows.map((r) => ({
+        ...r,
+        product_count: Number(r.product_count || 0),
+        storefront_url: `${origin}/tienda/${r.slug}`,
+        agent_manifest_url: `${origin}/api/v1/store/public/${r.slug}/agent-manifest.json`
+      }))
+    };
   });
+
+  sendJsonWithEtag(req, res, data, { maxAgeSec: 15, sMaxAgeSec: 30, swrSec: 120 });
 });
 
 storeRouter.get('/public/:slug', async (req, res) => {
   const slug = String(req.params.slug || '').toLowerCase().trim();
-  const row = (await db
-    .prepare(
-      `SELECT ms.*, mp.business_name, mp.category, mp.zone, mp.district, mp.ruc_verified
-       FROM merchant_stores ms
-       JOIN merchant_profiles mp ON mp.id = ms.merchant_id
-       WHERE ms.slug = ? AND ms.active = TRUE`
-    )
-    .get(slug)) as Record<string, any> | undefined;
-
-  if (!row) return fail(res, 404, 'STORE_NOT_FOUND', 'Esta tienda no existe o está pausada.');
-
-  const enriched = await getEnrichedStoreCatalog(String(row.merchant_id), { onlyVisible: true, forAgent: false });
-  const collections = await db
-    .prepare('SELECT id, slug, name, description, image_url FROM store_collections WHERE merchant_id = ? AND active = TRUE ORDER BY sort_order ASC, name ASC LIMIT 40')
-    .all(row.merchant_id);
-
   const origin = requestOrigin(req);
-  res.json({
-    store: {
-      slug: row.slug,
-      title: row.title,
-      tagline: row.tagline,
-      hero_title: row.hero_title ?? null,
-      hero_subtitle: row.hero_subtitle ?? null,
-      banner_url: row.banner_url ?? null,
-      announcement_bar: row.announcement_bar ?? null,
-      announcement_enabled: Boolean(row.announcement_enabled),
-      whatsapp_phone: row.whatsapp_phone,
-      logo_url: row.logo_url ?? null,
-      theme_color: row.theme_color,
-      accent_color: row.accent_color ?? '#10b981',
-      bg_color: row.bg_color ?? '#f5f7ff',
-      font_family: row.font_family ?? 'PLUS_JAKARTA',
-      layout_style: row.layout_style ?? 'GRID',
-      button_radius: row.button_radius ?? 'MD',
-      footer_text: row.footer_text ?? null,
-      instagram_url: row.instagram_url ?? null,
-      tiktok_url: row.tiktok_url ?? null,
-      facebook_url: row.facebook_url ?? null,
-      seo_title: row.seo_title ?? null,
-      seo_description: row.seo_description ?? null,
-      custom_sections: parseCustomSections(row.custom_sections_json),
-      accept_ai_agents: Boolean(row.accept_ai_agents),
-      business_name: row.business_name,
-      category: row.category,
-      zone: row.zone,
-      district: row.district,
-      ruc_verified: Boolean(row.ruc_verified)
-    },
-    currency: 'PEN',
-    payment_methods: ['KUOTA_PAYMENTS', 'KUOTA_BALANCE', 'YAPE_PLIN'],
-    products: enriched,
-    catalog: enriched,
-    collections,
-    storefront_url: `${origin}/t/${row.slug}`,
-    legacy_storefront_url: `${origin}/tienda/${row.slug}`,
-    agent_manifest_url: `${origin}/api/v1/store/public/${row.slug}/agent-manifest.json`
-  });
+  const { data: payload } = await withRedisJsonCache(
+    `kuota:pub:store:${slug}:${sha256Hex(origin).slice(0, 8)}`,
+    30,
+    async () => {
+      const row = (await db
+        .prepare(
+          `SELECT ms.*, mp.business_name, mp.category, mp.zone, mp.district, mp.ruc_verified
+           FROM merchant_stores ms
+           JOIN merchant_profiles mp ON mp.id = ms.merchant_id
+           WHERE ms.slug = ? AND ms.active = TRUE`
+        )
+        .get(slug)) as Record<string, any> | undefined;
+
+      if (!row) return null;
+
+      const [enriched, collections] = await Promise.all([
+        getEnrichedStoreCatalog(String(row.merchant_id), { onlyVisible: true, forAgent: false }),
+        db
+          .prepare('SELECT id, slug, name, description, image_url FROM store_collections WHERE merchant_id = ? AND active = TRUE ORDER BY sort_order ASC, name ASC LIMIT 40')
+          .all(row.merchant_id)
+      ]);
+
+      return {
+        store: {
+          slug: row.slug,
+          title: row.title,
+          tagline: row.tagline,
+          hero_title: row.hero_title ?? null,
+          hero_subtitle: row.hero_subtitle ?? null,
+          banner_url: row.banner_url ?? null,
+          announcement_bar: row.announcement_bar ?? null,
+          announcement_enabled: Boolean(row.announcement_enabled),
+          whatsapp_phone: row.whatsapp_phone,
+          logo_url: row.logo_url ?? null,
+          theme_color: row.theme_color,
+          accent_color: row.accent_color ?? '#10b981',
+          bg_color: row.bg_color ?? '#f5f7ff',
+          font_family: row.font_family ?? 'PLUS_JAKARTA',
+          layout_style: row.layout_style ?? 'GRID',
+          button_radius: row.button_radius ?? 'MD',
+          footer_text: row.footer_text ?? null,
+          instagram_url: row.instagram_url ?? null,
+          tiktok_url: row.tiktok_url ?? null,
+          facebook_url: row.facebook_url ?? null,
+          seo_title: row.seo_title ?? null,
+          seo_description: row.seo_description ?? null,
+          custom_sections: parseCustomSections(row.custom_sections_json),
+          accept_ai_agents: Boolean(row.accept_ai_agents),
+          business_name: row.business_name,
+          category: row.category,
+          zone: row.zone,
+          district: row.district,
+          ruc_verified: Boolean(row.ruc_verified)
+        },
+        currency: 'PEN',
+        payment_methods: ['KUOTA_PAYMENTS', 'KUOTA_BALANCE', 'YAPE_PLIN'],
+        products: enriched,
+        catalog: enriched,
+        collections,
+        storefront_url: `${origin}/t/${row.slug}`,
+        legacy_storefront_url: `${origin}/tienda/${row.slug}`,
+        agent_manifest_url: `${origin}/api/v1/store/public/${row.slug}/agent-manifest.json`
+      };
+    }
+  );
+
+  if (!payload) return fail(res, 404, 'STORE_NOT_FOUND', 'Esta tienda no existe o está pausada.');
+  sendJsonWithEtag(req, res, payload, { maxAgeSec: 15, sMaxAgeSec: 30, swrSec: 120 });
 });
 
 storeRouter.get('/public/:slug/agent-manifest.json', async (req, res) => {

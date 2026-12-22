@@ -84,6 +84,53 @@ export async function redisRateLimitIncrement(
   return { count, ttlMs: Math.max(1000, ttlMs) };
 }
 
+/** Lee un valor JSON desde Upstash Redis (fail-safe: devuelve null si no existe o hay error de red). */
+export async function redisGetJson<T = unknown>(key: string, timeoutMs = 1200): Promise<T | null> {
+  const raw = await upstashCommand<string | null>(['GET', key], timeoutMs);
+  if (typeof raw !== 'string' || !raw) return null;
+  try {
+    return JSON.parse(raw) as T;
+  } catch {
+    return null;
+  }
+}
+
+/** Guarda un valor JSON con TTL en segundos en Upstash Redis (EX). */
+export async function redisSetJson(key: string, value: unknown, ttlSec: number, timeoutMs = 1200): Promise<boolean> {
+  const safeTtl = Math.max(1, Math.floor(ttlSec));
+  const res = await upstashCommand<string>(['SET', key, JSON.stringify(value), 'EX', safeTtl], timeoutMs);
+  return res === 'OK';
+}
+
+/** Elimina una o más claves en Upstash Redis. */
+export async function redisDel(...keys: string[]): Promise<boolean> {
+  const clean = keys.filter(Boolean);
+  if (clean.length === 0) return false;
+  const res = await upstashCommand<number>(['DEL', ...clean], 1200);
+  return typeof res === 'number';
+}
+
+/** Obtiene y/o incrementa un contador de versión/época para invalidación O(1) de sesiones/caché. */
+export async function redisGetString(key: string, timeoutMs = 1200): Promise<string | null> {
+  const raw = await upstashCommand<string | number | null>(['GET', key], timeoutMs);
+  return raw === null || raw === undefined ? null : String(raw);
+}
+
+export async function redisIncr(key: string, ttlSec?: number, timeoutMs = 1200): Promise<number | null> {
+  if (ttlSec && ttlSec > 0) {
+    const ok = await upstashPipeline(
+      [
+        ['INCR', key],
+        ['EXPIRE', key, Math.max(60, Math.floor(ttlSec))]
+      ],
+      timeoutMs
+    );
+    return ok ? 1 : null;
+  }
+  const res = await upstashCommand<number>(['INCR', key], timeoutMs);
+  return typeof res === 'number' ? res : null;
+}
+
 /** Publica un sobre de evento en un buffer circular por comercio en Upstash Redis (sin sockets persistentes). */
 export async function redisPublishRealtimeEvent(merchantId: string, rawEnvelope: string): Promise<boolean> {
   if (!merchantId || !rawEnvelope) return false;
