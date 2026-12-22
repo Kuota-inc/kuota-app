@@ -1,3 +1,6 @@
 /target
-/crates/kuota-web/dist/pkg
 Cargo.lock
+!crates/kuota-web/dist/
+!crates/kuota-web/dist/index.html
+!crates/kuota-web/dist/styles.css
+crates/kuota-web/dist/pkg/

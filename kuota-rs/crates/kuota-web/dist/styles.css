@@ -1,0 +1,310 @@
+/* ============================================================================
+   KUOTA DESIGN SYSTEM (100% fiel a docs/DESIGN.md)
+   Paleta oficial de 5 colores:
+     White #FFFEFF · Lavender #E6EDFD · Periwinkle #AFC5F6
+     Persian Blue #1A3BB0 · Prussian Blue #0B2545 (+ Text Secondary #4A5F7E)
+   Tipografía oficial: Plus Jakarta Sans (títulos, métricas, botones) + Inter
+   ============================================================================ */
+:root {
+  --white: #FFFEFF;
+  --lavender: #E6EDFD;
+  --periwinkle: #AFC5F6;
+  --persian: #1A3BB0;
+  --prussian: #0B2545;
+  --muted: #4A5F7E;
+  --ok-bg: #DCFCE7;
+  --ok-ink: #047857;
+  --warn-bg: #FEF3C7;
+  --warn-ink: #92400E;
+  --bad-bg: #FEE2E2;
+  --bad-ink: #B91C1C;
+  --font-display: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
+  --font-body: 'Inter', system-ui, -apple-system, sans-serif;
+}
+
+* { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+
+html, body {
+  margin: 0;
+  min-height: 100%;
+  background: var(--lavender);
+  color: var(--prussian);
+  font-family: var(--font-body);
+  -webkit-font-smoothing: antialiased;
+}
+
+h1, h2, h3, h4, button, .metric, .brand-name {
+  font-family: var(--font-display);
+}
+
+.boot-shell {
+  min-height: 100dvh;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+}
+.boot-card {
+  background: var(--white);
+  border: 1px solid var(--periwinkle);
+  border-radius: 28px;
+  padding: 28px 32px;
+  text-align: center;
+  box-shadow: 0 8px 24px rgba(11, 37, 69, 0.08);
+}
+.boot-spinner {
+  width: 34px;
+  height: 34px;
+  border: 3px solid var(--lavender);
+  border-top-color: var(--persian);
+  border-radius: 50%;
+  margin: 0 auto 14px;
+  animation: spin 0.75s linear infinite;
+}
+@keyframes spin { to { transform: rotate(360deg); } }
+.boot-title { margin: 0; font-family: var(--font-display); font-weight: 700; font-size: 17px; }
+.boot-sub { margin: 6px 0 0; font-size: 13px; color: var(--muted); }
+
+/* Layout Shell */
+.app-shell {
+  max-width: 1080px;
+  margin: 0 auto;
+  padding: 16px 16px 96px;
+}
+
+.topbar {
+  background: var(--white);
+  border: 1px solid rgba(175, 197, 246, 0.7);
+  border-radius: 999px;
+  padding: 10px 18px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  box-shadow: 0 2px 8px rgba(11, 37, 69, 0.05);
+  margin-bottom: 18px;
+}
+
+.brand-row { display: flex; align-items: center; gap: 10px; }
+.brand-dot {
+  width: 34px;
+  height: 34px;
+  border-radius: 12px;
+  background: var(--persian);
+  color: var(--white);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-weight: 800;
+  font-size: 17px;
+}
+.brand-name { font-size: 18px; font-weight: 800; letter-spacing: -0.02em; }
+.rust-pill {
+  background: var(--lavender);
+  color: var(--persian);
+  border: 1px solid var(--periwinkle);
+  border-radius: 999px;
+  padding: 4px 10px;
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.live-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  background: var(--lavender);
+  color: var(--prussian);
+  border-radius: 999px;
+  padding: 5px 12px;
+  font-size: 12px;
+  font-weight: 600;
+}
+.live-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #10B981;
+}
+
+/* Cards & Typography */
+.card {
+  background: var(--white);
+  border: 1px solid rgba(175, 197, 246, 0.65);
+  border-radius: 24px;
+  padding: 20px;
+  box-shadow: 0 2px 8px rgba(11, 37, 69, 0.05);
+}
+.card-hero {
+  background: var(--persian);
+  color: var(--white);
+  border-radius: 28px;
+  padding: 24px;
+  box-shadow: 0 8px 24px rgba(26, 59, 176, 0.2);
+}
+.card-soft {
+  background: #D6E3FC;
+  border: 1px solid var(--periwinkle);
+  border-radius: 20px;
+  padding: 16px;
+}
+.metric {
+  font-size: clamp(32px, 6vw, 46px);
+  font-weight: 700;
+  letter-spacing: -0.025em;
+  line-height: 1.08;
+  font-variant-numeric: tabular-nums;
+}
+.tnum { font-variant-numeric: tabular-nums; }
+.muted { color: var(--muted); font-size: 13.5px; line-height: 1.5; }
+.hero-muted { color: var(--periwinkle); font-size: 13px; }
+
+.grid-2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+.grid-3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+.stack { display: flex; flex-direction: column; gap: 16px; }
+.row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.row-between { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+
+@media (max-width: 780px) {
+  .grid-2, .grid-3 { grid-template-columns: 1fr; }
+}
+
+/* Pill Buttons (DESIGN.md 48px-56px touch targets) */
+.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  border-radius: 999px;
+  border: 1px solid transparent;
+  min-height: 48px;
+  padding: 0 20px;
+  font-size: 14.5px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 0.15s, transform 0.1s;
+  text-decoration: none;
+}
+.btn:active { transform: scale(0.98); }
+.btn:disabled { opacity: 0.55; cursor: not-allowed; }
+.btn-lg { min-height: 54px; width: 100%; font-size: 15.5px; }
+.btn-sm { min-height: 38px; padding: 0 14px; font-size: 12.5px; }
+.btn-primary { background: var(--persian); color: var(--white); }
+.btn-primary:hover { background: var(--prussian); }
+.btn-secondary { background: var(--lavender); color: var(--prussian); border-color: var(--periwinkle); }
+.btn-secondary:hover { background: #D6E3FC; }
+.btn-on-dark { background: var(--white); color: var(--persian); }
+.btn-danger { background: var(--bad-bg); color: var(--bad-ink); }
+.btn-ok { background: var(--ok-bg); color: var(--ok-ink); }
+
+/* Inputs */
+.field { display: flex; flex-direction: column; gap: 6px; }
+.field label { font-family: var(--font-display); font-size: 12.5px; font-weight: 600; color: var(--muted); }
+.input, .select, .textarea {
+  width: 100%;
+  min-height: 48px;
+  padding: 10px 14px;
+  border-radius: 16px;
+  border: 1.5px solid var(--periwinkle);
+  background: var(--white);
+  color: var(--prussian);
+  font-family: var(--font-body);
+  font-size: 14px;
+  outline: none;
+}
+.input:focus, .select:focus, .textarea:focus {
+  border-color: var(--persian);
+  box-shadow: 0 0 0 3px rgba(26, 59, 176, 0.14);
+}
+.textarea { min-height: 84px; resize: vertical; }
+
+/* Badges */
+.badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  font-weight: 700;
+}
+.b-ok { background: var(--ok-bg); color: var(--ok-ink); }
+.b-warn { background: var(--warn-bg); color: var(--warn-ink); }
+.b-bad { background: var(--bad-bg); color: var(--bad-ink); }
+.b-brand { background: var(--lavender); color: var(--persian); }
+
+/* Bottom / Section Tabs */
+.tabs {
+  display: flex;
+  gap: 8px;
+  overflow-x: auto;
+  padding-bottom: 4px;
+  margin-bottom: 16px;
+}
+.tab {
+  min-height: 42px;
+  padding: 0 16px;
+  border-radius: 999px;
+  border: 1px solid var(--periwinkle);
+  background: var(--white);
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.tab.active {
+  background: var(--persian);
+  border-color: var(--persian);
+  color: var(--white);
+}
+
+/* Lists */
+.list-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 14px 16px;
+  border-radius: 18px;
+  background: #F6F9FE;
+  border: 1px solid rgba(175, 197, 246, 0.55);
+}
+.kpi-sub {
+  background: rgba(255, 254, 255, 0.14);
+  border: 1px solid rgba(255, 254, 255, 0.22);
+  border-radius: 16px;
+  padding: 12px 14px;
+}
+.kpi-sub small { display: block; color: var(--periwinkle); font-size: 11.5px; }
+.kpi-sub strong { display: block; font-family: var(--font-display); font-size: 18px; margin-top: 3px; }
+
+.toast {
+  position: fixed;
+  bottom: 20px;
+  left: 50%;
+  transform: translateX(-50%);
+  background: var(--prussian);
+  color: var(--white);
+  padding: 12px 20px;
+  border-radius: 999px;
+  font-family: var(--font-display);
+  font-size: 13px;
+  font-weight: 600;
+  box-shadow: 0 8px 24px rgba(11, 37, 69, 0.25);
+  z-index: 90;
+  max-width: min(92vw, 480px);
+  text-align: center;
+}
+
+.code-box {
+  background: var(--lavender);
+  border: 1.5px solid var(--periwinkle);
+  border-radius: 18px;
+  padding: 14px 16px;
+  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+  font-size: 13px;
+  overflow-x: auto;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
