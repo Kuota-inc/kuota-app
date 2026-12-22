@@ -1,8 +1,8 @@
 {
-  "generado": "2026-12-22 03:08 UTC",
+  "generado": "2026-12-22 06:47 UTC",
   "version_app": "v5.9.0",
   "fecha_version": "2026-12-12",
-  "endpoints_en_codigo": 345,
+  "endpoints_en_codigo": 346,
   "endpoints_por_archivo": {
     "agentMetaSignup.routes.ts": 6,
     "agentProtocol.routes.ts": 20,
@@ -16,7 +16,7 @@
     "internal.routes.ts": 33,
     "legal.routes.ts": 13,
     "mcpOAuth.routes.ts": 17,
-    "merchant.routes.ts": 25,
+    "merchant.routes.ts": 26,
     "merchantErp.routes.ts": 9,
     "onboarding.routes.ts": 16,
     "opsPage.routes.ts": 1,
@@ -39,7 +39,7 @@
     "hallazgos": 6
   },
   "migraciones": 64,
-  "pruebas_backend": 21,
+  "pruebas_backend": 22,
   "pruebas_frontend": 3,
   "hallazgos": [
     {

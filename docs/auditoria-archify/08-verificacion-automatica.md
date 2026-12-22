@@ -1,6 +1,6 @@
 # Verificación Automática de la Auditoría contra el Código Actual
 
-> **Generado:** 2026-12-22 03:08 UTC  
+> **Generado:** 2026-12-22 06:47 UTC  
 > **Versión de la app en el código:** v5.9.0 (2026-12-12)  
 > **Cómo se genera:** el agente `kuota-portal-agent` ejecuta `.github/scripts/audit-verify.py` en cada push a `main`. Lee el código y compara; no usa los informes manuales como fuente de verdad.
 
@@ -10,11 +10,11 @@
 
 | Concepto | En el código hoy | Documentado en los informes | Lectura |
 | :--- | :--- | :--- | :--- |
-| Endpoints HTTP declarados en `backend/src/routes` | **345** | 14 (críticos, inventario 02) | El inventario cubre solo los críticos; hay 331 rutas sin documentar. |
+| Endpoints HTTP declarados en `backend/src/routes` | **346** | 14 (críticos, inventario 02) | El inventario cubre solo los críticos; hay 332 rutas sin documentar. |
 | Controles de seguridad (`CTL-*`) | n/d (se catalogan a mano) | 27 | Revisar si hay controles nuevos desde v4.0. |
 | Hallazgos (`FND-*`) | 6 verificados | 6 | Ver sección 2. |
 | Migraciones SQL | **64** | n/d | Las migraciones nuevas pueden afectar controles de datos. |
-| Archivos de prueba backend / frontend | **21** / **3** | n/d | |
+| Archivos de prueba backend / frontend | **22** / **3** | n/d | |
 
 ### Endpoints por archivo de rutas
 
@@ -23,7 +23,7 @@
 | `buyer.routes.ts` | 43 |
 | `store.routes.ts` | 39 |
 | `internal.routes.ts` | 33 |
-| `merchant.routes.ts` | 25 |
+| `merchant.routes.ts` | 26 |
 | `provider.routes.ts` | 25 |
 | `agentProtocol.routes.ts` | 20 |
 | `mcpOAuth.routes.ts` | 17 |
@@ -303,7 +303,7 @@ Generado por el agente a partir de `backend/src/routes/*.ts`. Es un inventario d
 | `POST` | `/token` |
 | `POST` | `/revoke` |
 
-### `merchant.routes.ts` (25)
+### `merchant.routes.ts` (26)
 
 | Método | Ruta |
 | :--- | :--- |
@@ -324,6 +324,7 @@ Generado por el agente a partir de `backend/src/routes/*.ts`. Es un inventario d
 | `POST` | `/products` |
 | `GET` | `/sync/version` |
 | `GET` | `/sync/stream` |
+| `GET` | `/sync/state` |
 | `GET` | `/sales/summary` |
 | `GET` | `/sales` |
 | `POST` | `/sales` |
