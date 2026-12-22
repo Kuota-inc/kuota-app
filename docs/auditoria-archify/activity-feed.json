@@ -1,16 +1,42 @@
 {
-  "updated_at": "2026-12-22 20:27 UTC",
+  "updated_at": "2026-12-22 20:29 UTC",
   "branch": "main",
-  "latest_sha": "b0ac9308f297e82f099f243b81241fe5d538b0b0",
-  "latest_short_sha": "b0ac930",
+  "latest_sha": "57db5b9c2539a1649d73ba3f7ea2676b45f092ee",
+  "latest_short_sha": "57db5b9",
   "events": [
+    {
+      "sha": "57db5b9c2539a1649d73ba3f7ea2676b45f092ee",
+      "short_sha": "57db5b9",
+      "author": "Kuota",
+      "subject": "fix(kuota-rs): track kuota-web index.html and styles.css required for Docker and WASM SPA",
+      "timestamp": 1797971296,
+      "rel_time": "Hace un momento",
+      "date": "Tue Dec 22 15:28:16 2026 -0500",
+      "is_agent": false,
+      "tag": "Fix",
+      "badge_class": "fix",
+      "url": "https://github.com/Kuota-inc/kuota-app/commit/57db5b9c2539a1649d73ba3f7ea2676b45f092ee"
+    },
+    {
+      "sha": "b72d4487a8de5e4c42969368317ae02bd6a9ee19",
+      "short_sha": "b72d448",
+      "author": "kuota-portal-agent[bot]",
+      "subject": "chore(agent): sync portal with commit b0ac930 [skip ci]",
+      "timestamp": 1797971274,
+      "rel_time": "Hace un momento",
+      "date": "Tue Dec 22 20:27:54 2026 +0000",
+      "is_agent": true,
+      "tag": "Agente Kuota",
+      "badge_class": "agent",
+      "url": "https://github.com/Kuota-inc/kuota-app/commit/b72d4487a8de5e4c42969368317ae02bd6a9ee19"
+    },
     {
       "sha": "b0ac9308f297e82f099f243b81241fe5d538b0b0",
       "short_sha": "b0ac930",
       "author": "Kuota",
       "subject": "feat(kuota-rs): full-stack Rust workspace Fase 1 + Fase 2 (Axum, SQLx 64 mig, KYC Didit/RENIEC, WhatsApp Cloud API, Kuota Lens GS1, Conciliación & Leptos WASM)",
       "timestamp": 1797971236,
-      "rel_time": "Hace un momento",
+      "rel_time": "Hace 2 min",
       "date": "Tue Dec 22 15:27:16 2026 -0500",
       "is_agent": false,
       "tag": "Feature",
@@ -237,32 +263,6 @@
       "tag": "Commit",
       "badge_class": "commit",
       "url": "https://github.com/Kuota-inc/kuota-app/commit/9d9e9d0cb2a75a5282b78be4f5df47e7898bb9b7"
-    },
-    {
-      "sha": "0c43fb3eebbc8c0baf6d529b31e496cc8c20a997",
-      "short_sha": "0c43fb3",
-      "author": "Juzaki",
-      "subject": "test(auth): el OTP de recuperacion no puede salir con NODE_ENV production",
-      "timestamp": 1797822177,
-      "rel_time": "Hace 1 d",
-      "date": "Sun Dec 20 22:02:57 2026 -0500",
-      "is_agent": false,
-      "tag": "Commit",
-      "badge_class": "commit",
-      "url": "https://github.com/Kuota-inc/kuota-app/commit/0c43fb3eebbc8c0baf6d529b31e496cc8c20a997"
-    },
-    {
-      "sha": "1b7aab3b9780dd7c580c4ccbe47ae8c71998dfea",
-      "short_sha": "1b7aab3",
-      "author": "Juzaki",
-      "subject": "fix(auth): el relink de un dispositivo avisa al comercio como un vinculo nuevo",
-      "timestamp": 1797822164,
-      "rel_time": "Hace 1 d",
-      "date": "Sun Dec 20 22:02:44 2026 -0500",
-      "is_agent": false,
-      "tag": "Fix",
-      "badge_class": "fix",
-      "url": "https://github.com/Kuota-inc/kuota-app/commit/1b7aab3b9780dd7c580c4ccbe47ae8c71998dfea"
     }
   ]
 }
