@@ -1,0 +1,55 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: kuota
+      POSTGRES_PASSWORD: kuota_dev_password
+      POSTGRES_DB: kuota
+    ports:
+      - "5433:5432"
+    volumes:
+      - kuota_pg_data:/var/lib/postgresql/data
+      - ../backend/migrations:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U kuota -d kuota"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    ports:
+      - "6380:6379"
+    command: ["redis-server", "--save", "", "--appendonly", "no"]
+
+  kuota-rs:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_started
+    ports:
+      - "8080:8080"
+    volumes:
+      - ../backend/migrations:/app/migrations:ro
+    environment:
+      HOST: "0.0.0.0"
+      PORT: "8080"
+      DATABASE_URL: "postgres://kuota:kuota_dev_password@postgres:5432/kuota"
+      KUOTA_MIGRATIONS_DIR: "/app/migrations"
+      KUOTA_PUBLIC_ORIGIN: "http://localhost:8080"
+      KUOTA_SANDBOX: "1"
+      KUOTA_MAX_SSE_CONNECTIONS: "10000"
+      KUOTA_SESSION_SECRET: "change-me-in-production-32-chars-min"
+      KUOTA_PIN_PEPPER: "change-me-in-production-32-chars-min"
+      KUOTA_AUDIT_SECRET: "change-me-in-production-32-chars-min"
+      KUOTA_ADMIN_TOKEN: "change-me-in-production-32-chars-min"
+
+volumes:
+  kuota_pg_data:

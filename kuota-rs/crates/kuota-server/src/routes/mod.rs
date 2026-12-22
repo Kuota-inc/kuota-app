@@ -1,0 +1,97 @@
+pub mod auth;
+pub mod buyer;
+pub mod health;
+pub mod kyc;
+pub mod lens;
+pub mod mcp;
+pub mod payments;
+pub mod reconciliation;
+pub mod sales;
+pub mod store;
+pub mod whatsapp;
+
+use crate::state::AppState;
+use axum::{
+    routing::{delete, get, post, put},
+    Router,
+};
+use std::sync::Arc;
+use tower_http::services::{ServeDir, ServeFile};
+
+pub fn router(state: Arc<AppState>) -> Router {
+    let api_v1 = Router::new()
+        // Salud, estadísticas reales y bitácora HMAC
+        .route("/health", get(health::health_ok))
+        .route("/health/deep", get(health::health_deep))
+        .route("/public/stats", get(health::public_stats))
+        .route("/public/faq", get(health::public_faq))
+        .route("/public/audit/verify", get(health::verify_audit))
+        // Auth dual (Soy comercio / Quiero comprar) con scrypt compatible
+        .route("/auth/register", post(auth::register))
+        .route("/auth/login", post(auth::login))
+        .route("/auth/me", get(auth::me))
+        .route("/auth/logout", post(auth::logout))
+        // Comercio: Ventas, Validador Yape/Plin, SSE 10K+, ETag 304 y Facturación OSE
+        .route("/merchants/me/sales", get(sales::list_sales))
+        .route("/merchants/me/sales/summary", get(sales::sales_summary))
+        .route("/merchants/me/sales/ingest-notification", post(sales::ingest_notification))
+        .route("/merchants/me/sales/{sale_id}/void", post(sales::void_sale))
+        .route("/merchants/me/sync/stream", get(sales::sync_stream))
+        .route("/merchants/me/sync/state", get(sales::sync_state))
+        .route("/merchants/me/billing", get(sales::get_billing).put(sales::update_billing))
+        // KuotaPay / 360 Pay links + calculadora oficial
+        .route("/pricing/compute", get(payments::compute_pricing))
+        .route("/payment-links", get(payments::list_links).post(payments::create_link))
+        .route("/payment-links/{link_id}/pay-sandbox", post(payments::pay_link_sandbox))
+        // Tienda Agentic & Catálogo comercio + Órdenes 360 Pay + Kuota Lens IA
+        .route("/store/me/products", get(store::list_my_products).post(store::create_product))
+        .route("/store/me/products/{product_id}", delete(store::delete_product))
+        .route("/store/me/products/ai-scan", post(lens::ai_scan_product))
+        .route("/store/me/products/ai-confirm", post(lens::ai_confirm_product))
+        .route("/lens/gtin/{code}", get(lens::lookup_gtin))
+        .route("/store/public/{slug}", get(store::public_store_json))
+        .route("/public/orders/{order_id}/pay-info", get(store::public_order_pay_info))
+        .route("/sandbox/360pay/pay-order", post(store::pay_order_sandbox))
+        // Fase 2: KYC Decolecta RENIEC/SUNAT + Didit Biometrics
+        .route("/onboarding/kyc-capabilities", get(kyc::kyc_capabilities))
+        .route("/onboarding/reniec/{dni}", get(kyc::lookup_reniec_dni))
+        .route("/onboarding/sunat/{ruc}", get(kyc::lookup_sunat_ruc))
+        .route("/merchants/me/kyc", get(kyc::get_my_kyc))
+        .route("/merchants/me/kyc/start", post(kyc::start_my_kyc))
+        .route("/webhooks/didit", post(kyc::didit_webhook))
+        // Fase 2: WhatsApp Business Cloud API v21 + Agente Rocki IA
+        .route(
+            "/webhooks/whatsapp",
+            get(whatsapp::verify_whatsapp_webhook).post(whatsapp::ingest_whatsapp_webhook),
+        )
+        .route("/agent/config", get(whatsapp::get_agent_config).put(whatsapp::update_agent_config))
+        .route("/agent/conversations", get(whatsapp::list_conversations))
+        .route("/agent/simulate-inbound", post(whatsapp::simulate_inbound))
+        // Fase 2: Motor de Conciliación Bancaria en Tiempo Real
+        .route("/merchants/me/reconciliation/overview", get(reconciliation::get_overview))
+        .route("/merchants/me/reconciliation/vouchers", post(reconciliation::ingest_voucher))
+        .route("/merchants/me/reconciliation/statements/import", post(reconciliation::import_bank_csv))
+        .route("/merchants/me/reconciliation/run", post(reconciliation::run_reconciliation))
+        .route("/merchants/me/reconciliation/vouchers/{voucher_id}/approve", post(reconciliation::approve_voucher))
+        .route("/merchants/me/reconciliation/vouchers/{voucher_id}/reject", post(reconciliation::reject_voucher))
+        // Comprador Agentic Commerce Fase 1 (Límites duros + Red de Comercios + Órdenes 360 Pay)
+        .route("/buyer/me", get(buyer::get_profile))
+        .route("/buyer/me/limits", put(buyer::update_limits))
+        .route("/buyer/network/stores", get(buyer::list_network_stores))
+        .route("/buyer/orders", get(buyer::list_orders).post(buyer::create_order))
+        // MCP alias bajo /api/v1/mcp
+        .route("/mcp", post(mcp::handle_mcp_rpc));
+
+    let dist_dir = state.config.web_dist_dir.clone();
+    let index_file = dist_dir.join("index.html");
+    let spa = ServeDir::new(dist_dir).not_found_service(ServeFile::new(index_file));
+
+    Router::new()
+        .nest("/api/v1", api_v1)
+        .route("/mcp", post(mcp::handle_mcp_rpc))
+        .route("/.well-known/ucp", get(mcp::ucp_manifest))
+        .route("/t/{slug}", get(store::ssr_storefront_page))
+        .route("/pay/order/{order_id}", get(store::ssr_pay_order_page))
+        .fallback_service(spa)
+        .with_state(state)
+}

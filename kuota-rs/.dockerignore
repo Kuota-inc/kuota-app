@@ -1,0 +1,4 @@
+target/
+crates/kuota-web/dist/pkg/
+.git/
+*.log

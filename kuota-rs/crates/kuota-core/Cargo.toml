@@ -1,0 +1,12 @@
+[package]
+name = "kuota-core"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+description = "Motor de dominio compartido de Kuota Perú (native + WASM + Android UniFFI-ready)"
+
+[dependencies]
+serde.workspace = true
+regex.workspace = true
+unicode-normalization.workspace = true

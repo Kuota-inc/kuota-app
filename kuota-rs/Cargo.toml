@@ -1,0 +1,71 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/kuota-core",
+    "crates/kuota-crypto",
+    "crates/kuota-server",
+    "crates/kuota-web",
+]
+
+[workspace.package]
+version = "5.23.0"
+edition = "2024"
+authors = ["Kuota Peru <hola@kuota.pro>"]
+license = "Proprietary"
+
+[workspace.dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+chrono = { version = "0.4", features = ["serde", "wasmbind"] }
+regex = "1"
+unicode-normalization = "0.1"
+thiserror = "2"
+uuid = { version = "1", features = ["v4", "serde", "js"] }
+
+# Crypto (pure Rust, zero C deps, byte-compatible with Kuota Node.js crypto.ts)
+aes-gcm = "0.10"
+base64 = "0.22"
+hex = "0.4"
+hmac = "0.12"
+rand = "0.8"
+scrypt = { version = "0.11", default-features = false }
+sha2 = "0.10"
+subtle = "2.6"
+
+# Server (Axum + Tokio + SQLx)
+axum = { version = "0.8", features = ["macros"] }
+tokio = { version = "1", features = ["full"] }
+tokio-stream = { version = "0.1", features = ["sync"] }
+tower = { version = "0.5", features = ["util"] }
+tower-http = { version = "0.6", features = ["cors", "fs", "trace", "compression-gzip", "limit"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter", "json"] }
+sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio", "tls-rustls", "postgres", "chrono", "json", "macros"] }
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
+futures-util = "0.3"
+
+# Frontend WASM (Leptos 0.8 + pinned wasm-bindgen 0.2.130)
+leptos = { version = "0.8", features = ["csr"] }
+wasm-bindgen = "=0.2.130"
+wasm-bindgen-futures = "0.4"
+gloo-net = { version = "0.6", features = ["http", "json", "eventsource"] }
+web-sys = { version = "0.3", features = [
+    "Window",
+    "Document",
+    "Storage",
+    "Location",
+    "Navigator",
+    "Clipboard",
+    "EventSource",
+    "MessageEvent",
+    "HtmlInputElement",
+    "HtmlSelectElement",
+    "HtmlTextAreaElement",
+] }
+console_error_panic_hook = "0.1"
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+strip = true

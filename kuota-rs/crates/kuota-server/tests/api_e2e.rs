@@ -1,0 +1,493 @@
+use axum::{
+    body::Body,
+    http::{header, Method, Request, StatusCode},
+};
+use http_body_util::BodyExt;
+use kuota_server::{build_app, config::AppConfig, state::AppState};
+use serde_json::{json, Value};
+use std::sync::Arc;
+use tower::ServiceExt;
+
+async fn test_app() -> axum::Router {
+    let cfg = AppConfig {
+        host: "127.0.0.1".into(),
+        port: 8080,
+        public_origin: "http://127.0.0.1:8080".into(),
+        database_url: None,
+        migrations_dir: "../backend/migrations".into(),
+        sandbox: true,
+        session_secret: "test-session-secret-0123456789abcdef".into(),
+        pin_pepper: "test-pin-pepper-0123456789abcdef".into(),
+        audit_secret: "test-audit-secret-0123456789abcdef".into(),
+        admin_token: "test-admin-token-0123456789abcdef".into(),
+        max_sse_connections: 1000,
+        web_dist_dir: "crates/kuota-web/dist".into(),
+        reniec_api_token: None,
+        reniec_provider: "DECOLECTA".into(),
+        didit_api_key: None,
+        didit_workflow_id: None,
+        didit_webhook_secret: Some("test-didit-webhook-secret".into()),
+        didit_callback_url: Some("https://app.kuota.pro/kyc/callback".into()),
+        whatsapp_verify_token: "test-meta-verify-token".into(),
+        whatsapp_app_secret: Some("test-meta-app-secret".into()),
+        whatsapp_phone_number_id: None,
+        whatsapp_access_token: None,
+        gemini_api_key: None,
+        pay360_api_key: None,
+    };
+    let state = Arc::new(AppState::initialize(cfg).await);
+    build_app(state)
+}
+
+async fn json_call(
+    app: &axum::Router,
+    method: Method,
+    uri: &str,
+    token: Option<&str>,
+    body: Option<Value>,
+) -> (StatusCode, axum::http::HeaderMap, Value) {
+    let mut builder = Request::builder().method(method).uri(uri);
+    if let Some(tok) = token {
+        builder = builder.header(header::AUTHORIZATION, format!("Bearer {tok}"));
+    }
+    let req = if let Some(b) = body {
+        builder
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(b.to_string()))
+            .unwrap()
+    } else {
+        builder.body(Body::empty()).unwrap()
+    };
+    let res = app.clone().oneshot(req).await.unwrap();
+    let status = res.status();
+    let headers = res.headers().clone();
+    let bytes = res.into_body().collect().await.unwrap().to_bytes();
+    let val = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
+    (status, headers, val)
+}
+
+#[tokio::test]
+async fn full_stack_kuota_rust_e2e_flow() {
+    let app = test_app().await;
+
+    // 1. Health Deep + Security Headers + Audit HMAC
+    let (st, hdrs, deep) = json_call(&app, Method::GET, "/api/v1/health/deep", None, None).await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(deep["ok"], true);
+    assert_eq!(deep["version"], "5.23.0");
+    assert!(hdrs.contains_key("x-request-id"));
+    assert_eq!(hdrs.get(header::X_FRAME_OPTIONS).unwrap(), "DENY");
+
+    let (st, _, audit) = json_call(&app, Method::GET, "/api/v1/public/audit/verify", None, None).await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(audit["ok"], true);
+
+    // 2. Merchant Login (scrypt verified)
+    let (st, _, login) = json_call(
+        &app,
+        Method::POST,
+        "/api/v1/auth/login",
+        None,
+        Some(json!({ "role": "MERCHANT", "phone": "999111222", "pin": "847295" })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    let m_tok = login["token"].as_str().unwrap().to_string();
+
+    // 3. Yape Validator: incoming accepted, outgoing blocked
+    let (st, _, out_res) = json_call(
+        &app,
+        Method::POST,
+        "/api/v1/merchants/me/sales/ingest-notification",
+        Some(&m_tok),
+        Some(json!({
+            "app_package": "com.bcp.innovacxion.yapeapp",
+            "title": "Yape",
+            "text": "Yapeaste S/ 50.00 a Bodega Don Pepe"
+        })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(out_res["accepted"], false);
+    assert_eq!(out_res["classification"]["direction"], "OUTGOING");
+
+    let (st, _, in_res) = json_call(
+        &app,
+        Method::POST,
+        "/api/v1/merchants/me/sales/ingest-notification",
+        Some(&m_tok),
+        Some(json!({
+            "app_package": "com.bcp.innovacxion.yapeapp",
+            "title": "Confirmación de Pago",
+            "text": "Luis Vargas te envió un pago por S/ 89.00. El cód. de seguridad es: 731"
+        })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::CREATED);
+    assert_eq!(in_res["accepted"], true);
+    assert_eq!(in_res["sale"]["amount_cents"], 8900);
+    assert_eq!(in_res["sale"]["security_code"], "731");
+
+    // 4. Conditional ETag / 304 on /sync/state
+    let (st, hdrs, _) = json_call(&app, Method::GET, "/api/v1/merchants/me/sync/state", Some(&m_tok), None).await;
+    assert_eq!(st, StatusCode::OK);
+    let etag = hdrs.get(header::ETAG).unwrap().to_str().unwrap().to_string();
+    let req304 = Request::builder()
+        .method(Method::GET)
+        .uri("/api/v1/merchants/me/sync/state")
+        .header(header::AUTHORIZATION, format!("Bearer {m_tok}"))
+        .header(header::IF_NONE_MATCH, etag)
+        .body(Body::empty())
+        .unwrap();
+    let res304 = app.clone().oneshot(req304).await.unwrap();
+    assert_eq!(res304.status(), StatusCode::NOT_MODIFIED);
+
+    // 5. KuotaPay Link (1% + IGV, min S/ 4.50 + IGV) + Sandbox Pay
+    let (st, _, lnk) = json_call(
+        &app,
+        Method::POST,
+        "/api/v1/payment-links",
+        Some(&m_tok),
+        Some(json!({ "amount_cents": 100000, "concept": "Lote casacas", "customer_name": "Cliente Prueba" })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::CREATED);
+    assert_eq!(lnk["fee_total_cents"], 1180);
+    assert_eq!(lnk["net_cents"], 98820);
+    let lnk_id = lnk["id"].as_str().unwrap();
+
+    let (st, _, paid_lnk) = json_call(
+        &app,
+        Method::POST,
+        &format!("/api/v1/payment-links/{lnk_id}/pay-sandbox"),
+        Some(&m_tok),
+        None,
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(paid_lnk["status"], "PAID");
+    assert!(paid_lnk["boleta_number"].as_str().unwrap().starts_with("B001-"));
+
+    // 6. Buyer Agentic Commerce Fase 1: Hard-Gate -> Limits -> Order + Idempotency + Pay
+    let (st, _, blogin) = json_call(
+        &app,
+        Method::POST,
+        "/api/v1/auth/login",
+        None,
+        Some(json!({ "role": "BUYER", "phone": "999888777", "pin": "847295" })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    let b_tok = blogin["token"].as_str().unwrap().to_string();
+
+    // Sin límites -> BLOQUEO DURO 403
+    let (st, _, blocked) = json_call(
+        &app,
+        Method::POST,
+        "/api/v1/buyer/orders",
+        Some(&b_tok),
+        Some(json!({
+            "store_slug": "moda-gamarra",
+            "items": [{ "product_id": "prod_polo_pima", "qty": 1 }],
+            "delivery_type": "PICKUP"
+        })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::FORBIDDEN);
+    assert_eq!(blocked["error"]["code"], "BUYER_LIMITS_REQUIRED");
+
+    // Configurar límites: S/ 500/mes, S/ 150/compra
+    let (st, _, lims) = json_call(
+        &app,
+        Method::PUT,
+        "/api/v1/buyer/me/limits",
+        Some(&b_tok),
+        Some(json!({ "monthly_limit_cents": 50000, "per_order_max_cents": 15000 })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(lims["limits_configured"], true);
+
+    // Excede tope por compra (S/ 220 > S/ 150) -> 403
+    let (st, _, over) = json_call(
+        &app,
+        Method::POST,
+        "/api/v1/buyer/orders",
+        Some(&b_tok),
+        Some(json!({
+            "store_slug": "moda-gamarra",
+            "items": [{ "product_id": "prod_pack_6_polos", "qty": 1 }],
+            "delivery_type": "PICKUP"
+        })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::FORBIDDEN);
+    assert_eq!(over["error"]["code"], "EXCEEDS_PER_ORDER_LIMIT");
+
+    // Orden válida + reintento idempotente (5 min)
+    let order_payload = json!({
+        "store_slug": "moda-gamarra",
+        "items": [{ "product_id": "prod_polo_pima", "qty": 2, "variant": "Talla M" }],
+        "delivery_type": "PICKUP"
+    });
+    let (st1, _, ord1) = json_call(&app, Method::POST, "/api/v1/buyer/orders", Some(&b_tok), Some(order_payload.clone())).await;
+    assert_eq!(st1, StatusCode::CREATED);
+    let (st2, _, ord2) = json_call(&app, Method::POST, "/api/v1/buyer/orders", Some(&b_tok), Some(order_payload)).await;
+    assert_eq!(st2, StatusCode::OK);
+    assert_eq!(ord1["id"], ord2["id"]);
+
+    // Confirmar pago 360 Pay Sandbox -> emite boleta y actualiza presupuesto
+    let ord_id = ord1["id"].as_str().unwrap();
+    let (st, _, paid_ord) = json_call(
+        &app,
+        Method::POST,
+        "/api/v1/sandbox/360pay/pay-order",
+        None,
+        Some(json!({ "order_id": ord_id, "method": "YAPE" })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(paid_ord["status"], "PAID");
+    assert!(paid_ord["boleta_number"].is_string());
+
+    // 7. MCP JSON-RPC 2.0 + UCP manifest
+    let (st, _, mcp_res) = json_call(
+        &app,
+        Method::POST,
+        "/mcp",
+        None,
+        Some(json!({
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "tools/call",
+            "params": { "name": "kuota_search_catalog", "arguments": { "query": "pima" } }
+        })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    assert!(mcp_res["result"]["structuredContent"]["items"].as_array().unwrap().len() >= 2);
+
+    // 8. Audit Chain sigue íntegra al final de toda la sesión
+    let (st, _, audit_end) = json_call(&app, Method::GET, "/api/v1/public/audit/verify", None, None).await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(audit_end["ok"], true);
+    assert!(audit_end["entries"].as_u64().unwrap() >= 6);
+}
+
+#[tokio::test]
+async fn phase2_kyc_whatsapp_lens_and_reconciliation_e2e() {
+    let app = test_app().await;
+
+    // Login merchant
+    let (st, _, login) = json_call(
+        &app,
+        Method::POST,
+        "/api/v1/auth/login",
+        None,
+        Some(json!({ "role": "MERCHANT", "phone": "999111222", "pin": "847295" })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    let m_tok = login["token"].as_str().unwrap().to_string();
+
+    // 1. KYC Capabilities + RENIEC DNI + SUNAT RUC
+    let (st, _, caps) = json_call(&app, Method::GET, "/api/v1/onboarding/kyc-capabilities", None, None).await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(caps["sandbox"], true);
+
+    let (st, _, dni) = json_call(&app, Method::GET, "/api/v1/onboarding/reniec/45123890", None, None).await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(dni["verified"], true);
+
+    let (st, _, ruc) = json_call(&app, Method::GET, "/api/v1/onboarding/sunat/20131312955", None, None).await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(ruc["estado"], "ACTIVO");
+
+    // 2. Didit KYC Start + Signed Webhook (DNI_MISMATCH rechazo -> luego APPROVED -> anti-downgrade P0-09)
+    let (st, _, kyc_start) = json_call(&app, Method::POST, "/api/v1/merchants/me/kyc/start", Some(&m_tok), None).await;
+    assert_eq!(st, StatusCode::CREATED);
+    let sid = kyc_start["session_id"].as_str().unwrap().to_string();
+
+    let send_didit = |payload: Value| {
+        let app_c = app.clone();
+        async move {
+            let raw = payload.to_string();
+            let canonical = kuota_crypto::canonical_json(&payload);
+            let sig = kuota_crypto::hmac_sha256_hex("test-didit-webhook-secret", canonical.as_bytes());
+            let ts = chrono::Utc::now().timestamp().to_string();
+            let req = Request::builder()
+                .method(Method::POST)
+                .uri("/api/v1/webhooks/didit")
+                .header(header::CONTENT_TYPE, "application/json")
+                .header("x-timestamp", ts)
+                .header("x-signature-v2", sig)
+                .body(Body::from(raw))
+                .unwrap();
+            let res = app_c.oneshot(req).await.unwrap();
+            let status = res.status();
+            let bytes = res.into_body().collect().await.unwrap().to_bytes();
+            (status, serde_json::from_slice::<Value>(&bytes).unwrap_or(Value::Null))
+        }
+    };
+
+    // Suplantación: DNI diferente al registrado (45123890) -> DECLINED (DNI_MISMATCH)
+    let (st, bad_kyc) = send_didit(json!({
+        "event_id": "evt_mismatch_1",
+        "session_id": sid,
+        "status": "Approved",
+        "vendor_data": "mer_gamarra_01",
+        "decision": { "id_verifications": [{ "document_number": "99999999", "full_name": "IMPOSTOR" }] }
+    })).await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(bad_kyc["kyc"]["status"], "DECLINED");
+    assert!(bad_kyc["kyc"]["decision_reason"].as_str().unwrap().contains("DNI_MISMATCH"));
+
+    // Aprobación válida con DNI real 45123890 -> APPROVED
+    let (st, ok_kyc) = send_didit(json!({
+        "event_id": "evt_ok_2",
+        "session_id": sid,
+        "status": "Approved",
+        "vendor_data": "mer_gamarra_01",
+        "decision": { "id_verifications": [{ "document_number": "45123890", "full_name": "JOSE GONZALES" }] }
+    })).await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(ok_kyc["kyc"]["status"], "APPROVED");
+
+    // Intento de downgrade posterior -> bloqueado por guarda P0-09
+    let (st, guard_kyc) = send_didit(json!({
+        "event_id": "evt_downgrade_3",
+        "session_id": sid,
+        "status": "Declined",
+        "vendor_data": "mer_gamarra_01"
+    })).await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(guard_kyc["status"], "APPROVED");
+    assert_eq!(guard_kyc["guarded"], "ALREADY_APPROVED_NO_DOWNGRADE");
+
+    // 3. WhatsApp Cloud API: GET verify challenge + POST signed webhook (Rocki IA + captura automática de voucher)
+    let verify_req = Request::builder()
+        .method(Method::GET)
+        .uri("/api/v1/webhooks/whatsapp?hub.mode=subscribe&hub.verify_token=test-meta-verify-token&hub.challenge=CHALLENGE_991")
+        .body(Body::empty())
+        .unwrap();
+    let verify_res = app.clone().oneshot(verify_req).await.unwrap();
+    assert_eq!(verify_res.status(), StatusCode::OK);
+    let challenge = String::from_utf8(verify_res.into_body().collect().await.unwrap().to_bytes().to_vec()).unwrap();
+    assert_eq!(challenge, "CHALLENGE_991");
+
+    let wa_body = json!({
+        "entry": [{
+            "changes": [{
+                "value": {
+                    "metadata": { "phone_number_id": "100200300" },
+                    "messages": [{
+                        "id": "wamid.TEST_001",
+                        "from": "51988112233",
+                        "text": { "body": "Hola! Tienen polo pima disponible?" }
+                    }]
+                }
+            }]
+        }]
+    })
+    .to_string();
+    let wa_sig = format!("sha256={}", kuota_crypto::hmac_sha256_hex("test-meta-app-secret", wa_body.as_bytes()));
+    let wa_req = Request::builder()
+        .method(Method::POST)
+        .uri("/api/v1/webhooks/whatsapp")
+        .header(header::CONTENT_TYPE, "application/json")
+        .header("x-hub-signature-256", wa_sig)
+        .body(Body::from(wa_body))
+        .unwrap();
+    let wa_res = app.clone().oneshot(wa_req).await.unwrap();
+    assert_eq!(wa_res.status(), StatusCode::OK);
+    let wa_json: Value = serde_json::from_slice(&wa_res.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    assert_eq!(wa_json["processed"], 1);
+    assert!(wa_json["replies"][0]["reply"].as_str().unwrap().contains("asistente virtual de IA"));
+
+    // 4. Kuota Lens IA: GS1 Perú 775 + Confirmación al catálogo + Enriquecimiento de grafo
+    let (st, _, scan) = json_call(
+        &app,
+        Method::POST,
+        "/api/v1/store/me/products/ai-scan",
+        Some(&m_tok),
+        Some(json!({ "barcode": "7750182002455" })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(scan["gtin"], "7750182002455");
+    assert_eq!(scan["gs1_origin"], "Perú (GS1 775)");
+    assert!(scan["suggested_name"].as_str().unwrap().contains("Gloria"));
+
+    let (st, _, confirmed) = json_call(
+        &app,
+        Method::POST,
+        "/api/v1/store/me/products/ai-confirm",
+        Some(&m_tok),
+        Some(json!({
+            "name": "Leche Evaporada Gloria Azul 400 g",
+            "price_cents": 460,
+            "stock": 40,
+            "category": "Abarrotes y Lácteos",
+            "gtin": "7750182002455"
+        })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::CREATED);
+    assert_eq!(confirmed["gtin_graph_enriched"], true);
+
+    // 5. Conciliación Bancaria: Voucher + Duplicado antifraude SHA-256 + Importación CSV BCP auto-cruce
+    let (st, _, v1) = json_call(
+        &app,
+        Method::POST,
+        "/api/v1/merchants/me/reconciliation/vouchers",
+        Some(&m_tok),
+        Some(json!({
+            "raw_text": "Transferencia BCP S/ 175.00 Nro. operación: BCP-884422 Pagador: Pedro Castillo"
+        })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::CREATED);
+    assert_eq!(v1["status"], "UNMATCHED");
+
+    // Reenvío exacto del mismo voucher -> alerta DUPLICATE_SUSPECT por huella SHA-256
+    let (st, _, v_dup) = json_call(
+        &app,
+        Method::POST,
+        "/api/v1/merchants/me/reconciliation/vouchers",
+        Some(&m_tok),
+        Some(json!({
+            "raw_text": "Transferencia BCP S/ 175.00 Nro. operación: BCP-884422 Pagador: Pedro Castillo"
+        })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::CREATED);
+    assert_eq!(v_dup["status"], "DUPLICATE_SUSPECT");
+
+    // Importar CSV BCP con el abono real -> concilia automáticamente v1!
+    let (st, _, csv_res) = json_call(
+        &app,
+        Method::POST,
+        "/api/v1/merchants/me/reconciliation/statements/import",
+        Some(&m_tok),
+        Some(json!({
+            "bank_name": "BCP",
+            "csv_text": "Fecha;Descripcion;Monto;Operacion;Pagador\n2026-12-22;Abono cuenta corriente;S/ 175.00;BCP-884422;Pedro Castillo"
+        })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::CREATED);
+    assert_eq!(csv_res["imported"], 1);
+    assert_eq!(csv_res["auto_reconciled"], 1);
+
+    let (st, _, ov) = json_call(
+        &app,
+        Method::GET,
+        "/api/v1/merchants/me/reconciliation/overview",
+        Some(&m_tok),
+        None,
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    assert!(ov["reconciled_count"].as_u64().unwrap() >= 2);
+    assert_eq!(ov["duplicate_suspect_count"], 1);
+}

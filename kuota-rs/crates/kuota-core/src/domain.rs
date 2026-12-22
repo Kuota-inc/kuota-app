@@ -1,0 +1,396 @@
+use serde::{Deserialize, Serialize};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+pub enum UserRole {
+    Merchant,
+    Buyer,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+pub enum SaleSource {
+    Yape,
+    Plin,
+    Bank,
+    PaymentLink,
+    AgentQr,
+    AgentPos,
+    Cash,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+pub enum SaleStatus {
+    Validated,
+    Pending,
+    Voided,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct MerchantSummary {
+    pub id: String,
+    pub business_name: String,
+    pub owner_name: String,
+    pub phone: String,
+    pub dni: String,
+    pub ruc: Option<String>,
+    pub ruc_verified: bool,
+    pub category: String,
+    pub district: String,
+    pub store_slug: String,
+    pub plan_id: String,
+    pub billing_series: String,
+    pub billing_enabled: bool,
+    pub ose_configured: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct BuyerProfile {
+    pub id: String,
+    pub full_name: String,
+    pub phone: String,
+    pub district: String,
+    pub limits_configured: bool,
+    pub monthly_limit_cents: i64,
+    pub per_order_max_cents: i64,
+    pub daily_limit_cents: Option<i64>,
+    pub spent_this_month_cents: i64,
+    pub pending_orders_cents: i64,
+    pub unpaid_orders_count: u32,
+    pub remaining_month_cents: i64,
+    pub preferred_categories: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SaleRecord {
+    pub id: String,
+    pub merchant_id: String,
+    pub source: SaleSource,
+    pub status: SaleStatus,
+    pub amount_cents: i64,
+    pub fee_cents: i64,
+    pub net_cents: i64,
+    pub payer_name: String,
+    pub operation_ref: String,
+    pub security_code: Option<String>,
+    pub concept: String,
+    pub boleta_number: Option<String>,
+    pub verified: bool,
+    pub occurred_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SalesSummary {
+    pub period: String,
+    pub total_revenue_cents: i64,
+    pub validated_count: usize,
+    pub yape_cents: i64,
+    pub plin_cents: i64,
+    pub kuota_payments_cents: i64,
+    pub agent_cents: i64,
+    pub estimated_pos_savings_cents: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PaymentLinkRecord {
+    pub id: String,
+    pub merchant_id: String,
+    pub payment_code: String,
+    pub amount_cents: i64,
+    pub fee_base_cents: i64,
+    pub fee_igv_cents: i64,
+    pub fee_total_cents: i64,
+    pub net_cents: i64,
+    pub concept: String,
+    pub customer_name: Option<String>,
+    pub status: String,
+    pub checkout_url: String,
+    pub boleta_number: Option<String>,
+    pub created_at: String,
+    pub expires_at: String,
+    pub paid_at: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ProductRecord {
+    pub product_id: String,
+    pub merchant_id: String,
+    pub name: String,
+    pub description: String,
+    pub category: String,
+    pub price_cents: i64,
+    pub compare_at_price_cents: Option<i64>,
+    pub stock: Option<i32>,
+    pub sku: Option<String>,
+    pub variants: Vec<String>,
+    pub active: bool,
+    pub updated_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct StoreDirectoryEntry {
+    pub merchant_id: String,
+    pub slug: String,
+    pub name: String,
+    pub category: String,
+    pub district: String,
+    pub ruc_verified: bool,
+    pub product_count: usize,
+    pub tagline: String,
+    pub sample_products: Vec<ProductRecord>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct OrderItemInput {
+    pub product_id: String,
+    pub qty: u32,
+    pub variant: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct OrderItemSnapshot {
+    pub product_id: String,
+    pub name: String,
+    pub price_cents: i64,
+    pub qty: u32,
+    pub variant: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct StoreOrderRecord {
+    pub id: String,
+    pub merchant_id: String,
+    pub store_slug: String,
+    pub store_name: String,
+    pub buyer_id: Option<String>,
+    pub buyer_name: String,
+    pub status: String,
+    pub items: Vec<OrderItemSnapshot>,
+    pub subtotal_cents: i64,
+    pub shipping_cents: i64,
+    pub total_cents: i64,
+    pub delivery_type: String,
+    pub payment_code: String,
+    pub checkout_url: String,
+    pub boleta_number: Option<String>,
+    pub delivery_code: Option<String>,
+    pub channel: String,
+    pub created_at: String,
+    pub expires_at: String,
+    pub paid_at: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SyncEvent {
+    pub version: u64,
+    pub merchant_id: String,
+    pub topic: String,
+    pub action: String,
+    pub entity_id: Option<String>,
+    pub summary: String,
+    pub amount_cents: Option<i64>,
+    pub ts: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DeepHealthResponse {
+    pub ok: bool,
+    pub engine: String,
+    pub version: String,
+    pub latest_app_version_code: u32,
+    pub storage_mode: String,
+    pub sandbox: bool,
+    #[serde(default)]
+    pub migrations_applied: usize,
+    pub active_sse_connections: usize,
+    pub max_sse_connections: usize,
+    pub merchants_count: usize,
+    pub buyers_count: usize,
+    pub sales_count: usize,
+    pub orders_count: usize,
+    pub uptime_seconds: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct KycCapabilities {
+    pub reniec_live: bool,
+    pub reniec_provider: String,
+    pub ocr_live: bool,
+    pub ocr_provider: String,
+    pub didit_live: bool,
+    pub whatsapp_live: bool,
+    pub pay360_live: bool,
+    pub postgres_live: bool,
+    pub migrations_applied: usize,
+    pub sandbox: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DniLookupResult {
+    pub dni: String,
+    pub nombres: String,
+    pub apellido_paterno: String,
+    pub apellido_materno: String,
+    pub full_name: String,
+    pub source: String,
+    pub verified: bool,
+    pub cached: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RucLookupResult {
+    pub ruc: String,
+    pub razon_social: String,
+    pub estado: String,
+    pub condicion: String,
+    pub direccion: Option<String>,
+    pub source: String,
+    pub verified: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct KycStatusRecord {
+    pub merchant_id: String,
+    pub status: String,
+    pub provider: String,
+    pub session_id: Option<String>,
+    pub verification_url: Option<String>,
+    pub decision_reason: Option<String>,
+    pub verified_dni: Option<String>,
+    pub verified_name: Option<String>,
+    pub updated_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AgentConfigRecord {
+    pub merchant_id: String,
+    pub enabled: bool,
+    pub bot_name: String,
+    pub phone_number_id: Option<String>,
+    pub meta_connected: bool,
+    pub business_hours: String,
+    pub ai_disclosure_enabled: bool,
+    pub personal_shield_enabled: bool,
+    pub auto_reconcile_vouchers: bool,
+    pub updated_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AgentConversationMessage {
+    pub id: String,
+    pub merchant_id: String,
+    pub customer_phone: String,
+    pub direction: String,
+    pub text: String,
+    pub wamid: Option<String>,
+    pub voucher_id: Option<String>,
+    pub created_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct GtinKnowledgeRecord {
+    pub gtin: String,
+    pub gtin14: String,
+    pub gs1_origin: String,
+    pub canonical_name: String,
+    pub brand: Option<String>,
+    pub presentation: Option<String>,
+    pub category: String,
+    pub unit: String,
+    pub description: String,
+    pub median_price_cents: i64,
+    pub sample_count: i32,
+    pub source: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct LensScanResult {
+    pub engine: String,
+    pub confidence: u8,
+    pub gtin: Option<String>,
+    pub gtin14: Option<String>,
+    pub gs1_origin: Option<String>,
+    pub digital_link_uri: Option<String>,
+    pub suggested_name: String,
+    pub brand: Option<String>,
+    pub presentation: Option<String>,
+    pub category: String,
+    pub suggested_price_cents: i64,
+    pub description: String,
+    pub duplicate_product_id: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct VoucherRecord {
+    pub id: String,
+    pub merchant_id: String,
+    pub source: String,
+    pub channel: String,
+    pub amount_cents: i64,
+    pub operation_ref: Option<String>,
+    pub security_code: Option<String>,
+    pub payer_name: Option<String>,
+    pub customer_phone: Option<String>,
+    pub order_id: Option<String>,
+    pub raw_text: String,
+    pub voucher_fingerprint: String,
+    pub status: String,
+    pub confidence_score: u8,
+    pub match_reason: Option<String>,
+    pub matched_entry_id: Option<String>,
+    pub matched_sale_id: Option<String>,
+    pub reconciled_at: Option<String>,
+    pub rejected_reason: Option<String>,
+    pub created_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct BankEntryRecord {
+    pub id: String,
+    pub merchant_id: String,
+    pub source: String,
+    pub bank_name: String,
+    pub channel: String,
+    pub amount_cents: i64,
+    pub operation_ref: Option<String>,
+    pub security_code: Option<String>,
+    pub payer_name: Option<String>,
+    pub description: String,
+    pub occurred_at: String,
+    pub status: String,
+    pub matched_voucher_id: Option<String>,
+    pub created_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ReconciliationOverview {
+    pub reconciled_count: usize,
+    pub unmatched_count: usize,
+    pub review_count: usize,
+    pub duplicate_suspect_count: usize,
+    pub reconciled_cents: i64,
+    pub unmatched_cents: i64,
+    pub bank_entries_count: usize,
+    pub vouchers: Vec<VoucherRecord>,
+    pub bank_entries: Vec<BankEntryRecord>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AuthResponse {
+    pub role: UserRole,
+    pub token: String,
+    pub merchant: Option<MerchantSummary>,
+    pub buyer: Option<BuyerProfile>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ApiErrorEnvelope {
+    pub error: ApiErrorBody,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ApiErrorBody {
+    pub code: String,
+    pub message: String,
+}
