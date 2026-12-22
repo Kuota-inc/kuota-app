@@ -1,6 +1,6 @@
 # Verificación Automática de la Auditoría contra el Código Actual
 
-> **Generado:** 2026-12-22 08:30 UTC  
+> **Generado:** 2026-12-22 08:32 UTC  
 > **Versión de la app en el código:** v5.23.0 (2026-12-22)  
 > **Cómo se genera:** el agente `kuota-portal-agent` ejecuta `.github/scripts/audit-verify.py` en cada push a `main`. Lee el código y compara; no usa los informes manuales como fuente de verdad.
 

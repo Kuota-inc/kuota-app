@@ -1,9 +1,35 @@
 {
-  "updated_at": "2026-12-22 08:26 UTC",
+  "updated_at": "2026-12-22 08:32 UTC",
   "branch": "main",
-  "latest_sha": "858d16fca03d7f9e2f1e63e25e0d4fcdb5218850",
-  "latest_short_sha": "858d16f",
+  "latest_sha": "440ee8bd16ed407679a7e8a3024b5eb930e6144b",
+  "latest_short_sha": "440ee8b",
   "events": [
+    {
+      "sha": "440ee8bd16ed407679a7e8a3024b5eb930e6144b",
+      "short_sha": "440ee8b",
+      "author": "Kuota",
+      "subject": "feat(interfaces): complete 6-surface Vercel audit, DESIGN.md polish, security & sync fixes",
+      "timestamp": 1797928208,
+      "rel_time": "Hace 2 min",
+      "date": "Tue Dec 22 03:30:08 2026 -0500",
+      "is_agent": false,
+      "tag": "Fix",
+      "badge_class": "fix",
+      "url": "https://github.com/Kuota-inc/kuota-app/commit/440ee8bd16ed407679a7e8a3024b5eb930e6144b"
+    },
+    {
+      "sha": "877dfe621e615bb13233a2071777804d5ef66420",
+      "short_sha": "877dfe6",
+      "author": "kuota-portal-agent[bot]",
+      "subject": "chore(agent): sync portal with commit 858d16f [skip ci]",
+      "timestamp": 1797922052,
+      "rel_time": "Hace 1 h",
+      "date": "Tue Dec 22 06:47:32 2026 +0000",
+      "is_agent": true,
+      "tag": "Agente Kuota",
+      "badge_class": "agent",
+      "url": "https://github.com/Kuota-inc/kuota-app/commit/877dfe621e615bb13233a2071777804d5ef66420"
+    },
     {
       "sha": "858d16fca03d7f9e2f1e63e25e0d4fcdb5218850",
       "short_sha": "858d16f",
@@ -237,32 +263,6 @@
       "tag": "Fix",
       "badge_class": "fix",
       "url": "https://github.com/Kuota-inc/kuota-app/commit/b5cbd85de93e982c12cde05d3f03cda6f7ef6e6d"
-    },
-    {
-      "sha": "845b155eb37ea3564f58ac0c33f2741e24fd8d93",
-      "short_sha": "845b155",
-      "author": "Juzaki",
-      "subject": "test(auth): cubrir re-vinculacion de dispositivos revocados",
-      "timestamp": 1797813845,
-      "rel_time": "Hace 1 d",
-      "date": "Sun Dec 20 19:44:05 2026 -0500",
-      "is_agent": false,
-      "tag": "Commit",
-      "badge_class": "commit",
-      "url": "https://github.com/Kuota-inc/kuota-app/commit/845b155eb37ea3564f58ac0c33f2741e24fd8d93"
-    },
-    {
-      "sha": "d687d4a468d416ae8239943cadaf4d71c5ff95cd",
-      "short_sha": "d687d4a",
-      "author": "Juzaki",
-      "subject": "style(studio): ancho completo y espaciado para el boton de re-vincular",
-      "timestamp": 1797813833,
-      "rel_time": "Hace 1 d",
-      "date": "Sun Dec 20 19:43:53 2026 -0500",
-      "is_agent": false,
-      "tag": "Commit",
-      "badge_class": "commit",
-      "url": "https://github.com/Kuota-inc/kuota-app/commit/d687d4a468d416ae8239943cadaf4d71c5ff95cd"
     }
   ]
 }
