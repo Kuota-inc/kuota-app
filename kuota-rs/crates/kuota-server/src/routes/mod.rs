@@ -1,9 +1,14 @@
+pub mod archify;
 pub mod auth;
 pub mod buyer;
+pub mod contenido;
+pub mod cx;
 pub mod health;
 pub mod kyc;
+pub mod landing;
 pub mod lens;
 pub mod mcp;
+pub mod office;
 pub mod payments;
 pub mod reconciliation;
 pub mod sales;
@@ -80,7 +85,22 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route("/buyer/network/stores", get(buyer::list_network_stores))
         .route("/buyer/orders", get(buyer::list_orders).post(buyer::create_order))
         // MCP alias bajo /api/v1/mcp
-        .route("/mcp", post(mcp::handle_mcp_rpc));
+        .route("/mcp", post(mcp::handle_mcp_rpc))
+        // Ecosistema Kuota 100% Rust: Libro de Reclamaciones, Office/Growth, Contenido, CX y Archify
+        .route("/public/complaints", get(landing::list_complaints).post(landing::create_complaint))
+        .route("/office/overview", get(office::get_overview))
+        .route("/office/golive-readiness", get(office::get_golive_readiness))
+        .route("/office/leads", post(office::create_lead))
+        .route("/office/leads/{lead_id}/stage", post(office::update_lead_stage))
+        .route("/contenido/posts", get(contenido::list_posts).post(contenido::create_post))
+        .route("/contenido/posts/{post_id}/status", post(contenido::update_post_status))
+        .route("/contenido/generate", post(contenido::generate_copy))
+        .route("/cx/overview", get(cx::get_overview))
+        .route("/cx/calls", post(cx::create_call))
+        .route("/cx/calls/{call_id}/resolve", post(cx::resolve_call))
+        .route("/cx/livekit/token", post(cx::mint_livekit_token))
+        .route("/archify/audits", get(archify::list_audits))
+        .route("/archify/audits/run", post(archify::run_audit));
 
     let dist_dir = state.config.web_dist_dir.clone();
     let index_file = dist_dir.join("index.html");
@@ -90,6 +110,10 @@ pub fn router(state: Arc<AppState>) -> Router {
         .nest("/api/v1", api_v1)
         .route("/mcp", post(mcp::handle_mcp_rpc))
         .route("/.well-known/ucp", get(mcp::ucp_manifest))
+        .route("/landing", get(landing::ssr_landing_home))
+        .route("/landing/libro-de-reclamaciones", get(landing::ssr_libro_reclamaciones))
+        .route("/landing/privacidad", get(landing::ssr_privacidad))
+        .route("/landing/terminos", get(landing::ssr_terminos))
         .route("/t/{slug}", get(store::ssr_storefront_page))
         .route("/pay/order/{order_id}", get(store::ssr_pay_order_page))
         .fallback_service(spa)

@@ -374,6 +374,9 @@ class KuotaNotificationService : NotificationListenerService() {
          * OUTGOING (yapeo/pago saliente) o IGNORED (promo/OTP/solicitud/ruido).
          */
         fun classifyNotification(pkg: String, title: String, text: String): PaymentClassificationResult {
+            // Motor nativo Rust JNI (`libkuota_android_jni.so` · kuota-core) con fallback seguro a Kotlin.
+            KuotaRustBridge.classifyNotification(title, text, pkg)?.let { return it }
+
             val combinedRaw = "$title $text".trim()
             val combined = normalizeText(combinedRaw)
             val channel = classifyChannel(pkg, title, text)

@@ -376,6 +376,142 @@ pub struct ReconciliationOverview {
     pub bank_entries: Vec<BankEntryRecord>,
 }
 
+// ============================================================================
+// Ecosistema Kuota 100 % Rust: Landing, Office/Growth, Contenido, CX y Archify
+// ============================================================================
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ComplaintRecord {
+    pub sheet_number: String,
+    pub full_name: String,
+    pub doc_type: String,
+    pub doc_number: String,
+    pub email: String,
+    pub phone: String,
+    pub complaint_type: String,
+    pub detail: String,
+    pub request: String,
+    pub created_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct GrowthLeadRecord {
+    pub id: String,
+    pub business_name: String,
+    pub owner_name: String,
+    pub phone: String,
+    pub district: String,
+    pub category: String,
+    pub weekly_volume_cents: i64,
+    pub stage: String,
+    pub assigned_to: String,
+    pub notes: String,
+    pub created_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct GoLiveCheck {
+    pub key: String,
+    pub label: String,
+    pub ok: bool,
+    pub provider: String,
+    pub detail: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct OfficeOverview {
+    pub total_merchants: usize,
+    pub verified_ruc_count: usize,
+    pub total_buyers: usize,
+    pub mrr_cents: i64,
+    pub gmv_today_cents: i64,
+    pub active_products: usize,
+    pub open_complaints: usize,
+    pub leads_count: usize,
+    pub active_leads_count: usize,
+    pub readiness_score_pct: u8,
+    pub checks: Vec<GoLiveCheck>,
+    pub leads: Vec<GrowthLeadRecord>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ContentPostRecord {
+    pub id: String,
+    pub title: String,
+    pub channel: String,
+    pub status: String,
+    pub hook: String,
+    pub body: String,
+    pub cta: String,
+    pub hashtags: Vec<String>,
+    pub author: String,
+    pub scheduled_for: Option<String>,
+    pub updated_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CxCallRecord {
+    pub id: String,
+    pub caller_phone: String,
+    pub caller_name: String,
+    pub merchant_id: Option<String>,
+    pub queue: String,
+    pub channel: String,
+    pub status: String,
+    pub handled_by: String,
+    pub wait_seconds: u32,
+    pub duration_seconds: u32,
+    pub room_name: String,
+    pub transcript: Vec<String>,
+    pub created_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CxOverview {
+    pub active_calls: usize,
+    pub queued_calls: usize,
+    pub resolved_today: usize,
+    pub ai_deflection_pct: u8,
+    pub sla_under_20s_pct: u8,
+    pub livekit_configured: bool,
+    pub livekit_url: String,
+    pub calls: Vec<CxCallRecord>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct LiveKitTokenResponse {
+    pub token: String,
+    pub room_name: String,
+    pub identity: String,
+    pub livekit_url: String,
+    pub expires_in_seconds: u64,
+    pub algorithm: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ArchifyFinding {
+    pub id: String,
+    pub severity: String,
+    pub category: String,
+    pub title: String,
+    pub recommendation: String,
+    pub passed: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ArchifyAuditReport {
+    pub id: String,
+    pub target: String,
+    pub overall_score: u8,
+    pub security_score: u8,
+    pub architecture_score: u8,
+    pub performance_score: u8,
+    pub compliance_score: u8,
+    pub rust_unsafe_free: bool,
+    pub findings: Vec<ArchifyFinding>,
+    pub created_at: String,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AuthResponse {
     pub role: UserRole,

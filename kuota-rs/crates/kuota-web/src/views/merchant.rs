@@ -106,7 +106,7 @@ pub fn MerchantShell(
     let tok_sse = token.clone();
     Effect::new(move |_| {
         reload_all.run(());
-        let url = format!("/api/v1/merchants/me/sync/stream?token={}", tok_sse);
+        let url = api::api_url(&format!("/api/v1/merchants/me/sync/stream?token={}", tok_sse));
         if let Ok(es) = web_sys::EventSource::new(&url) {
             let on_open = Closure::<dyn FnMut(web_sys::MessageEvent)>::new(move |_| {
                 set_sse_status.set("SSE Tokio en vivo".into());

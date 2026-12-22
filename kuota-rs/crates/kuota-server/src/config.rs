@@ -35,6 +35,10 @@ pub struct AppConfig {
     pub whatsapp_access_token: Option<String>,
     pub gemini_api_key: Option<String>,
     pub pay360_api_key: Option<String>,
+    // Kuota CX (LiveKit WebRTC / VoIP)
+    pub livekit_url: String,
+    pub livekit_api_key: Option<String>,
+    pub livekit_api_secret: Option<String>,
 }
 
 impl AppConfig {
@@ -99,6 +103,9 @@ impl AppConfig {
             whatsapp_access_token: opt_env("WHATSAPP_ACCESS_TOKEN"),
             gemini_api_key: opt_env("GEMINI_API_KEY"),
             pay360_api_key: opt_env("KUOTA_360PAY_API_KEY"),
+            livekit_url: opt_env("LIVEKIT_URL").unwrap_or_else(|| "wss://cx.kuota.pro".into()),
+            livekit_api_key: opt_env("LIVEKIT_API_KEY"),
+            livekit_api_secret: opt_env("LIVEKIT_API_SECRET"),
         }
     }
 
@@ -108,5 +115,9 @@ impl AppConfig {
 
     pub fn whatsapp_live(&self) -> bool {
         self.whatsapp_phone_number_id.is_some() && self.whatsapp_access_token.is_some()
+    }
+
+    pub fn livekit_live(&self) -> bool {
+        self.livekit_api_key.is_some() && self.livekit_api_secret.is_some()
     }
 }

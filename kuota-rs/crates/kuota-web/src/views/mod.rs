@@ -1,6 +1,10 @@
+pub mod archify;
 pub mod auth;
 pub mod buyer;
+pub mod contenido;
+pub mod cx;
 pub mod lens_kyc;
 pub mod merchant;
+pub mod office;
 pub mod reconciliation;
 pub mod whatsapp;

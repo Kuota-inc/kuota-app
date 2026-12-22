@@ -10,6 +10,7 @@ RUN rustup target add wasm32-unknown-unknown \
 
 COPY Cargo.toml ./
 COPY crates ./crates
+COPY migrations ./migrations
 
 # 1. Compilar frontend Leptos a WebAssembly + bindings JS
 RUN cargo build -p kuota-web --target wasm32-unknown-unknown --release \
@@ -33,10 +34,12 @@ RUN apt-get update \
 WORKDIR /app
 COPY --from=builder /app/target/release/kuota-server /usr/local/bin/kuota-server
 COPY --from=builder /app/crates/kuota-web/dist /app/web
+COPY --from=builder /app/migrations /app/migrations
 
 ENV HOST=0.0.0.0 \
     PORT=8080 \
     KUOTA_WEB_DIST_DIR=/app/web \
+    KUOTA_MIGRATIONS_DIR=/app/migrations \
     RUST_LOG=kuota_server=info,tower_http=info
 
 USER kuota

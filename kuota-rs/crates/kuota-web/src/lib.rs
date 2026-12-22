@@ -1,6 +1,7 @@
 #![forbid(unsafe_code)]
-//! `kuota-web` — Aplicación web/móvil 100 % Rust (Leptos 0.8 + WebAssembly)
-//! alineada a `docs/DESIGN.md` y conectada en tiempo real al servidor Axum `kuota-server`.
+//! `kuota-web` — Ecosistema Kuota 100 % Rust (Leptos 0.8 + WebAssembly)
+//! Incluye Kuota App (Comercio + Comprador), Office/Growth, Contenido, CX Voice y Archify,
+//! alineado a `docs/DESIGN.md` y preparado tanto para Web como para APK Android.
 
 pub mod api;
 pub mod views;
@@ -21,8 +22,22 @@ pub fn start_app() {
     }
 }
 
+fn initial_surface_from_hash() -> String {
+    let hash = web_sys::window()
+        .and_then(|w| w.location().hash().ok())
+        .unwrap_or_default();
+    match hash.trim_start_matches('#') {
+        "office" => "office".into(),
+        "contenido" => "contenido".into(),
+        "cx" => "cx".into(),
+        "archify" => "archify".into(),
+        _ => "app".into(),
+    }
+}
+
 #[component]
 pub fn App() -> impl IntoView {
+    let (surface, set_surface) = signal(initial_surface_from_hash());
     let (session, set_session) = signal::<Option<AuthResponse>>(None);
     let (toast_msg, set_toast_msg) = signal::<Option<String>>(None);
 
@@ -60,19 +75,38 @@ pub fn App() -> impl IntoView {
         set_toast_msg.set(Some("Sesión cerrada correctamente.".into()));
     });
 
+    let landing_href = api::api_url("/landing");
+
     view! {
         <div class="app-shell">
-            {move || match session.get() {
-                None => view! {
-                    <views::auth::AuthScreen on_login=on_login on_toast=show_toast />
-                }.into_any(),
-                Some(auth) => match auth.role {
-                    UserRole::Merchant => view! {
-                        <views::merchant::MerchantShell auth=auth on_logout=on_logout on_toast=show_toast />
+            <div class="row-between" style="flex-wrap:wrap;gap:8px;margin-bottom:12px;">
+                <div class="row" style="flex-wrap:wrap;gap:6px;">
+                    <button type="button" class=move || if surface.get() == "app" { "tab active" } else { "tab" } on:click=move |_| set_surface.set("app".into())>"Kuota App"</button>
+                    <button type="button" class=move || if surface.get() == "office" { "tab active" } else { "tab" } on:click=move |_| set_surface.set("office".into())>"Office & Growth"</button>
+                    <button type="button" class=move || if surface.get() == "contenido" { "tab active" } else { "tab" } on:click=move |_| set_surface.set("contenido".into())>"Contenido"</button>
+                    <button type="button" class=move || if surface.get() == "cx" { "tab active" } else { "tab" } on:click=move |_| set_surface.set("cx".into())>"CX Voice"</button>
+                    <button type="button" class=move || if surface.get() == "archify" { "tab active" } else { "tab" } on:click=move |_| set_surface.set("archify".into())>"Archify"</button>
+                </div>
+                <a class="btn btn-secondary btn-sm" href=landing_href target="_blank">"Landing kuota.pro ↗"</a>
+            </div>
+
+            {move || match surface.get().as_str() {
+                "office" => view! { <views::office::OfficeSuiteView on_toast=show_toast /> }.into_any(),
+                "contenido" => view! { <views::contenido::ContenidoSuiteView on_toast=show_toast /> }.into_any(),
+                "cx" => view! { <views::cx::CxSuiteView on_toast=show_toast /> }.into_any(),
+                "archify" => view! { <views::archify::ArchifySuiteView on_toast=show_toast /> }.into_any(),
+                _ => match session.get() {
+                    None => view! {
+                        <views::auth::AuthScreen on_login=on_login on_toast=show_toast />
                     }.into_any(),
-                    UserRole::Buyer => view! {
-                        <views::buyer::BuyerShell auth=auth on_logout=on_logout on_toast=show_toast />
-                    }.into_any(),
+                    Some(auth) => match auth.role {
+                        UserRole::Merchant => view! {
+                            <views::merchant::MerchantShell auth=auth on_logout=on_logout on_toast=show_toast />
+                        }.into_any(),
+                        UserRole::Buyer => view! {
+                            <views::buyer::BuyerShell auth=auth on_logout=on_logout on_toast=show_toast />
+                        }.into_any(),
+                    }
                 }
             }}
 

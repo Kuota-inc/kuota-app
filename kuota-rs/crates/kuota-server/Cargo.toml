@@ -10,6 +10,7 @@ description = "Backend Axum + Tokio + SQLx + SSE 10K+ + MCP + Host WASM de Kuota
 kuota-core = { path = "../kuota-core" }
 kuota-crypto = { path = "../kuota-crypto" }
 axum.workspace = true
+base64.workspace = true
 chrono.workspace = true
 futures-util.workspace = true
 reqwest.workspace = true

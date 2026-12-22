@@ -64,6 +64,12 @@ pub struct MemoryStore {
     pub vouchers: Vec<VoucherRecord>,
     pub bank_entries: Vec<BankEntryRecord>,
     pub bank_dedupe_hashes: HashSet<String>,
+    // Ecosistema completo Rust: Landing (Libro Reclamaciones), Office/Growth, Contenido, CX y Archify
+    pub complaints: Vec<ComplaintRecord>,
+    pub growth_leads: Vec<GrowthLeadRecord>,
+    pub content_posts: Vec<ContentPostRecord>,
+    pub cx_calls: Vec<CxCallRecord>,
+    pub archify_audits: Vec<ArchifyAuditReport>,
 }
 
 pub struct AppState {
@@ -509,6 +515,162 @@ fn seed_demo_data(store: &mut MemoryStore, cfg: &AppConfig) {
         rejected_reason: None,
         created_at: (now - Duration::minutes(41)).to_rfc3339(),
     });
+
+    // Seed Ecosistema Completo Rust: Growth Leads, Contenido, CX VoIP y Archify
+    store.growth_leads = vec![
+        GrowthLeadRecord {
+            id: "lead_gam_01".into(),
+            business_name: "Confecciones Textiles San Pedro".into(),
+            owner_name: "Miriam Salazar".into(),
+            phone: "987441122".into(),
+            district: "La Victoria · Gamarra".into(),
+            category: "Moda y Confección".into(),
+            weekly_volume_cents: 1_850_000,
+            stage: "DEMO".into(),
+            assigned_to: "Josué Lovatón".into(),
+            notes: "Interesada en reemplazar POS 3.45% por KuotaPay 1% + validador Yape.".into(),
+            created_at: (now - Duration::hours(18)).to_rfc3339(),
+        },
+        GrowthLeadRecord {
+            id: "lead_sur_02".into(),
+            business_name: "Importaciones Tech Polvos Azules".into(),
+            owner_name: "Renzo Huerta".into(),
+            phone: "984220011".into(),
+            district: "La Victoria".into(),
+            category: "Electrónica".into(),
+            weekly_volume_cents: 2_600_000,
+            stage: "CONTACTED".into(),
+            assigned_to: "José Gonzales".into(),
+            notes: "Quiere catálogo en Kuota Commerce + Kuota Lens GS1 para 400 SKUs.".into(),
+            created_at: (now - Duration::hours(6)).to_rfc3339(),
+        },
+        GrowthLeadRecord {
+            id: "lead_mir_03".into(),
+            business_name: "Panadería Artesanal El Molino".into(),
+            owner_name: "Andrea Campos".into(),
+            phone: "991334455".into(),
+            district: "Miraflores".into(),
+            category: "Alimentos y Café".into(),
+            weekly_volume_cents: 980_000,
+            stage: "ACTIVE".into(),
+            assigned_to: "Rolando Quiroz".into(),
+            notes: "Activa en Plan Pro con Rocki IA en WhatsApp y boletas automáticas.".into(),
+            created_at: (now - Duration::days(2)).to_rfc3339(),
+        },
+    ];
+
+    store.content_posts = vec![
+        ContentPostRecord {
+            id: "post_seed_01".into(),
+            title: "2do Puesto Científica Founders 1G + S/ 3,000 capital semilla".into(),
+            channel: "LINKEDIN".into(),
+            status: "PUBLISHED".into(),
+            hook: "Una MYPE en Gamarra pierde hasta 3.45% + IGV en cada cobro tradicional.".into(),
+            body: "Kuota convierte tus ventas por Yape y Plin en historial verificable, cobra con KuotaPay al 1% + IGV y conecta tu catálogo a agentes de IA.".into(),
+            cta: "Prueba Kuota gratis en kuota.pro".into(),
+            hashtags: vec!["#Kuota".into(), "#FintechPeru".into(), "#Gamarra".into(), "#AgenticCommerce".into()],
+            author: "José Gonzales".into(),
+            scheduled_for: None,
+            updated_at: (now - Duration::hours(12)).to_rfc3339(),
+        },
+        ContentPostRecord {
+            id: "post_seed_02".into(),
+            title: "Demo en vivo: Validador Yape antifraude + voz en mostrador".into(),
+            channel: "TIKTOK".into(),
+            status: "SCHEDULED".into(),
+            hook: "¿Te mostraron una captura falsa de Yape en tu tienda?".into(),
+            body: "Con el motor nativo en Rust de Kuota Android, validas el pago real en milisegundos, anuncias el monto por voz y bloqueas envíos salientes o promos.".into(),
+            cta: "Descarga Kuota en Play Store".into(),
+            hashtags: vec!["#Yape".into(), "#Plin".into(), "#EmprendedoresPeru".into()],
+            author: "Josué Lovatón".into(),
+            scheduled_for: Some((now + Duration::hours(20)).to_rfc3339()),
+            updated_at: now_iso.clone(),
+        },
+    ];
+
+    store.cx_calls = vec![
+        CxCallRecord {
+            id: "call_seed_01".into(),
+            caller_phone: "+51999111222".into(),
+            caller_name: "Moda Gamarra Studio".into(),
+            merchant_id: Some(m1_id.clone()),
+            queue: "SOPORTE".into(),
+            channel: "LIVEKIT_WEBRTC".into(),
+            status: "ACTIVE_AI".into(),
+            handled_by: "Rocki Voice AI".into(),
+            wait_seconds: 3,
+            duration_seconds: 64,
+            room_name: "kuota-cx-gamarra-01".into(),
+            transcript: vec![
+                "Cliente: Hola, quiero activar boleta automática con Nubefact.".into(),
+                "Rocki Voice AI: Hola, soy Rocki, asistente virtual de IA de Kuota CX. Ya verifiqué tu RUC 20131312955; solo pega tu token OSE en la pestaña SUNAT y lo ciframos con AES-256-GCM.".into(),
+            ],
+            created_at: (now - Duration::minutes(4)).to_rfc3339(),
+        },
+        CxCallRecord {
+            id: "call_seed_02".into(),
+            caller_phone: "+51987554433".into(),
+            caller_name: "Distribuidora Norte".into(),
+            merchant_id: None,
+            queue: "VENTAS".into(),
+            channel: "SIP_ASTERISK".into(),
+            status: "QUEUED".into(),
+            handled_by: "Cola Prioritaria Lima".into(),
+            wait_seconds: 12,
+            duration_seconds: 0,
+            room_name: "kuota-cx-ventas-02".into(),
+            transcript: vec![
+                "IVR: Llamada entrante derivada desde Asterisk SIP Trunk a cola VENTAS.".into(),
+            ],
+            created_at: (now - Duration::minutes(1)).to_rfc3339(),
+        },
+    ];
+
+    store.archify_audits = vec![ArchifyAuditReport {
+        id: "aud_kuota_rs_01".into(),
+        target: "kuota-rs (Monorepo Full-Stack Rust v5.23.0)".into(),
+        overall_score: 97,
+        security_score: 98,
+        architecture_score: 97,
+        performance_score: 99,
+        compliance_score: 94,
+        rust_unsafe_free: true,
+        findings: vec![
+            ArchifyFinding {
+                id: "ARC-01".into(),
+                severity: "INFO".into(),
+                category: "Memoria & Seguridad".into(),
+                title: "#![forbid(unsafe_code)] activo en kuota-core, kuota-crypto, kuota-server y kuota-web".into(),
+                recommendation: "Mantener el límite FFI exclusivamente dentro de kuota-android-jni.".into(),
+                passed: true,
+            },
+            ArchifyFinding {
+                id: "ARC-02".into(),
+                severity: "INFO".into(),
+                category: "Criptografía".into(),
+                title: "Paridad byte a byte Node↔Rust en AES-256-GCM v1 y scrypt(N=16384,r=8,p=1)".into(),
+                recommendation: "Rotar KUOTA_SESSION_SECRET y KUOTA_PIN_PEPPER en producción vía Railway Secrets.".into(),
+                passed: true,
+            },
+            ArchifyFinding {
+                id: "ARC-03".into(),
+                severity: "INFO".into(),
+                category: "Concurrencia 10K+".into(),
+                title: "SSE con tokio::sync::broadcast (0 threads por conexión) + ETag/304".into(),
+                recommendation: "Activar múltiples réplicas en Railway cuando se superen 10,000 conexiones SSE simultáneas.".into(),
+                passed: true,
+            },
+            ArchifyFinding {
+                id: "ARC-04".into(),
+                severity: "LOW".into(),
+                category: "Cumplimiento Ley 29733".into(),
+                title: "Divulgación IA Rocki, Libro de Reclamaciones Virtual y minimización KYC Didit activos".into(),
+                recommendation: "Completar inscripción del banco de datos en el RNPDP del MINJUSDH.".into(),
+                passed: true,
+            },
+        ],
+        created_at: now_iso.clone(),
+    }];
 
     store.audit_chain.append(
         &cfg.audit_secret,

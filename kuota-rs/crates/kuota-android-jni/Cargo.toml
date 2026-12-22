@@ -1,0 +1,16 @@
+[package]
+name = "kuota-android-jni"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+description = "Puente nativo Android JNI (.so) en Rust que expone kuota-core (Validador Yape/Plin, GS1 GTIN, RUC, Pricing y Conciliación) a Kotlin"
+
+[lib]
+name = "kuota_android_jni"
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+kuota-core = { path = "../kuota-core" }
+jni = "0.21"
+serde_json.workspace = true

@@ -1,51 +1,38 @@
-# Kuota Full-Stack Rust (`kuota-rs`)
+# Kuota — Ecosistema 100 % Full-Stack Rust (`kuota-rs`)
 
-Reescritura completa **full-stack en Rust** (`#![forbid(unsafe_code)]`, edición 2024) de la plataforma **Kuota Perú v5.23.0** — construida en paralelo a `backend/` (Node.js) y `frontend/` (React) sin alterar producción.
+Monorepo unificado en **Rust** (edición 2024) que cubre todo el ecosistema **Kuota Perú v5.23.0** — API, Base de datos SQLx (64 migraciones PostgreSQL), WebAssembly SPA (Leptos 0.8), Landing SSR (`kuota.pro`), Office/Growth, Contenido, CX VoIP/LiveKit, Archify y motor nativo **Android JNI (`.so`) + APK firmado**.
 
-## Arquitectura del Workspace
+## Arquitectura del Workspace (5 crates)
 
-| Crate | Rol | Tecnología |
+| Crate | Rol | Seguridad / Target |
 | --- | --- | --- |
-| `crates/kuota-core` | Dominio compartido nativo + WASM: tarifas `1% + IGV` (mín. `S/ 4.50 + IGV`), validador antifraude Yape/Plin/Bancos, DNI/RUC mod-11/CCI, PIN, Guardrails Comprador Fase 1, **Kuota Lens GS1 Mod-10**, y **Motor de Conciliación Bancaria** | Pure Rust (`no_std`-friendly, compiles to `wasm32`) |
-| `crates/kuota-crypto` | Primitivas criptográficas **100 % interoperables byte a byte** con `backend/src/security/crypto.ts`: AES-256-GCM (`v1:iv:tag:ct`), `scrypt$16384$8$1` sobre `HMAC-SHA256`, `canonical_json`, `safe_equal` y `AuditChain` HMAC-SHA256 | `aes-gcm`, `scrypt`, `hmac`, `sha2`, `subtle` |
-| `crates/kuota-server` | Servidor HTTP de alto rendimiento (10K+ SSE `tokio::sync::broadcast`, `ETag`/`304`, Auth dual, KuotaPay 360 Pay, Tienda SSR `/t/:slug`, MCP `/mcp` + `/.well-known/ucp`, **SQLx sobre las 64 migraciones PostgreSQL**, **KYC Decolecta RENIEC/SUNAT + Didit v3**, **WhatsApp Cloud API v21 + Rocki IA**, **Kuota Lens GS1 + Gemini Vision**, **Conciliación Bancaria CSV + SHA-256**) | Axum 0.8, Tokio, SQLx 0.8 (rustls), Reqwest (rustls), Tower-HTTP |
-| `crates/kuota-web` | Aplicación WebAssembly SPA siguiendo al detalle `docs/DESIGN.md` (`#E6EDFD`, `#FFFEFF`, `#AFC5F6`, `#1A3BB0`, `#0B2545`, `Plus Jakarta Sans` + `Inter`) con vistas completas para Comercio (Validador, KuotaPay, **Conciliación**, Catálogo, **Lens IA & KYC**, **WhatsApp IA**, SUNAT/MCP) y Comprador (Hard-Gate de límites, Red de Comercios, Órdenes 360 Pay) | Leptos 0.8 CSR + `wasm-bindgen 0.2.130` |
+| `crates/kuota-core` | Dominio compartido nativo + WASM + Android JNI: tarifas `1% + IGV` (mín. `S/ 4.50 + IGV`), validador antifraude Yape/Plin/Bancos, DNI/RUC mod-11/CCI, PIN, Guardrails Comprador Fase 1, **Kuota Lens GS1 Mod-10**, **Conciliación Bancaria** y DTOs del ecosistema | `#![forbid(unsafe_code)]` · Native + `wasm32` + Android ARM64/ARMv7/x86_64 |
+| `crates/kuota-crypto` | Primitivas criptográficas **100 % interoperables byte a byte** con Node.js `crypto.ts`: AES-256-GCM (`v1:iv:tag:ct`), `scrypt$16384$8$1` sobre `HMAC-SHA256`, `canonical_json`, `safe_equal` y `AuditChain` HMAC-SHA256 | `#![forbid(unsafe_code)]` |
+| `crates/kuota-server` | Servidor Axum 0.8 + Tokio + SQLx (64 migraciones en `migrations/`) sirviendo **todas las superficies**: Kuota App (`/api/v1/*`, SSE 10K+, `ETag/304`, MCP `/mcp`, SSR `/t/:slug`, KYC Didit/Decolecta, WhatsApp Cloud API/Rocki IA, Kuota Lens GS1/Gemini, Conciliación CSV), **Landing `kuota.pro`** (`/landing`, `/landing/libro-de-reclamaciones`, `/landing/privacidad`, `/landing/terminos`), **Office/Growth CRM** (`/api/v1/office/*`), **Contenido IA** (`/api/v1/contenido/*`), **CX LiveKit JWT HS256** (`/api/v1/cx/*`) y **Archify Auditor** (`/api/v1/archify/*`) | `#![forbid(unsafe_code)]` · Linux / Windows / Docker / Railway |
+| `crates/kuota-web` | Aplicación SPA en **Leptos 0.8 + WebAssembly** (`DESIGN.md`) con switcher integrado para **Kuota App**, **Office & Growth**, **Contenido**, **CX Voice** y **Archify**, más soporte `<meta name="kuota-api-base">` para ejecutarse tanto en web como embebida dentro del APK Android | `#![forbid(unsafe_code)]` · `wasm-bindgen 0.2.130` |
+| `crates/kuota-android-jni` | Librería nativa compartida `libkuota_android_jni.so` (`cdylib`) consumida por `pe.kuota.app.KuotaRustBridge` en Android para ejecutar el Validador Yape/Plin, GS1 GTIN, RUC, Pricing y parser de vouchers en código máquina ARM64/ARMv7/x86_64 | FFI JNI mínimo sobre `kuota-core` seguro |
 
-## Inicio Rápido Local (cero configuración)
+## Comandos rápidos
 
 ```powershell
-# 1. Compilar el frontend Leptos a WebAssembly
+# 1. Pruebas completas (27 tests en 10 suites: unitarias, interop Node↔Rust, JNI, migraciones y E2E de las 6 superficies)
 cd kuota-rs
+cargo test -p kuota-core -p kuota-crypto -p kuota-android-jni -p kuota-server
+
+# 2. Compilar SPA WebAssembly (Leptos 0.8)
 .\build-web.ps1
 
-# 2. Ejecutar suite completa de pruebas (unitarias, interop Node↔Rust, migraciones y E2E Fase 1 + Fase 2)
-cargo test -p kuota-core -p kuota-crypto -p kuota-server
+# 3. Compilar librerías nativas Android JNI (.so) + APK Release firmado con WASM embebido
+.\build-android-rust-apk.ps1 -ApiBaseUrl "https://kuota-app-production.up.railway.app"
 
-# 3. Compilar e iniciar el servidor nativo (sirve API + MCP + SSR + SPA WASM en http://127.0.0.1:8080)
+# 4. Levantar servidor local o con PostgreSQL 16 + Redis en Docker
 cargo run -p kuota-server --release
-```
-
-### Cuentas Demo Pre-cargadas (PIN `847295`)
-- **Soy comercio:** `999111222` (*Moda Gamarra Studio*, `/t/moda-gamarra`, Plan PRO) o `999333444` (*Café & Tostaduría Barranco*, `/t/cafe-barranco`).
-- **Quiero comprar:** `999888777` (*Ana Torres* — inicia sin límites para probar el bloqueo duro Fase 1).
-
-## Docker & PostgreSQL (64 migraciones de Kuota)
-
-```powershell
-cd kuota-rs
 docker compose up --build
 ```
 
-- Monta `../backend/migrations` en PostgreSQL 16 y en `/app/migrations` para sincronizar `public.schema_migrations` vía SQLx al arrancar.
-- Si `DATABASE_URL` no está definido, opera automáticamente en modo `IN_MEMORY_SANDBOX` listo para desarrollo y CI.
-
-## Variables de Entorno Fase 2 (Opcionales — activan integraciones reales sin tocar código)
-
-| Variable | Integración |
-| --- | --- |
-| `DATABASE_URL` / `KUOTA_MIGRATIONS_DIR` | Pool SQLx PostgreSQL (20 conexiones) + 64 migraciones SQL |
-| `KUOTA_RENIEC_API_TOKEN` / `KUOTA_RENIEC_PROVIDER` | Decolecta RENIEC DNI + SUNAT RUC (caché L1 memoria + L2 PG 30 días) |
-| `DIDIT_API_KEY` / `DIDIT_WORKFLOW_ID` / `DIDIT_WEBHOOK_SECRET` / `DIDIT_CALLBACK_URL` | KYC Biométrico Didit v3 con `X-Signature-V2`, anti-suplantación `DNI_MISMATCH` y guarda P0-09 |
-| `WHATSAPP_VERIFY_TOKEN` / `WHATSAPP_APP_SECRET` / `WHATSAPP_PHONE_NUMBER_ID` / `WHATSAPP_ACCESS_TOKEN` | Meta WhatsApp Business Cloud API v21.0 + Agente Rocki IA |
-| `GEMINI_API_KEY` | Kuota Lens IA (Gemini 2.5 Flash Vision + GS1 GTIN Perú 775) |
-| `KUOTA_360PAY_API_KEY` / `KUOTA_SANDBOX=0` | KuotaPay 360 Pay Producción |
+## Producción en vivo
+- **Servicio Railway (Rust + PostgreSQL 18):** `https://kuota-app-production.up.railway.app`
+  - App SPA WASM: `/` (Comercio + Comprador + Office + Contenido + CX + Archify)
+  - Landing SSR: `/landing` · Libro de Reclamaciones: `/landing/libro-de-reclamaciones`
+  - Tienda SSR: `/t/moda-gamarra` · MCP: `POST /mcp` · UCP: `/.well-known/ucp` · Salud: `/api/v1/health/deep`
+- **APK Android Rust firmado:** `releases/Kuota-Rust-v5.23.0.apk` (con `libkuota_android_jni.so` para `arm64-v8a`, `armeabi-v7a`, `x86_64` + `kuota_web_bg.wasm`).

@@ -34,6 +34,9 @@ async fn test_app() -> axum::Router {
         whatsapp_access_token: None,
         gemini_api_key: None,
         pay360_api_key: None,
+        livekit_url: "wss://cx.kuota.pro".into(),
+        livekit_api_key: Some("devkey_test".into()),
+        livekit_api_secret: Some("super_secret_livekit_key_0123456789".into()),
     };
     let state = Arc::new(AppState::initialize(cfg).await);
     build_app(state)
@@ -490,4 +493,107 @@ async fn phase2_kyc_whatsapp_lens_and_reconciliation_e2e() {
     assert_eq!(st, StatusCode::OK);
     assert!(ov["reconciled_count"].as_u64().unwrap() >= 2);
     assert_eq!(ov["duplicate_suspect_count"], 1);
+}
+
+#[tokio::test]
+async fn ecosystem_all_5_surfaces_in_rust_e2e() {
+    let app = test_app().await;
+
+    // 1. Kuota Landing SSR + Libro de Reclamaciones virtual INDECOPI
+    let req_land = Request::builder().method(Method::GET).uri("/landing").body(Body::empty()).unwrap();
+    let res_land = app.clone().oneshot(req_land).await.unwrap();
+    assert_eq!(res_land.status(), StatusCode::OK);
+    let html = String::from_utf8(res_land.into_body().collect().await.unwrap().to_bytes().to_vec()).unwrap();
+    assert!(html.contains("kuota.pro"));
+    assert!(html.contains("Libro de Reclamaciones"));
+
+    let (st, _, lr) = json_call(
+        &app,
+        Method::POST,
+        "/api/v1/public/complaints",
+        None,
+        Some(json!({
+            "full_name": "María López",
+            "doc_number": "44556677",
+            "email": "maria@ejemplo.pe",
+            "phone": "988776655",
+            "complaint_type": "RECLAMO",
+            "detail": "Demora en la acreditación de boleta electrónica SUNAT.",
+            "request": "Solicito confirmación del comprobante."
+        })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::CREATED);
+    assert!(lr["sheet_number"].as_str().unwrap().starts_with("LR-2026-"));
+
+    // 2. Kuota Office & Growth CRM + Go-Live Readiness
+    let (st, _, off) = json_call(&app, Method::GET, "/api/v1/office/overview", None, None).await;
+    assert_eq!(st, StatusCode::OK);
+    assert!(off["total_merchants"].as_u64().unwrap() >= 2);
+    assert!(off["checks"].as_array().unwrap().len() >= 8);
+
+    let (st, _, lead) = json_call(
+        &app,
+        Method::POST,
+        "/api/v1/office/leads",
+        None,
+        Some(json!({
+            "business_name": "Galería El Rey Jeans",
+            "owner_name": "Víctor Mendoza",
+            "phone": "991223344",
+            "district": "Gamarra"
+        })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::CREATED);
+    let lid = lead["id"].as_str().unwrap();
+    let (st, _, moved) = json_call(
+        &app,
+        Method::POST,
+        &format!("/api/v1/office/leads/{lid}/stage"),
+        None,
+        Some(json!({ "stage": "ACTIVE" })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(moved["stage"], "ACTIVE");
+
+    // 3. Kuota Contenido + Generador IA
+    let (st, _, generated) = json_call(
+        &app,
+        Method::POST,
+        "/api/v1/contenido/generate",
+        None,
+        Some(json!({ "topic": "Ahorro de comisiones en Gamarra", "channel": "LINKEDIN" })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    assert!(generated["draft"]["hook"].as_str().unwrap().len() > 10);
+
+    // 4. Kuota CX + Emisor nativo JWT HS256 de LiveKit
+    let (st, _, lk) = json_call(
+        &app,
+        Method::POST,
+        "/api/v1/cx/livekit/token",
+        None,
+        Some(json!({ "room_name": "kuota-cx-test", "identity": "agente-jose" })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    let jwt = lk["token"].as_str().unwrap();
+    assert_eq!(jwt.split('.').count(), 3);
+    assert_eq!(lk["algorithm"], "HS256-PURE-RUST");
+
+    // 5. Archify Auditoría de Arquitectura & Seguridad
+    let (st, _, aud) = json_call(
+        &app,
+        Method::POST,
+        "/api/v1/archify/audits/run",
+        None,
+        Some(json!({ "target": "Kuota Rust Ecosistema Completo" })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::CREATED);
+    assert_eq!(aud["rust_unsafe_free"], true);
+    assert!(aud["overall_score"].as_u64().unwrap() >= 90);
 }
