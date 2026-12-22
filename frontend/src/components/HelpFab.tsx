@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { ChevronDown, Compass, HelpCircle, MessageCircle, X } from 'lucide-react';
 import { getMerchantId } from '../api/client';
-import { whatsappLink } from '../config/support';
+import { hasSupportWhatsApp, supportDisplay, whatsappLink } from '../config/support';
 import { feeLabel } from '../config/fee';
 import { hapticLight } from '../lib/haptics';
 
@@ -119,7 +119,7 @@ export const HelpFab: React.FC<HelpFabProps> = ({ screenName, onStartTour, inlin
               className="w-full h-14 rounded-full lg-btn-primary text-[#FFFEFF] font-display font-semibold text-[15px] flex items-center justify-center gap-2"
             >
               <MessageCircle size={18} />
-              Soporte por WhatsApp
+              {hasSupportWhatsApp ? 'Soporte por WhatsApp' : `Escribir a soporte (${supportDisplay()})`}
             </a>
 
             <div className="space-y-2">

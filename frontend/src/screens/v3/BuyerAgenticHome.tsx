@@ -20,7 +20,7 @@ import {
 import { useToast } from '../../components/toast-context';
 import { QrCode } from '../../components/QrCode';
 import { HelpFab } from '../../components/HelpFab';
-import { supportDisplay, whatsappLink } from '../../config/support';
+import { hasSupportWhatsApp, supportDisplay, whatsappLink } from '../../config/support';
 import { hasBuyerPendingPaymentDetails, isBuyerOrderPaymentConfirmed, isBuyerOrderPaymentFailed, startBuyerOrderPaymentPolling } from '../../lib/buyerPaymentPolling';
 import {
   CheckCircle2,
@@ -793,10 +793,10 @@ export const BuyerAgenticHome: React.FC<BuyerAgenticHomeProps> = ({
             </div>
             <div className="relative z-10">
               <p className="font-display text-[36px] leading-none font-bold tracking-[-0.03em] tabular-nums">
-                {soles(budget?.remaining_month_cents ?? 60000)}
+                {soles(budget?.remaining_month_cents ?? 0)}
               </p>
               <p className="text-xs text-[#E6EDFD]/90 mt-2 tabular-nums">
-                Gastado {soles(budget?.spent_this_month_cents ?? 0)} de {soles(budget?.monthly_cents ?? 60000)} · Máx. {soles(budget?.per_order_max_cents ?? 15000)} por compra
+                Gastado {soles(budget?.spent_this_month_cents ?? 0)} de {soles(budget?.monthly_cents ?? 0)} · Máx. {soles(budget?.per_order_max_cents ?? 0)} por compra
               </p>
               {budget?.daily_cents ? (
                 <p className="text-xs text-[#AFC5F6] mt-1 tabular-nums">
@@ -997,7 +997,7 @@ export const BuyerAgenticHome: React.FC<BuyerAgenticHomeProps> = ({
                   </span>
                 </div>
                 <p className="text-[11px] text-[#4A5F7E] tabular-nums truncate">
-                  Tope {soles(budget?.per_order_max_cents ?? 15000)}/compra · 360 Pay
+                  Tope {soles(budget?.per_order_max_cents ?? 0)}/compra · 360 Pay
                 </p>
               </div>
             </div>
@@ -2003,7 +2003,7 @@ export const BuyerAgenticHome: React.FC<BuyerAgenticHomeProps> = ({
 
             <div className="p-3 rounded-[18px] bg-[#E6EDFD]/60 text-xs text-[#4A5F7E] flex items-center gap-2">
               <Lock size={14} className="text-[#1A3BB0] shrink-0" />
-              <span>Soporte directo Kuota por WhatsApp ({supportDisplay()}).</span>
+              <span>{hasSupportWhatsApp ? `Soporte directo Kuota por WhatsApp (${supportDisplay()}).` : `Soporte directo Kuota (${supportDisplay()}).`}</span>
             </div>
           </section>
         </div>

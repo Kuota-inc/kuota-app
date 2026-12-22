@@ -183,7 +183,7 @@ h1{font-family:'Plus Jakarta Sans',sans-serif;font-size:19px;font-weight:700;mar
 <meta name="theme-color" content="#E6EDFD">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
-<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
 <meta name="apple-mobile-web-app-title" content="Caja Kuota">
 <link rel="manifest" href="/caja/${encodedToken}/manifest.webmanifest">
 <link rel="icon" type="image/png" href="/brand/LogoKuota_.png">
@@ -203,10 +203,10 @@ h1,.amt,.btn,.bar b,.verdict,.codebox b{font-family:'Plus Jakarta Sans','Inter',
 @keyframes pulse{0%,100%{opacity:1}50%{opacity:.35}}
 .hero h1{font-size:21px;font-weight:700;letter-spacing:-.02em;margin-top:12px;line-height:1.15}
 .hero p{font-size:12.5px;color:#AFC5F6;margin-top:4px}
-.bar{background:#FFFEFF;border:1px solid rgba(175,197,246,.65);border-radius:22px;padding:13px 15px;display:flex;align-items:center;justify-content:space-between;gap:10px;box-shadow:0 2px 8px rgba(11,37,69,.05)}
+.bar{background:#FFFEFF;border:1px solid rgba(175,197,246,.65);border-radius:22px;padding:13px 15px;display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px;box-shadow:0 2px 8px rgba(11,37,69,.05)}
 .bar b{display:block;font-size:13.5px;font-weight:600}
 .bar span{font-size:11.5px;color:#4A5F7E}
-.btns{display:flex;gap:6px}
+.btns{display:flex;flex-wrap:wrap;gap:6px}
 .btn{border:1px solid #AFC5F6;background:#E6EDFD;color:#0B2545;border-radius:999px;padding:8px 12px;font-size:11.5px;font-weight:600;cursor:pointer}
 .btn.on{background:#1A3BB0;border-color:#1A3BB0;color:#FFFEFF}
 .search{width:100%;padding:14px 16px;border-radius:999px;border:1px solid #AFC5F6;background:#FFFEFF;font-size:14px;font-weight:500;color:#0B2545;outline:none}
@@ -268,6 +268,8 @@ h1,.amt,.btn,.bar b,.verdict,.codebox b{font-family:'Plus Jakarta Sans','Inter',
   var initialized = false;
   var voiceOn = true;
   var sseConnected = false;
+  var sseFallback = false;
+  var lastEtag = '';
   var wakeWanted = true;
   var wakeSentinel = null;
 
@@ -396,18 +398,26 @@ h1,.amt,.btn,.bar b,.verdict,.codebox b{font-family:'Plus Jakarta Sans','Inter',
   qEl.addEventListener('input', render);
 
   function poll(){
-    fetch(FEED_URL, { cache: 'no-store' })
+    var headers = {};
+    if (lastEtag) headers['If-None-Match'] = lastEtag;
+    fetch(FEED_URL, { headers: headers })
       .then(function(r){
+        if (r.status === 304) {
+          statusEl.textContent = sseConnected ? 'En vivo' : 'En vivo (auto)';
+          return null;
+        }
         if (r.status === 404) {
           statusEl.textContent = 'Enlace revocado';
           listEl.innerHTML = '<div class="empty">Este enlace fue desactivado por el propietario.</div>';
           return null;
         }
+        var et = r.headers.get('ETag');
+        if (et) lastEtag = et;
         return r.json();
       })
       .then(function(data){
         if (!data || !Array.isArray(data.items)) return;
-        statusEl.textContent = 'En vivo';
+        statusEl.textContent = sseConnected ? 'En vivo' : 'En vivo (auto)';
         var incoming = data.items;
         if (initialized) {
           incoming.forEach(function(it){
@@ -428,12 +438,13 @@ h1,.amt,.btn,.bar b,.verdict,.codebox b{font-family:'Plus Jakarta Sans','Inter',
   }
 
   function connectStream(){
-    if (!('EventSource' in window)) return;
+    if (!('EventSource' in window)) { sseFallback = true; return; }
     try {
       var es = new EventSource(STREAM_URL);
       es.addEventListener('connected', function(){
         sseConnected = true;
-        statusEl.textContent = 'En vivo (SSE)';
+        sseFallback = false;
+        statusEl.textContent = 'En vivo';
       });
       es.addEventListener('payment', function(ev){
         try {
@@ -454,14 +465,17 @@ h1,.amt,.btn,.bar b,.verdict,.codebox b{font-family:'Plus Jakarta Sans','Inter',
       });
       es.onerror = function(){
         sseConnected = false;
-        statusEl.textContent = 'Reconectando…';
+        sseFallback = true;
+        statusEl.textContent = 'En vivo (auto)';
+        try { es.close(); } catch(_e){}
+        setTimeout(function(){ if (!sseConnected) connectStream(); }, 30000);
       };
-    } catch(_e){}
+    } catch(_e){ sseFallback = true; }
   }
 
   poll();
   connectStream();
-  setInterval(function(){ if (!sseConnected) poll(); }, 18000);
+  setInterval(function(){ if (!sseConnected) poll(); }, 5000);
 })();
 </script>
 </body>

@@ -255,10 +255,23 @@
   }
 
   function computeCustomerRows() {
+    if (state.customersData && Array.isArray(state.customersData.customers) && state.customersData.customers.length) {
+      return state.customersData.customers.map((c) => ({
+        name: c.name || 'Cliente',
+        phone: c.phone || '—',
+        totalOrders: Number(c.orders_count || 0),
+        paidOrders: Number(c.orders_count || 0),
+        spent: Number(c.total_spent_cents || 0),
+        fiado: Number(c.pending_fiado_cents || 0),
+        channel: c.favorite_channel || 'YAPE',
+        tags: Array.isArray(c.tags) ? c.tags : [],
+        whatsappUrl: typeof c.whatsapp_url === 'string' && /^https:\/\/wa\.me\//i.test(c.whatsapp_url) ? c.whatsapp_url : ''
+      }));
+    }
     const map = new Map();
     for (const o of state.orders || []) {
       const key = o.buyer_phone || o.buyer_name || o.id;
-      const prev = map.get(key) || { name: o.buyer_name || 'Cliente Web', phone: o.buyer_phone || '—', totalOrders: 0, paidOrders: 0, spent: 0 };
+      const prev = map.get(key) || { name: o.buyer_name || 'Cliente Web', phone: o.buyer_phone || '—', totalOrders: 0, paidOrders: 0, spent: 0, fiado: 0, channel: o.channel || 'WEB', tags: [], whatsappUrl: '' };
       prev.totalOrders += 1;
       if (PAID_STATUSES.includes(o.status)) {
         prev.paidOrders += 1;
@@ -271,22 +284,31 @@
 
   function renderCustomers() {
     const rows = computeCustomerRows();
+    const vipCount = Number(state.customersData?.vip_count || 0);
+    const fiadoCount = Number(state.customersData?.with_fiado_count || 0);
     return (
       '<div class="page-head">' +
-      '<div><h1 class="page-title">Clientes</h1><p class="page-sub">' + rows.length + ' compradores registrados (monto calculado solo con pedidos confirmados/pagados).</p></div>' +
+      '<div><h1 class="page-title">Clientes (CRM Unificado)</h1><p class="page-sub">' + rows.length + ' clientes consolidados (Yape/Plin, Tienda Web, Fiado y WhatsApp)' + (vipCount ? ' · ' + vipCount + ' VIP' : '') + (fiadoCount ? ' · ' + fiadoCount + ' con fiado' : '') + '.</p></div>' +
       '<button type="button" class="btn btn-outline" id="btnExportCustomersCsv">Exportar CSV</button>' +
       '</div>' +
       '<div class="card"><div class="table-wrap"><table>' +
-      '<thead><tr><th>Nombre</th><th>Celular</th><th>Pedidos pagados / total</th><th>Total comprado</th></tr></thead>' +
+      '<thead><tr><th>Nombre</th><th>Celular / Canal</th><th>Pedidos / Tags</th><th>Total comprado</th><th class="col-right">Contacto</th></tr></thead>' +
       '<tbody>' +
       (!rows.length
-        ? '<tr><td colspan="4" class="empty-cell">Aún no hay compradores en tu tienda online.</td></tr>'
+        ? '<tr><td colspan="5" class="empty-cell">Aún no hay compradores registrados en tu negocio.</td></tr>'
         : rows
             .map(
               (c) =>
-                '<tr><td><strong>' + esc(c.name) + '</strong></td><td>' + esc(c.phone) + '</td>' +
-                '<td><strong>' + c.paidOrders + '</strong> <span class="muted-xs">/ ' + c.totalOrders + '</span></td>' +
-                '<td><strong>' + fmt(c.spent) + '</strong></td></tr>'
+                '<tr><td><strong>' + esc(c.name) + '</strong>' +
+                (c.fiado > 0 ? '<div class="muted-xs">Fiado pendiente: ' + fmt(c.fiado) + '</div>' : '') +
+                '</td><td>' + esc(c.phone) + '<div class="muted-xs">' + esc(c.channel) + '</div></td>' +
+                '<td><strong>' + c.paidOrders + '</strong>' + (c.totalOrders > c.paidOrders ? ' <span class="muted-xs">/ ' + c.totalOrders + '</span>' : '') +
+                (c.tags.length ? ' <div>' + c.tags.slice(0, 3).map((t) => '<span class="pill pill-purple pill-gap">' + esc(t) + '</span>').join('') + '</div>' : '') +
+                '</td>' +
+                '<td><strong>' + fmt(c.spent) + '</strong></td>' +
+                '<td class="col-right">' +
+                (c.whatsappUrl ? '<a class="btn btn-outline btn-sm" href="' + esc(c.whatsappUrl) + '" target="_blank" rel="noopener noreferrer">WhatsApp ↗</a>' : '<span class="muted-xs">—</span>') +
+                '</td></tr>'
             )
             .join('')) +
       '</tbody></table></div></div>'

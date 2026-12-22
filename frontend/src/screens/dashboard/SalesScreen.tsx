@@ -633,7 +633,7 @@ export const SalesScreen: React.FC<SalesScreenProps> = ({
           <div className="space-y-2">
             {sales.length === 0 ? (
               <div className="p-6 bg-white rounded-2xl border border-dashed border-[#c5cfe8] text-center text-xs text-[#4a5f7e]">
-                No hay pagos que coincidan con este filtro. Recuerda que en Kuota v2 todas las ventas se validan desde pagos reales.
+                No hay pagos que coincidan con este filtro. Recuerda que en Kuota todas las ventas se validan desde pagos reales.
               </div>
             ) : (
               sales.map((sale) => {

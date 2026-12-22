@@ -43,7 +43,7 @@ import { Capacitor } from '@capacitor/core';
 import { isCancelled, promptPin } from '../../api/payments';
 import { v2Api } from '../../api/v2';
 import { useToast } from '../../components/toast-context';
-import { supportDisplay, whatsappLink } from '../../config/support';
+import { hasSupportWhatsApp, supportDisplay, whatsappLink } from '../../config/support';
 import { readSwr, writeSwr } from '../../lib/swrCache';
 import { KuotaBiometric } from '../../plugins/kuotaBiometric';
 import { KuotaNotifications } from '../../plugins/kuotaNotifications';
@@ -100,6 +100,7 @@ interface ProfileScreenProps {
   onFormalStatusChange?: (formal: boolean) => void;
   onSwitchToBuyer?: () => void | Promise<void>;
   onOpenTour?: () => void;
+  onOpenCounter?: () => void;
   initialFocus?: 'validator' | null;
 }
 
@@ -142,6 +143,7 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
   onFormalStatusChange,
   onSwitchToBuyer,
   onOpenTour,
+  onOpenCounter,
   initialFocus = null
 }) => {
   const toast = useToast();
@@ -161,10 +163,15 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
   const [avatarBusy, setAvatarBusy] = useState(false);
   const [photoSheet, setPhotoSheet] = useState(false);
 
-  // P3 · Facturación para boletas automáticas (solo formal)
+  // P3 · Facturación para boletas automáticas y OSE SUNAT (solo formal)
   const [billingSeries, setBillingSeries] = useState('B001');
   const [billingEmail, setBillingEmail] = useState('');
   const [billingEnabled, setBillingEnabled] = useState(true);
+  const [oseProvider, setOseProvider] = useState('NUBEFACT');
+  const [oseApiUrl, setOseApiUrl] = useState('');
+  const [oseApiToken, setOseApiToken] = useState('');
+  const [oseConfigured, setOseConfigured] = useState(false);
+  const [oseMerchantOwn, setOseMerchantOwn] = useState(false);
 
   // P4 / P5 · Suscripciones, facturas de Kuota, Equipo Pro (APK-025) y FAQ remota (APK-066)
   const [subscriptions, setSubscriptions] = useState<any[]>([]);
@@ -408,19 +415,60 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
     }
   };
 
+  const loadBillingConfig = async () => {
+    try {
+      const b = await v2Api.getBilling();
+      setBillingSeries(b.billing_series || 'B001');
+      setBillingEmail(b.billing_email || '');
+      setBillingEnabled(b.billing_enabled !== false);
+      setOseProvider(b.ose_provider || 'NUBEFACT');
+      setOseApiUrl(b.ose_api_url || '');
+      setOseApiToken('');
+      setOseConfigured(Boolean(b.ose_configured));
+      setOseMerchantOwn(Boolean(b.ose_merchant_own));
+    } catch {
+      /* mantener valores actuales */
+    }
+  };
+
   const saveBilling = async () => {
+    setBusy(true);
+    try {
+      const payload: Parameters<typeof v2Api.updateBilling>[0] = {
+        billing_series: billingSeries.trim().toUpperCase() || 'B001',
+        billing_email: billingEmail.trim(),
+        billing_enabled: billingEnabled
+      };
+      if (oseApiUrl.trim() || oseApiToken.trim()) {
+        payload.ose_provider = oseProvider;
+        payload.ose_api_url = oseApiUrl.trim();
+        if (oseApiToken.trim()) payload.ose_api_token = oseApiToken.trim();
+      }
+      await v2Api.updateBilling(payload);
+      await loadProfile();
+      await loadBillingConfig();
+      showToast('Datos de facturación guardados.');
+      setActiveModal(null);
+    } catch (e: any) {
+      showToast(e?.message || 'No pudimos guardar tu facturación.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const clearOwnOse = async () => {
     setBusy(true);
     try {
       await v2Api.updateBilling({
         billing_series: billingSeries.trim().toUpperCase() || 'B001',
         billing_email: billingEmail.trim(),
-        billing_enabled: billingEnabled
+        billing_enabled: billingEnabled,
+        clear_ose: true
       });
-      await loadProfile();
-      showToast('Datos de facturación guardados.');
-      setActiveModal(null);
+      await loadBillingConfig();
+      showToast('OSE propio desconectado.');
     } catch (e: any) {
-      showToast(e?.message || 'No pudimos guardar tu facturación.');
+      showToast(e?.message || 'No pudimos desconectar el OSE.');
     } finally {
       setBusy(false);
     }
@@ -686,6 +734,7 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
                   onOpenFormalize?.();
                 } else {
                   setActiveModal('modal-formalidad');
+                  void loadBillingConfig();
                 }
               }}
               className="w-full flex items-center justify-between px-4 py-3.5 hover:bg-[#E6EDFD]/35 transition text-left cursor-pointer"
@@ -1147,7 +1196,7 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
           >
             <span className="flex items-center gap-2.5">
               <Send size={16} />
-              <span>Soporte WhatsApp · {supportDisplay()}</span>
+              <span>{hasSupportWhatsApp ? `Soporte WhatsApp · ${supportDisplay()}` : `Soporte Kuota · ${supportDisplay()}`}</span>
             </span>
             <ChevronRight size={16} />
           </a>
@@ -1318,10 +1367,19 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
                   billingSeries={billingSeries}
                   billingEmail={billingEmail}
                   billingEnabled={billingEnabled}
+                  oseProvider={oseProvider}
+                  oseApiUrl={oseApiUrl}
+                  oseApiToken={oseApiToken}
+                  oseConfigured={oseConfigured}
+                  oseMerchantOwn={oseMerchantOwn}
                   busy={busy}
                   onSeriesChange={setBillingSeries}
                   onEmailChange={setBillingEmail}
                   onEnabledChange={setBillingEnabled}
+                  onOseProviderChange={setOseProvider}
+                  onOseUrlChange={setOseApiUrl}
+                  onOseTokenChange={setOseApiToken}
+                  onClearOse={() => void clearOwnOse()}
                   onSave={() => void saveBilling()}
                   onClose={closeModal}
                 />
@@ -1418,6 +1476,7 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
                   teamData={teamData}
                   onTeamUpdated={setTeamData}
                   onOpenProducts={onOpenProducts}
+                  onOpenCounter={onOpenCounter}
                   onClose={closeModal}
                   showToast={showToast}
                 />

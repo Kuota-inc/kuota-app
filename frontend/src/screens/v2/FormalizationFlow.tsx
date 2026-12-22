@@ -162,7 +162,7 @@ export const FormalizationFlow: React.FC<FormalizationFlowProps> = ({
             <ArrowLeft size={18} />
           </button>
           <span className="text-[11px] font-black text-[#1a3bb0] bg-[#eff3ff] px-3 py-1 rounded-full">
-            Formalización · {step}
+            Formalización · {step === 'F1' ? 'Inicio' : step === 'F2' ? 'Paso 1 de 4' : step === 'F3' || step === 'F3b' ? 'Paso 2 de 4' : step === 'F4' ? 'Paso 3 de 4' : 'Paso 4 de 4'}
           </span>
           <div className="w-9" />
         </div>
@@ -183,7 +183,7 @@ export const FormalizationFlow: React.FC<FormalizationFlowProps> = ({
               <p className="font-black text-[#0b2545]">Qué desbloqueas hoy:</p>
               {[
                 'Kuota POS: acepta tarjetas al 1% + IGV (vs 3.45% de POS tradicionales)',
-                'Boletas electrónicas automáticas en cada cobro con Kuota Payments (V7)',
+                'Boletas electrónicas automáticas en cada cobro con Kuota Payments',
                 'Agente WhatsApp con cobros Kuota Payments',
                 'Acceso prioritario a Tienda Agentic Commerce y montos mayores en crédito futuro'
               ].map((t) => (
@@ -290,7 +290,7 @@ export const FormalizationFlow: React.FC<FormalizationFlowProps> = ({
                 {r4Address && (
                   <div className="p-3 rounded-2xl bg-white border border-[#e1e8f8] flex items-start justify-between gap-2">
                     <div className="min-w-0">
-                      <p className="text-[10px] font-black uppercase text-[#4a5f7e]">Tu ubicación registrada (R4)</p>
+                      <p className="text-[10px] font-black uppercase text-[#4a5f7e]">Tu ubicación registrada</p>
                       <p className="font-semibold text-[#0b2545] mt-0.5">{r4Address}</p>
                     </div>
                     <button

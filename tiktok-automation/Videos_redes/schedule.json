@@ -20,9 +20,9 @@
       "scheduledAt": "2026-12-08T14:15:00.000Z",
       "scheduledAtLima": "08-dic., 09:15",
       "horaLima": 9,
-      "status": "PUBLISHED",
-      "publishedAt": "2026-12-08T14:41:11.700Z",
-      "url": "cd \"C:\\Users\\josem\\.gemini\\antigravity\\worktrees\\Kuota Android\\tiktok_video_automation\\tiktok-automation\""
+      "status": "READY",
+      "publishedAt": null,
+      "url": null
     },
     {
       "order": 2,

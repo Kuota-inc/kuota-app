@@ -531,6 +531,32 @@
             '</div></div>'
         )
         .join('') +
-      '</div></div></div>'
+      '</div>' +
+      (function () {
+        const bil = state.billingData || {};
+        return (
+          '<div class="card card-pad">' +
+          '<div class="row-between mb-12"><div class="card-label card-label-tight">Facturación Electrónica SUNAT / OSE</div>' +
+          '<span class="pill ' + (bil.ose_configured ? 'pill-green' : 'pill-purple') + '">' + (bil.ose_merchant_own ? 'OSE Propio Activo' : bil.ose_configured ? 'OSE Kuota Activo' : 'Borrador / Sin OSE') + '</span></div>' +
+          '<div class="grid-2">' +
+          '<div class="field"><label for="stBilSeries">Serie Boleta / Factura</label><input class="input" id="stBilSeries" maxlength="4" placeholder="B001" value="' + esc(bil.billing_series || 'B001') + '"' + formalDisabled + ' /></div>' +
+          '<div class="field"><label for="stBilEmail">Correo para copia contable</label><input class="input" id="stBilEmail" type="email" placeholder="contabilidad@tunegocio.pe" value="' + esc(bil.billing_email || '') + '"' + formalDisabled + ' /></div>' +
+          '</div>' +
+          '<label class="check-inline mb-12"><input type="checkbox" id="stBilEnabled"' + (bil.billing_enabled !== false ? ' checked' : '') + formalDisabled + ' /><span>Emitir boleta electrónica automáticamente al confirmar pagos</span></label>' +
+          '<div class="grid-2">' +
+          '<div class="field"><label for="stOseProvider">Proveedor OSE / PSE</label><select class="select" id="stOseProvider"' + formalDisabled + '>' +
+          '<option value="NUBEFACT"' + ((bil.ose_provider || 'NUBEFACT') === 'NUBEFACT' ? ' selected' : '') + '>Nubefact (OSE SUNAT)</option>' +
+          '<option value="CUSTOM"' + (bil.ose_provider === 'CUSTOM' ? ' selected' : '') + '>Otro OSE compatible</option>' +
+          '</select></div>' +
+          '<div class="field"><label for="stOseUrl">URL API OSE (HTTPS)</label><input class="input" id="stOseUrl" type="url" placeholder="https://api.nubefact.com/api/v1/..." value="' + esc(bil.ose_api_url || '') + '"' + formalDisabled + ' /></div>' +
+          '</div>' +
+          '<div class="field"><label for="stOseToken">Token API OSE (solo escritura · cifrado AES-256)</label><input class="input" id="stOseToken" type="password" autocomplete="off" placeholder="' + (bil.ose_merchant_own ? 'Token guardado · ingresa uno nuevo para rotar' : 'Pega tu token API de Nubefact') + '"' + formalDisabled + ' /></div>' +
+          '<div class="row-between">' +
+          (bil.ose_merchant_own ? '<button type="button" class="btn btn-outline btn-sm" id="btnClearOse"' + formalDisabled + '>Desconectar OSE propio</button>' : '<span class="muted-xs">Sin RUC verificado este bloque queda bloqueado.</span>') +
+          '<button type="button" class="btn btn-primary btn-sm" id="btnSaveBilling"' + formalDisabled + '>Guardar facturación SUNAT</button>' +
+          '</div></div>'
+        );
+      })() +
+      '</div></div>'
     );
   }

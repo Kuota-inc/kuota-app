@@ -3,7 +3,13 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>KUOTA GROWTH HQ · Oficina Pokémon de Agentes</title>
+<meta name="robots" content="noindex, nofollow">
+<title>Kuota Growth Office · Agentes y CRM</title>
+<link rel="icon" type="image/png" href="/favicon.png">
+<link rel="apple-touch-icon" href="/favicon.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Plus+Jakarta+Sans:wght@600;700&display=swap" rel="stylesheet">
 <style>
   @font-face {
     font-family: "VT323";
@@ -11,206 +17,339 @@
     font-display: swap;
   }
   :root {
-    --frame-bg: #131826;
-    --cream: #f5f1e8;
-    --cream-hi: #fffdf8;
-    --rpg-border: #1b1422;
-    --rpg-bevel: #526787;
-    --red-title: #c84032;
-    --ink-dark: #252b38;
-    --ink-muted: #6c778c;
+    --white: #FFFEFF;
+    --lavender: #E6EDFD;
+    --periwinkle: #AFC5F6;
+    --persian: #1A3BB0;
+    --prussian: #0B2545;
+    --muted: #4A5F7E;
+    --ok: #15803D;
+    --ok-bg: #ECFDF5;
+    --warn: #B45309;
+    --warn-bg: #FFFBEB;
+    --err: #B91C1C;
+    --err-bg: #FEF2F2;
+    --font-display: "Plus Jakarta Sans", system-ui, -apple-system, sans-serif;
+    --font-body: "Inter", system-ui, -apple-system, sans-serif;
+    --shadow-card: 0 2px 8px rgba(11, 37, 69, 0.06);
+    --shadow-floating: 0 8px 24px rgba(11, 37, 69, 0.12);
   }
   * { box-sizing: border-box; }
   html, body {
     margin: 0; height: 100%; overflow: hidden;
-    background: #101522;
-    color: #eef4ff;
-    font-family: ui-monospace, "Cascadia Mono", "Courier New", monospace;
+    background: var(--lavender);
+    color: var(--prussian);
+    font-family: var(--font-body);
+    -webkit-font-smoothing: antialiased;
   }
   .app {
     display: flex; flex-direction: column;
-    height: 100vh; width: 100vw;
-    padding: 8px; gap: 8px;
+    height: 100dvh; width: 100vw;
+    padding: 10px 14px 12px; gap: 10px;
   }
-  /* Lienzo principal Pokémon GBA (ocupa ~78% de la pantalla, protagonista total!) */
+  /* Barra superior Kuota DESIGN.md */
+  .topbar {
+    flex: 0 0 auto;
+    display: flex; align-items: center; justify-content: space-between; gap: 12px;
+    min-height: 56px; padding: 8px 16px;
+    background: var(--white);
+    border: 1px solid var(--periwinkle);
+    border-radius: 20px;
+    box-shadow: var(--shadow-card);
+  }
+  .brand-group { display: flex; align-items: center; gap: 10px; min-width: 0; }
+  .brand-logo { width: 32px; height: 32px; border-radius: 10px; object-fit: contain; flex-shrink: 0; }
+  .brand-title { font-family: var(--font-display); font-weight: 700; font-size: 15px; color: var(--prussian); white-space: nowrap; }
+  .brand-sub { font-size: 12px; color: var(--muted); white-space: nowrap; }
+  .eco-nav {
+    display: flex; align-items: center; gap: 4px;
+    overflow-x: auto; scrollbar-width: none; -webkit-overflow-scrolling: touch;
+  }
+  .eco-nav::-webkit-scrollbar { display: none; }
+  .eco-link {
+    display: inline-flex; align-items: center; min-height: 36px; padding: 0 12px;
+    border-radius: 9999px; text-decoration: none; white-space: nowrap;
+    font-family: var(--font-display); font-size: 13px; font-weight: 600;
+    color: var(--muted); transition: background .15s ease, color .15s ease;
+  }
+  .eco-link:hover { background: var(--lavender); color: var(--prussian); }
+  .eco-link.active { background: var(--persian); color: var(--white); }
+  .eco-link:focus-visible, .k-btn:focus-visible, .dr-tab:focus-visible, .rpg-btn:focus-visible {
+    outline: 2px solid var(--persian); outline-offset: 2px;
+  }
+  .top-right { display: flex; align-items: center; gap: 8px; flex-shrink: 0; }
+  .status-pill {
+    display: inline-flex; align-items: center; gap: 6px;
+    min-height: 34px; padding: 4px 12px; border-radius: 9999px;
+    background: var(--ok-bg); border: 1px solid #BBF7D0;
+    color: var(--ok); font-family: var(--font-display); font-size: 12px; font-weight: 600;
+    white-space: nowrap;
+  }
+  .status-pill.warn { background: var(--warn-bg); border-color: #FDE68A; color: var(--warn); }
+  .status-pill.err { background: var(--err-bg); border-color: #FCA5A5; color: var(--err); }
+  .status-dot { width: 7px; height: 7px; border-radius: 50%; background: currentColor; flex-shrink: 0; }
+  .logout-form { margin: 0; }
+  .k-btn {
+    display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+    cursor: pointer; min-height: 40px; padding: 0 14px;
+    border-radius: 9999px; border: 1px solid var(--periwinkle);
+    background: var(--white); color: var(--prussian);
+    font-family: var(--font-display); font-size: 13px; font-weight: 600;
+    box-shadow: var(--shadow-card);
+    transition: background .14s ease, border-color .14s ease, transform .08s ease;
+    white-space: nowrap;
+  }
+  .k-btn:hover { background: var(--lavender); border-color: var(--persian); }
+  .k-btn:active { transform: translateY(1px); }
+  .k-btn.primary { background: var(--persian); border-color: var(--persian); color: var(--white); }
+  .k-btn.primary:hover { opacity: .92; background: var(--persian); }
+  .k-btn.soft { background: var(--lavender); border-color: var(--periwinkle); color: var(--prussian); }
+  .k-btn.icon { width: 44px; min-height: 44px; padding: 0; font-size: 18px; }
+  .k-btn.sm { min-height: 34px; padding: 0 12px; font-size: 12px; }
+
+  /* Lienzo principal Pokémon GBA dentro de tarjeta Kuota limpia */
   .stage-wrap {
     position: relative; flex: 1; min-height: 0;
     display: grid; place-items: center;
-    background: #0d121d;
-    border: 3px solid var(--rpg-border);
-    box-shadow: inset 0 0 0 2px #2c3852, 0 12px 32px rgba(0,0,0,.55);
-    border-radius: 6px;
+    background: #DCE8FC;
+    border: 1px solid var(--periwinkle);
+    border-radius: 24px;
+    box-shadow: var(--shadow-card);
     overflow: auto;
+    padding: 12px;
   }
   #officeCanvas {
     display: block;
     image-rendering: pixelated;
     image-rendering: crisp-edges;
-    box-shadow: 0 0 0 3px #1b1422;
+    border-radius: 10px;
+    box-shadow: 0 0 0 3px var(--prussian), 0 8px 24px rgba(11, 37, 69, 0.16);
   }
-  /* Controles pixel flotantes discretos (inspirados en Pixel Agents!) */
   .zoom-ctrl {
-    position: absolute; top: 10px; left: 10px; z-index: 10;
-    display: flex; flex-direction: column; gap: 4px;
-  }
-  .px-btn {
-    cursor: pointer; border: 2px solid #1b1422;
-    background: rgba(24, 32, 50, 0.92); color: #eef5ff;
-    font: 700 13px/1 ui-monospace, monospace;
-    padding: 7px 11px; border-radius: 4px;
-    box-shadow: inset 0 1px 0 rgba(255,255,255,.15), 0 2px 0 #1b1422;
-    transition: transform .08s ease, background .12s ease;
-  }
-  .px-btn:hover { background: #293859; border-color: #2de2e6; }
-  .px-btn:active { transform: translateY(1px); }
-  .px-btn.green { border-color: #3fb27f; color: #b7f5d8; }
-  .px-btn.gold { border-color: #ffe066; color: #ffe066; }
-
-  .hud-top-right {
-    position: absolute; top: 10px; right: 10px; z-index: 10;
-    display: flex; gap: 6px; align-items: center;
-  }
-  .hud-pill {
-    padding: 5px 10px; border-radius: 4px; border: 2px solid #1b1422;
-    background: rgba(20, 28, 44, 0.9); color: #9ef0a8; font-size: 12px; font-weight: 700;
+    position: absolute; top: 12px; left: 12px; z-index: 10;
+    display: flex; flex-direction: column; gap: 6px;
   }
   .hud-bottom-left {
-    position: absolute; bottom: 10px; left: 10px; z-index: 10;
-    display: flex; flex-wrap: wrap; gap: 6px;
+    position: absolute; bottom: 12px; left: 12px; right: 12px; z-index: 10;
+    display: flex; flex-wrap: wrap; gap: 8px; pointer-events: none;
   }
+  .hud-bottom-left > * { pointer-events: auto; }
 
-  /* CAJA DE DIÁLOGO AUTÉNTICA POKÉMON GBA (EXACTA COMO WASI BONSAI!) */
+  /* Panel inferior de diálogo de agente (Kuota DESIGN.md) */
   .rpg-dialog {
     flex: 0 0 auto;
-    min-height: 124px;
-    background: linear-gradient(180deg, var(--cream-hi) 0%, var(--cream) 100%);
-    color: var(--ink-dark);
-    border: 4px solid var(--rpg-border);
-    box-shadow: inset 0 0 0 3px var(--rpg-bevel), inset 0 0 0 5px #dce3ee, 0 6px 20px rgba(0,0,0,.45);
-    border-radius: 8px;
-    padding: 14px 20px 12px;
+    min-height: 122px;
+    background: var(--white);
+    color: var(--prussian);
+    border: 1px solid var(--periwinkle);
+    border-radius: 24px;
+    box-shadow: var(--shadow-card);
+    padding: 14px 20px;
     display: flex; flex-direction: column; justify-content: space-between; gap: 8px;
   }
   .dlg-top {
-    display: flex; justify-content: space-between; align-items: baseline; gap: 12px; flex-wrap: wrap;
+    display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap;
   }
   .dlg-header {
-    font-size: 16px; font-weight: 800; letter-spacing: .03em;
-    color: var(--red-title);
+    font-family: var(--font-display); font-size: 16px; font-weight: 700;
+    color: var(--persian);
   }
-  .dlg-hint { font-size: 12px; color: var(--ink-muted); }
+  .dlg-hint { font-size: 12px; color: var(--muted); }
   .dlg-body {
-    margin: 0; font-size: 15px; line-height: 1.45; color: var(--ink-dark);
-    max-width: 1050px;
+    margin: 0; font-size: 14.5px; line-height: 1.5; color: var(--prussian);
+    max-width: 1080px;
   }
+  .dlg-toast {
+    display: flex; align-items: center; gap: 8px;
+    padding: 8px 14px; border-radius: 12px;
+    font-size: 13px; font-weight: 500;
+    background: var(--ok-bg); color: var(--ok); border: 1px solid #BBF7D0;
+  }
+  .dlg-toast.warn { background: var(--warn-bg); color: var(--warn); border-color: #FDE68A; }
+  .dlg-toast.err { background: var(--err-bg); color: var(--err); border-color: #FCA5A5; }
+  .dlg-toast[hidden] { display: none; }
   .dlg-foot {
     display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px;
   }
   .dlg-actions { display: flex; flex-wrap: wrap; gap: 8px; }
   .rpg-btn {
-    cursor: pointer;
-    background: #1A3BB0; color: #ffffff;
-    border: 2px solid #1b1422; border-radius: 5px;
-    padding: 6px 12px; font: 700 12.5px/1 ui-monospace, monospace;
-    box-shadow: 0 2px 0 #1b1422;
-    transition: transform .08s ease, filter .12s ease;
+    cursor: pointer; min-height: 40px;
+    background: var(--persian); color: var(--white);
+    border: 1px solid var(--persian); border-radius: 9999px;
+    padding: 0 16px; font-family: var(--font-display); font-size: 13px; font-weight: 600;
+    transition: opacity .14s ease, transform .08s ease;
+    text-decoration: none; display: inline-flex; align-items: center; gap: 6px;
   }
-  .rpg-btn:hover { filter: brightness(1.15); }
+  .rpg-btn:hover { opacity: .92; }
   .rpg-btn:active { transform: translateY(1px); }
+  .rpg-btn.secondary { background: var(--lavender); color: var(--prussian); border-color: var(--periwinkle); }
   .dlg-prompt {
-    font-size: 13px; font-weight: 700; color: #b56d1f;
-    animation: blink 1.1s steps(2, start) infinite;
+    font-family: var(--font-display); font-size: 12.5px; font-weight: 600; color: var(--muted);
   }
-  @keyframes blink { to { opacity: .45; } }
 
-  /* DRAWER DESLIZABLE PARA TEMPORADA 1 (10 PORTADAS) Y CRM */
+  /* Backdrop y Drawer deslizable light Kuota DESIGN.md */
+  .drawer-backdrop {
+    position: fixed; inset: 0; z-index: 45;
+    background: rgba(11, 37, 69, 0.36);
+    opacity: 0; pointer-events: none; transition: opacity .2s ease;
+  }
+  .drawer-backdrop.open { opacity: 1; pointer-events: auto; }
   .drawer {
-    position: fixed; top: 0; right: 0; bottom: 0; width: min(640px, 95vw); z-index: 50;
-    background: #0d121f; border-left: 3px solid #1b1422;
-    box-shadow: -18px 0 50px rgba(0,0,0,.65);
+    position: fixed; top: 0; right: 0; bottom: 0; width: min(680px, 96vw); z-index: 50;
+    background: var(--white); border-left: 1px solid var(--periwinkle);
+    box-shadow: -16px 0 40px rgba(11, 37, 69, 0.16);
     transform: translateX(102%); transition: transform .22s ease;
     display: flex; flex-direction: column;
   }
   .drawer.open { transform: translateX(0); }
   .dr-head {
     display: flex; justify-content: space-between; align-items: center; gap: 10px;
-    padding: 14px 18px; border-bottom: 1px solid rgba(154,198,255,.18);
+    padding: 14px 18px; border-bottom: 1px solid var(--periwinkle);
+    background: var(--lavender);
   }
-  .dr-tabs { display: flex; gap: 8px; }
+  .dr-tabs { display: flex; gap: 8px; flex-wrap: wrap; }
   .dr-tab {
-    cursor: pointer; border: 1px solid rgba(154,198,255,.25); border-radius: 8px;
-    padding: 6px 12px; background: #141c2f; color: #9ab0d4; font: 700 12px ui-monospace, monospace;
+    cursor: pointer; min-height: 44px; padding: 0 16px;
+    border: 1px solid var(--periwinkle); border-radius: 9999px;
+    background: var(--white); color: var(--prussian);
+    font-family: var(--font-display); font-size: 13px; font-weight: 600;
   }
-  .dr-tab.active { background: #1A3BB0; color: #fff; border-color: #2de2e6; }
-  .dr-body { flex: 1; overflow-y: auto; padding: 16px 18px; }
-  .ep-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 12px; }
-  .ep-card { background: #131b2e; border: 1px solid rgba(154,198,255,.2); border-radius: 12px; overflow: hidden; display: flex; flex-direction: column; }
-  .ep-img { position: relative; aspect-ratio: 3/4; background: #0a0e19; }
+  .dr-tab.active { background: var(--persian); color: var(--white); border-color: var(--persian); }
+  .dr-body { flex: 1; overflow-y: auto; padding: 18px; background: var(--lavender); }
+  .ep-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(185px, 1fr)); gap: 12px; }
+  .ep-card {
+    background: var(--white); border: 1px solid var(--periwinkle); border-radius: 20px;
+    overflow: hidden; display: flex; flex-direction: column; box-shadow: var(--shadow-card);
+  }
+  .ep-img { position: relative; aspect-ratio: 3/4; background: #DCE8FC; display: grid; place-items: center; }
   .ep-img img { width: 100%; height: 100%; object-fit: cover; object-position: center 44%; display: block; }
-  .ep-num { position: absolute; top: 7px; left: 7px; padding: 2px 7px; border-radius: 99px; font-size: 10px; font-weight: 700; background: rgba(7,9,17,.88); }
-  .ep-st { position: absolute; top: 7px; right: 7px; padding: 2px 7px; border-radius: 99px; font-size: 10px; font-weight: 700; color: #fff; }
-  .st-Publicado { background: #15803d; } .st-Programado { background: #b45309; } .st-Renderizado { background: #0369a1; } .st-Guion { background: #5b21b6; }
-  .ep-info { padding: 10px; display: flex; flex-direction: column; gap: 3px; font-size: 11px; flex: 1; }
-  .ep-info b { font-size: 12.5px; color: #fff; }
-  .ep-info small { color: #94a3b8; }
-  .ep-acts { margin-top: auto; padding-top: 6px; display: flex; flex-wrap: wrap; gap: 5px; }
-  .ep-acts a, .ep-acts button {
-    font: 700 10.5px ui-monospace, monospace; padding: 4px 8px; border-radius: 6px;
-    border: 1px solid rgba(154,198,255,.28); background: #1c2844; color: #fff; text-decoration: none; cursor: pointer;
+  .ep-placeholder { font-family: var(--font-display); font-size: 12px; font-weight: 600; color: var(--muted); padding: 12px; text-align: center; }
+  .ep-num {
+    position: absolute; top: 8px; left: 8px; padding: 3px 9px; border-radius: 9999px;
+    font-family: var(--font-display); font-size: 11px; font-weight: 700;
+    background: rgba(11, 37, 69, 0.88); color: var(--white);
   }
-  .crm-box { background: #131b2e; border: 1px solid rgba(154,198,255,.2); border-radius: 12px; padding: 14px; margin-bottom: 14px; }
-  .crm-box h4 { margin: 0 0 10px; font-size: 13px; color: #ffe066; }
-  .crm-row { display: flex; justify-content: space-between; gap: 10px; padding: 6px 0; border-bottom: 1px solid rgba(255,255,255,.06); font-size: 12px; }
+  .ep-st {
+    position: absolute; top: 8px; right: 8px; padding: 3px 9px; border-radius: 9999px;
+    font-family: var(--font-display); font-size: 11px; font-weight: 700; color: var(--white);
+  }
+  .st-Publicado { background: #15803D; }
+  .st-Programado { background: #B45309; }
+  .st-Renderizado { background: #1A3BB0; }
+  .st-Guion { background: #4A5F7E; }
+  .st-Pendiente, .st-Borrador { background: #4A5F7E; }
+  .ep-info { padding: 12px; display: flex; flex-direction: column; gap: 4px; font-size: 12px; flex: 1; }
+  .ep-info b { font-family: var(--font-display); font-size: 13.5px; color: var(--prussian); line-height: 1.3; }
+  .ep-info small { color: var(--muted); font-size: 12px; }
+  .ep-acts { margin-top: auto; padding-top: 8px; display: flex; flex-wrap: wrap; gap: 6px; }
+  .ep-acts a, .ep-acts button {
+    display: inline-flex; align-items: center; min-height: 36px; padding: 0 12px; border-radius: 9999px;
+    font-family: var(--font-display); font-size: 12px; font-weight: 600;
+    border: 1px solid var(--periwinkle); background: var(--lavender); color: var(--persian);
+    text-decoration: none; cursor: pointer;
+  }
+  .ep-acts a:hover, .ep-acts button:hover { background: var(--persian); color: var(--white); border-color: var(--persian); }
+  .crm-box {
+    background: var(--white); border: 1px solid var(--periwinkle); border-radius: 20px;
+    padding: 16px; margin-bottom: 14px; box-shadow: var(--shadow-card);
+  }
+  .crm-box h4 {
+    margin: 0 0 12px; font-family: var(--font-display); font-size: 14px; font-weight: 700; color: var(--persian);
+  }
+  .crm-row {
+    display: flex; justify-content: space-between; align-items: baseline; gap: 12px;
+    padding: 8px 0; border-bottom: 1px solid var(--lavender); font-size: 13px;
+  }
   .crm-row:last-child { border-bottom: 0; }
-  .crm-row code { color: #2de2e6; }
-  .log-ln { font-size: 11.5px; padding: 5px 0; border-bottom: 1px solid rgba(255,255,255,.05); color: #cbd5e1; }
+  .crm-row span { color: var(--muted); }
+  .crm-row b { color: var(--prussian); font-weight: 600; text-align: right; }
+  .crm-row code { color: var(--persian); font-size: 12px; background: var(--lavender); padding: 2px 8px; border-radius: 8px; }
+  .log-ln { font-size: 12.5px; padding: 7px 0; border-bottom: 1px solid var(--lavender); color: var(--prussian); line-height: 1.45; }
+  .log-ln:last-child { border-bottom: 0; }
+  .log-ln b { color: var(--persian); font-family: var(--font-display); }
+  .skeleton {
+    height: 18px; border-radius: 10px; background: linear-gradient(90deg, var(--lavender) 25%, #DCE6FC 50%, var(--lavender) 75%);
+    background-size: 200% 100%; animation: shimmer 1.2s infinite;
+  }
+  @keyframes shimmer { from { background-position: 200% 0; } to { background-position: -200% 0; } }
+  @media (max-width: 820px) {
+    .app { padding: 8px; gap: 8px; }
+    .topbar { flex-wrap: wrap; padding: 8px 12px; }
+    .brand-sub { display: none; }
+    .rpg-dialog { padding: 12px 14px; }
+    .dlg-hint { display: none; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    * { animation: none !important; transition: none !important; }
+  }
 </style>
 </head>
 <body>
 <div class="app">
+  <header class="topbar">
+    <div class="brand-group">
+      <img class="brand-logo" src="/favicon.png" alt="Kuota">
+      <div>
+        <div class="brand-title">Kuota Growth Office</div>
+        <div class="brand-sub">Oficina de Agentes y CRM</div>
+      </div>
+    </div>
+    <nav class="eco-nav" aria-label="Ecosistema Kuota">
+      <a class="eco-link" href="https://kuota-studio.vercel.app/studio" target="_blank" rel="noopener noreferrer">Studio</a>
+      <a class="eco-link" href="https://kuota-contenido.vercel.app/" target="_blank" rel="noopener noreferrer">Contenido</a>
+      <a class="eco-link active" href="/" aria-current="page">Office</a>
+      <a class="eco-link" href="https://kuota-cx.vercel.app/" target="_blank" rel="noopener noreferrer">CX</a>
+      <a class="eco-link" href="https://auditoria-archify.vercel.app/" target="_blank" rel="noopener noreferrer">Archify</a>
+    </nav>
+    <div class="top-right">
+      <span class="status-pill" id="extBadge"><span class="status-dot" aria-hidden="true"></span><span>Conectando…</span></span>
+      <form class="logout-form" id="logoutForm" method="post" action="/__office_auth">
+        <input type="hidden" name="action" value="logout">
+        <button type="submit" class="k-btn sm">Salir</button>
+      </form>
+    </div>
+  </header>
+
   <div class="stage-wrap" id="stageWrap">
     <div class="zoom-ctrl">
-      <button class="px-btn" onclick="adjustZoom(1)" title="Acercar">+</button>
-      <button class="px-btn" onclick="adjustZoom(-1)" title="Alejar">−</button>
+      <button type="button" class="k-btn icon" id="btnZoomIn" title="Acercar" aria-label="Acercar mapa">+</button>
+      <button type="button" class="k-btn icon" id="btnZoomOut" title="Alejar" aria-label="Alejar mapa">−</button>
     </div>
-    <div class="hud-top-right">
-      <span class="hud-pill" id="extBadge">● Conectado</span>
-    </div>
-    <canvas id="officeCanvas" width="1200" height="672"></canvas>
+    <canvas id="officeCanvas" width="1200" height="672" role="img" aria-label="Mapa interactivo de agentes de Kuota Growth HQ"></canvas>
     <div class="hud-bottom-left">
-      <button class="px-btn green" onclick="spawnSubAgent()">+ Agente</button>
-      <button class="px-btn" id="themeBtn" onclick="toggleTheme()">Tema: Pokémon</button>
-      <button class="px-btn" id="sfxBtn" onclick="toggleSfx()">SFX: ON</button>
-      <button class="px-btn gold" id="seasonBtn" onclick="openDrawer('season')">🎬 Episodios</button>
-      <button class="px-btn" onclick="openDrawer('crm')">📊 CRM & Horarios</button>
+      <button type="button" class="k-btn soft" id="btnSpawn">+ Agente</button>
+      <button type="button" class="k-btn" id="themeBtn">Tema: Pokémon</button>
+      <button type="button" class="k-btn" id="sfxBtn">SFX: ON</button>
+      <button type="button" class="k-btn primary" id="seasonBtn">Episodios</button>
+      <button type="button" class="k-btn" id="crmBtn">CRM y Horarios</button>
     </div>
   </div>
 
-  <!-- CAJA DE DIÁLOGO AUTÉNTICA POKÉMON GBA (ESTILO WASI BONSAI) -->
   <section class="rpg-dialog" aria-live="polite">
     <div class="dlg-top">
-      <span class="dlg-header" id="dlgHeader">CRM [LIBRE · ahora]</span>
-      <span class="dlg-hint">Clic en un agente/escritorio · WASD o Flechas mueven a Rocki</span>
+      <span class="dlg-header" id="dlgHeader">CRM [CARGANDO…]</span>
+      <span class="dlg-hint">Clic en un agente o escritorio · WASD / Flechas mueven a Rocki</span>
     </div>
-    <p class="dlg-body" id="dlgBody">Cargando oficina de agentes Kuota…</p>
+    <div id="dlgToast" class="dlg-toast" role="status" hidden></div>
+    <p class="dlg-body" id="dlgBody">Sincronizando estado de Kuota Growth HQ…</p>
     <div class="dlg-foot">
       <div class="dlg-actions" id="dlgActions"></div>
-      <span class="dlg-prompt">¿Qué espero de ti? ▸</span>
+      <span class="dlg-prompt" id="dlgPrompt">Listo para operar ▸</span>
     </div>
   </section>
 </div>
 
-<!-- DRAWER LATERAL DE TEMPORADA 1 Y CRM -->
-<aside class="drawer" id="drawer">
+<div class="drawer-backdrop" id="drawerBackdrop" aria-hidden="true"></div>
+<aside class="drawer" id="drawer" role="dialog" aria-modal="true" aria-labelledby="drSeasonTab">
   <div class="dr-head">
-    <div class="dr-tabs">
-      <button class="dr-tab active" data-tab="season" id="drSeasonTab" onclick="openDrawer('season')">🎬 Episodios</button>
-      <button class="dr-tab" data-tab="crm" onclick="openDrawer('crm')">📊 CRM & Horarios Lima</button>
+    <div class="dr-tabs" role="tablist">
+      <button type="button" role="tab" class="dr-tab active" data-tab="season" id="drSeasonTab" aria-selected="true">Episodios</button>
+      <button type="button" role="tab" class="dr-tab" data-tab="crm" id="drCrmTab" aria-selected="false">CRM y Horarios Lima</button>
     </div>
-    <button class="px-btn" onclick="closeDrawer()">✕</button>
+    <button type="button" class="k-btn icon" id="btnCloseDrawer" aria-label="Cerrar panel">✕</button>
   </div>
   <div class="dr-body">
-    <div id="drSeason"></div>
+    <div id="drSeason"><div class="crm-box"><div class="skeleton" style="width:65%;margin-bottom:10px"></div><div class="skeleton" style="width:90%"></div></div></div>
     <div id="drCrm" hidden></div>
   </div>
 </aside>

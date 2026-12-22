@@ -1043,6 +1043,11 @@ function AppShell() {
               onFormalStatusChange={setIsFormal}
               onSwitchToBuyer={handleSwitchToBuyer}
               onOpenTour={() => setActiveTourRole('commerce')}
+              onOpenCounter={() => {
+                setProfileFocus(null);
+                setActiveTab('inicio');
+                window.setTimeout(() => window.dispatchEvent(new CustomEvent('kuota:open-counter')), 120);
+              }}
             />
           );
         }

@@ -10,10 +10,19 @@ interface FormalidadModalProps {
   billingSeries: string;
   billingEmail: string;
   billingEnabled: boolean;
+  oseProvider?: string;
+  oseApiUrl?: string;
+  oseApiToken?: string;
+  oseConfigured?: boolean;
+  oseMerchantOwn?: boolean;
   busy: boolean;
   onSeriesChange: (v: string) => void;
   onEmailChange: (v: string) => void;
   onEnabledChange: (v: boolean) => void;
+  onOseProviderChange?: (v: string) => void;
+  onOseUrlChange?: (v: string) => void;
+  onOseTokenChange?: (v: string) => void;
+  onClearOse?: () => void;
   onSave: () => void;
   onClose: () => void;
 }
@@ -24,10 +33,19 @@ export const ProfileFormalidadModal: React.FC<FormalidadModalProps> = ({
   billingSeries,
   billingEmail,
   billingEnabled,
+  oseProvider = 'NUBEFACT',
+  oseApiUrl = '',
+  oseApiToken = '',
+  oseConfigured = false,
+  oseMerchantOwn = false,
   busy,
   onSeriesChange,
   onEmailChange,
   onEnabledChange,
+  onOseProviderChange,
+  onOseUrlChange,
+  onOseTokenChange,
+  onClearOse,
   onSave,
   onClose
 }) => (
@@ -45,7 +63,7 @@ export const ProfileFormalidadModal: React.FC<FormalidadModalProps> = ({
       <p className="text-emerald-800">Estado SUNAT: Activo y Habido</p>
     </div>
     <p className="text-xs text-[#4a5f7e] leading-relaxed">
-      Kuota Payments genera automáticamente una boleta electrónica por cada cobro confirmado. Configura tu serie y correo de copia:
+      Kuota Payments genera automáticamente una boleta electrónica por cada cobro confirmado. Configura tu serie, correo y emisor OSE SUNAT:
     </p>
     <label className="block space-y-1">
       <span className="text-[11px] font-bold text-[#4a5f7e]">Serie de boleta (ej. B001)</span>
@@ -74,6 +92,60 @@ export const ProfileFormalidadModal: React.FC<FormalidadModalProps> = ({
         className="w-4 h-4 accent-[#1a3bb0]"
       />
     </label>
+    {onOseUrlChange && onOseTokenChange && (
+      <div className="p-3 rounded-2xl bg-[#eff3ff]/65 border border-[#c5cfe8] space-y-2.5">
+        <div className="flex items-center justify-between gap-2">
+          <span className="text-[11px] font-black text-[#0b2545]">Emisor OSE / PSE SUNAT (opcional)</span>
+          <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${oseConfigured ? 'bg-emerald-100 text-emerald-800' : 'bg-white text-[#4a5f7e]'}`}>
+            {oseMerchantOwn ? 'OSE propio activo' : oseConfigured ? 'OSE Kuota' : 'Sin OSE'}
+          </span>
+        </div>
+        {onOseProviderChange && (
+          <label className="block space-y-1">
+            <span className="text-[10.5px] font-bold text-[#4a5f7e]">Proveedor OSE</span>
+            <select
+              value={oseProvider}
+              onChange={(e) => onOseProviderChange(e.target.value)}
+              className="w-full h-10 px-3 rounded-xl border border-[#c5cfe8] text-xs font-semibold bg-white"
+            >
+              <option value="NUBEFACT">Nubefact (OSE SUNAT)</option>
+              <option value="CUSTOM">Otro OSE compatible</option>
+            </select>
+          </label>
+        )}
+        <label className="block space-y-1">
+          <span className="text-[10.5px] font-bold text-[#4a5f7e]">URL API OSE (HTTPS)</span>
+          <input
+            type="url"
+            value={oseApiUrl}
+            onChange={(e) => onOseUrlChange(e.target.value)}
+            placeholder="https://api.nubefact.com/api/v1/..."
+            className="w-full h-10 px-3 rounded-xl border border-[#c5cfe8] text-xs font-semibold bg-white"
+          />
+        </label>
+        <label className="block space-y-1">
+          <span className="text-[10.5px] font-bold text-[#4a5f7e]">Token API OSE (solo escritura)</span>
+          <input
+            type="password"
+            autoComplete="off"
+            value={oseApiToken}
+            onChange={(e) => onOseTokenChange(e.target.value)}
+            placeholder={oseMerchantOwn ? 'Guardado · pega uno nuevo para rotar' : 'Token API de tu cuenta Nubefact'}
+            className="w-full h-10 px-3 rounded-xl border border-[#c5cfe8] text-xs font-semibold bg-white"
+          />
+        </label>
+        {oseMerchantOwn && onClearOse && (
+          <button
+            type="button"
+            disabled={busy}
+            onClick={onClearOse}
+            className="text-[11px] font-bold text-red-700 underline cursor-pointer disabled:opacity-50"
+          >
+            Desconectar mi OSE propio
+          </button>
+        )}
+      </div>
+    )}
     <button
       type="button"
       disabled={busy}

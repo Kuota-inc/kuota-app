@@ -1,0 +1,1 @@
+var e=``.replace(/\D/g,``),t=`hola@kuota.pro`,n=e.length>=11;function r(){let r=e;return n?r.length===11?`+${r.slice(0,2)} ${r.slice(2,5)} ${r.slice(5,8)} ${r.slice(8)}`:`+${r}`:t}function i(r){return n?`https://wa.me/${e}?text=${encodeURIComponent(r)}`:`mailto:${t}?subject=Soporte%20Kuota&body=${encodeURIComponent(r)}`}export{r as n,i as r,n as t};

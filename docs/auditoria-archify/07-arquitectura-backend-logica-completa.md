@@ -21,7 +21,7 @@ flowchart TD
     end
 
     subgraph Perimetro["Perímetro de Seguridad (Express + Middlewares)"]
-        ProxyTrust["Trust Proxy 1 (Railway / Cloud Run)"]
+        ProxyTrust["Trust Proxy 1 (Vercel Fluid Compute)"]
         SecHeaders["Cabeceras HTTP de Blindaje (CSP, HSTS, No-Sniff)"]
         CORS["CORS Whitelist Dinámica (APK + Orígenes Verificados)"]
         RawBodyVerify["Body Parser con Buffer de Verificación Criptográfica"]
@@ -300,7 +300,7 @@ if (config.isProd || process.env.NODE_ENV === 'production' || !config.sandboxEna
 | `PUT` | `/api/v1/providers/settlement-account` | Proveedor | Bearer + Step-Up Token | Actualización de banco y CCI de liquidación con validación checksum interbancario. |
 | `POST` | `/api/v1/dev/settle-pending` | Tester / Sandbox | Sandbox Only (`HTTP 403` en Prod) | Simula liquidación ("Cancelado") de pagos de prueba con más de 5 minutos de antigüedad. |
 | `POST` | `/api/v1/internal/reconciliation/run` | Admin / Cron Job | `X-Admin-Token` | Ejecución del job de conciliación de doble partida contra extractos de 360Pay. |
-| `GET` | `/api/v1/health` | Público / Railway | Pública | Monitor de disponibilidad, versión mínima de APK y estado de sandbox/tarifa. |
+| `GET` | `/api/v1/health` | Público / Vercel | Pública | Monitor de disponibilidad, versión mínima de APK y estado de sandbox/tarifa. |
 
 ### 8.2 Estructura de Tablas Centrales de la Base de Datos
 

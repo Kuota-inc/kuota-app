@@ -811,7 +811,7 @@ merchantV2Router.get('/v2/products', async (req, res) => {
       action: agentActive ? 'CONFIGURE' : 'ACTIVATE',
       audience: 'Informales (QR Yape/Plin) y formales (QR + Kuota Payments)',
       pricing_summary: 'Desde S/ 17 al mes (US$ 5)',
-      requirements: 'WhatsApp del negocio y Mi catálogo (V5)',
+      requirements: 'WhatsApp del negocio y Mi catálogo',
       bullets: [
         'Responde pedidos por WhatsApp y envía el cobro correspondiente.',
         'Confirma al cliente apenas llega el pago por el validador o Kuota Payments.',

@@ -71,6 +71,23 @@ export const ComplaintsBookModal: React.FC<ComplaintsBookModalProps> = ({
     email_sent?: boolean;
   } | null>(null);
 
+  const [prevOpen, setPrevOpen] = useState<boolean>(open);
+  if (open !== prevOpen) {
+    setPrevOpen(open);
+    if (open && prefill) {
+      if (prefill.fullName && !fullName) setFullName(prefill.fullName);
+      if (prefill.docType && !docNumber) setDocType(prefill.docType);
+      if (prefill.docNumber && !docNumber) setDocNumber(prefill.docNumber);
+      if (prefill.phone && !phone) {
+        const clean = prefill.phone.replace(/\D/g, '').replace(/^51(?=\d{9}$)/, '').slice(0, 9);
+        if (clean) setPhone(clean);
+      }
+      if (prefill.email && !email) setEmail(prefill.email);
+      if (prefill.address && !address) setAddress(prefill.address);
+      if (prefill.defaultService) setService(prefill.defaultService);
+    }
+  }
+
   if (typeof document === 'undefined') return null;
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -254,7 +271,7 @@ export const ComplaintsBookModal: React.FC<ComplaintsBookModalProps> = ({
                   {/* Identificación del proveedor y diferencia legal Reclamo vs Queja */}
                   <div className="p-3.5 rounded-[20px] kuota-card-soft text-xs text-[#0B2545] space-y-1.5 leading-relaxed">
                     <p className="font-display font-bold text-[#1A3BB0]">
-                      Proveedor: Kuota Perú · Lima, Perú (kuota.pro · contacto@kuota.pe)
+                      Proveedor: Kuota Perú · Lima, Perú (kuota.pro · hola@kuota.pro)
                     </p>
                     <p className="text-[11.5px] text-[#4A5F7E]">
                       <strong className="text-[#0B2545]">Reclamo:</strong> disconformidad con los productos o servicios.{' '}

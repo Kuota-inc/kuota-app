@@ -78,7 +78,11 @@ const GATE_SEC_HEADERS = {
   'X-Frame-Options': 'DENY',
   'X-Content-Type-Options': 'nosniff',
   'Referrer-Policy': 'no-referrer',
+  'Permissions-Policy': 'camera=(), microphone=(), geolocation=()',
+  'X-Robots-Tag': 'noindex, nofollow',
   'Strict-Transport-Security': 'max-age=63072000; includeSubDomains; preload',
+  'Content-Security-Policy':
+    "default-src 'self'; script-src 'none'; style-src 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data:; frame-ancestors 'none'; base-uri 'self'; form-action 'self'",
 };
 
 function escAttr(s) {
@@ -93,48 +97,68 @@ function renderGate(nextPath, errorMessage = '') {
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Acceso restringido · Kuota Growth Office</title>
+  <title>Acceso interno · Kuota Growth Office</title>
   <meta name="robots" content="noindex, nofollow">
   <link rel="icon" type="image/png" href="/favicon.png">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Plus+Jakarta+Sans:wght@600;700&display=swap" rel="stylesheet">
   <style>
-    :root { --navy:#0B2545; --blue:#1A3BB0; --deep:#00248B; --muted:#4A5F7E; --border:#CBDDF8; --danger:#DC2626; }
+    :root {
+      --white:#FFFEFF; --lavender:#E6EDFD; --periwinkle:#AFC5F6;
+      --persian:#1A3BB0; --prussian:#0B2545; --muted:#4A5F7E; --danger:#B91C1C;
+    }
     * { box-sizing:border-box; margin:0; padding:0; }
     body {
-      min-height:100vh; display:flex; align-items:center; justify-content:center; padding:24px;
-      background:radial-gradient(circle at top right, rgba(26,59,176,.14), transparent 46%), linear-gradient(160deg,#F8FAFF 0%,#EEF3FD 100%);
-      color:var(--navy); font-family:Inter,system-ui,-apple-system,sans-serif;
+      min-height:100vh; display:flex; flex-direction:column; align-items:center; justify-content:center; padding:24px;
+      background:var(--lavender); color:var(--prussian);
+      font-family:"Inter",system-ui,-apple-system,sans-serif; -webkit-font-smoothing:antialiased;
     }
     .card {
-      width:100%; max-width:410px; background:#fff; border:1px solid var(--border);
-      border-radius:22px; padding:34px 30px 28px; box-shadow:0 20px 50px rgba(11,37,69,.10);
+      width:100%; max-width:420px; background:var(--white); border:1px solid var(--periwinkle);
+      border-radius:24px; padding:32px 28px 26px; box-shadow:0 2px 8px rgba(11,37,69,.06);
     }
-    .brand { display:flex; align-items:center; gap:12px; margin-bottom:22px; }
-    .brand img { width:38px; height:38px; border-radius:10px; object-fit:contain; }
+    .brand { display:flex; align-items:center; gap:12px; margin-bottom:20px; }
+    .brand img { width:40px; height:40px; border-radius:12px; object-fit:contain; }
+    .brand-title { font-family:"Plus Jakarta Sans",system-ui,sans-serif; font-weight:700; font-size:17px; color:var(--prussian); }
+    .brand-sub { font-size:12px; color:var(--muted); }
     .badge {
-      display:inline-flex; font-size:11px; font-weight:700; letter-spacing:.06em; text-transform:uppercase;
-      color:var(--blue); background:rgba(26,59,176,.08); padding:4px 10px; border-radius:999px; margin-bottom:10px;
+      display:inline-flex; align-items:center; gap:6px; font-family:"Plus Jakarta Sans",system-ui,sans-serif;
+      font-size:12px; font-weight:600; color:var(--persian); background:var(--lavender);
+      border:1px solid var(--periwinkle); padding:5px 12px; border-radius:9999px; margin-bottom:12px;
     }
-    h1 { font-size:23px; font-weight:800; line-height:1.2; margin-bottom:8px; }
-    p.lead { font-size:14px; line-height:1.55; color:var(--muted); margin-bottom:22px; }
-    label { display:block; font-size:13px; font-weight:600; margin-bottom:8px; }
+    h1 {
+      font-family:"Plus Jakarta Sans",system-ui,sans-serif; font-size:28px; font-weight:700;
+      line-height:1.2; letter-spacing:-0.01em; margin-bottom:8px; color:var(--prussian);
+    }
+    p.lead { font-size:14px; line-height:1.5; color:var(--muted); margin-bottom:22px; }
+    label { display:block; font-family:"Plus Jakarta Sans",system-ui,sans-serif; font-size:13px; font-weight:600; color:var(--prussian); margin-bottom:8px; }
     input[type="password"] {
-      width:100%; height:48px; padding:0 14px; border-radius:13px; border:1.5px solid var(--border);
-      background:#F9FBFF; color:var(--navy); font-size:15px; outline:none;
+      width:100%; height:52px; padding:0 16px; border-radius:16px; border:1px solid var(--periwinkle);
+      background:var(--white); color:var(--prussian); font-size:16px; font-family:"Inter",sans-serif;
     }
-    input[type="password"]:focus { border-color:var(--blue); box-shadow:0 0 0 4px rgba(26,59,176,.12); background:#fff; }
+    input[type="password"]:focus { outline:none; border:2px solid var(--persian); padding:0 15px; }
     button {
-      margin-top:16px; width:100%; height:46px; border:0; border-radius:13px; cursor:pointer;
-      background:linear-gradient(135deg,var(--deep) 0%,var(--blue) 100%); color:#fff;
-      font-size:15px; font-weight:700; box-shadow:0 10px 24px rgba(26,59,176,.22);
+      margin-top:18px; width:100%; height:56px; border:0; border-radius:9999px; cursor:pointer;
+      background:var(--persian); color:var(--white);
+      font-family:"Plus Jakarta Sans",system-ui,sans-serif; font-size:16px; font-weight:600;
+      transition:opacity .15s ease;
     }
+    button:hover { opacity:.92; }
+    button:focus-visible { outline:3px solid var(--periwinkle); outline-offset:2px; }
     .err {
-      margin-top:12px; padding:10px 12px; border-radius:10px; background:#FEF2F2;
-      border:1px solid #FECACA; color:var(--danger); font-size:13px; font-weight:500;
+      margin-top:12px; padding:11px 14px; border-radius:14px; background:#FEF2F2;
+      border:1px solid #FCA5A5; color:var(--danger); font-size:13px; font-weight:500;
+      display:flex; align-items:flex-start; gap:8px; line-height:1.4;
     }
     .foot {
-      margin-top:20px; padding-top:14px; border-top:1px solid #EEF3FD;
+      margin-top:20px; padding-top:14px; border-top:1px solid var(--lavender);
       font-size:12px; color:var(--muted); text-align:center;
+      display:flex; flex-direction:column; gap:8px;
     }
+    .links { display:flex; justify-content:center; flex-wrap:wrap; gap:12px; }
+    .links a { color:var(--persian); text-decoration:none; font-weight:600; font-size:12px; }
+    .links a:hover { text-decoration:underline; }
   </style>
 </head>
 <body>
@@ -142,21 +166,28 @@ function renderGate(nextPath, errorMessage = '') {
     <div class="brand">
       <img src="/favicon.png" alt="Kuota">
       <div>
-        <div style="font-weight:800;font-size:17px;">Kuota</div>
-        <div style="font-size:12px;color:#4A5F7E;">Growth Office · CRM &amp; Agentes</div>
+        <div class="brand-title">Kuota</div>
+        <div class="brand-sub">Growth Office · CRM y Agentes</div>
       </div>
     </div>
     <span class="badge">Acceso interno</span>
     <h1>Oficina de Growth</h1>
-    <p class="lead">Ingresa la contraseña del equipo de Kuota (la misma del panel de contenidos) para abrir la oficina y gestionar el CRM.</p>
+    <p class="lead">Ingresa la contraseña del equipo de Kuota para abrir la oficina de agentes y gestionar el CRM de contenidos.</p>
     <form method="post" action="/__office_auth">
       <input type="hidden" name="next" value="${escAttr(nextPath)}">
       <label for="password">Contraseña del equipo</label>
       <input id="password" name="password" type="password" autocomplete="current-password" required autofocus>
-      ${errorMessage ? `<p class="err" role="alert">${escAttr(errorMessage)}</p>` : ''}
+      ${errorMessage ? `<p class="err" role="alert"><span aria-hidden="true">⚠</span><span>${escAttr(errorMessage)}</span></p>` : ''}
       <button type="submit">Entrar a Kuota Office</button>
     </form>
-    <p class="foot">Sesión firmada con HMAC-SHA256 &middot; Cookie HttpOnly (30 días)</p>
+    <div class="foot">
+      <span>Sesión firmada con HMAC-SHA256 &middot; Cookie HttpOnly (30 días)</span>
+      <nav class="links" aria-label="Ecosistema Kuota">
+        <a href="https://kuota-contenido.vercel.app/" target="_blank" rel="noopener noreferrer">Contenido</a>
+        <a href="https://kuota-studio.vercel.app/studio" target="_blank" rel="noopener noreferrer">Studio</a>
+        <a href="https://kuota.pro/" target="_blank" rel="noopener noreferrer">kuota.pro</a>
+      </nav>
+    </div>
   </main>
 </body>
 </html>`;
@@ -176,7 +207,7 @@ export default async function middleware(request) {
 
   if (url.pathname === '/__office_auth') {
     if (request.method !== 'POST') {
-      return new Response(null, { status: 303, headers: { Location: '/' } });
+      return new Response(null, { status: 303, headers: { Location: '/', 'Cache-Control': 'no-store' } });
     }
     const params = new URLSearchParams(await request.text());
     if ((params.get('action') || '') === 'logout') {

@@ -82,7 +82,7 @@ export const CobrosFlow: React.FC<CobrosFlowProps> = ({ onBack, onNavigateTab, i
   const [busyAction, setBusyAction] = useState(false);
 
   // Plan Pro Bulk CSV state
-  const [csvInput, setCsvInput] = useState('Juan Perez,987654321,45.00,Polo Pima\nMaria Quispe,988112233,80.00,Casaca Denim');
+  const [csvInput, setCsvInput] = useState('');
   const [bulkResult, setBulkResult] = useState<{ created: number; errors: number } | null>(null);
 
   useEffect(() => {
@@ -266,6 +266,7 @@ export const CobrosFlow: React.FC<CobrosFlowProps> = ({ onBack, onNavigateTab, i
             rows={6}
             value={csvInput}
             onChange={(e) => setCsvInput(e.target.value)}
+            placeholder={'Ejemplo:\nJuan Perez,987654321,45.00,Polo Pima\nMaria Quispe,988112233,80.00,Casaca Denim'}
             className="w-full p-3 rounded-2xl bg-[#f9f9ff] border border-[#c5cfe8] font-mono text-xs outline-none"
           />
           {bulkResult && (

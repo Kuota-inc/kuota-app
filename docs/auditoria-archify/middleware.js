@@ -13,6 +13,36 @@ const COOKIE_NAME = 'kuota_archify';
 const SESSION_DAYS = 30;
 const SESSION_MAX_AGE = SESSION_DAYS * 86400;
 
+// Rate-limit defensivo por IP contra fuerza bruta sobre PIN de 6 dígitos (Edge aislado + respaldo WAF)
+const failedAttempts = new Map();
+const MAX_PIN_ATTEMPTS = 6;
+const LOCK_WINDOW_MS = 10 * 60 * 1000;
+
+function checkPinThrottle(ip) {
+  const now = Date.now();
+  const entry = failedAttempts.get(ip);
+  if (!entry || entry.resetAt <= now) return { blocked: false, retrySec: 0 };
+  if (entry.count >= MAX_PIN_ATTEMPTS) {
+    return { blocked: true, retrySec: Math.max(1, Math.ceil((entry.resetAt - now) / 1000)) };
+  }
+  return { blocked: false, retrySec: 0 };
+}
+
+function recordPinFailure(ip) {
+  const now = Date.now();
+  const entry = failedAttempts.get(ip);
+  if (!entry || entry.resetAt <= now) {
+    failedAttempts.set(ip, { count: 1, resetAt: now + LOCK_WINDOW_MS });
+  } else {
+    entry.count += 1;
+  }
+  if (failedAttempts.size > 2000) {
+    for (const [k, v] of failedAttempts) {
+      if (v.resetAt <= now) failedAttempts.delete(k);
+    }
+  }
+}
+
 function timingSafeEqualStr(a, b) {
   const enc = new TextEncoder();
   const x = enc.encode(String(a));
@@ -79,7 +109,11 @@ const PIN_GATE_HEADERS = {
   'X-Frame-Options': 'DENY',
   'X-Content-Type-Options': 'nosniff',
   'Referrer-Policy': 'no-referrer',
+  'Permissions-Policy': 'camera=(), microphone=(), geolocation=()',
+  'X-Robots-Tag': 'noindex, nofollow',
   'Strict-Transport-Security': 'max-age=63072000; includeSubDomains; preload',
+  'Content-Security-Policy':
+    "default-src 'self'; script-src 'none'; style-src 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data:; frame-ancestors 'none'; base-uri 'self'; form-action 'self'",
 };
 
 function escAttr(s) {
@@ -100,17 +134,16 @@ function renderPinGate(nextPath, errorMessage = '') {
   <link rel="apple-touch-icon" href="/favicon.png">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@600;700;800&family=JetBrains+Mono:wght@500;600&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Plus+Jakarta+Sans:wght@600;700&family=JetBrains+Mono:wght@500;600&display=swap" rel="stylesheet">
   <style>
     :root {
-      --navy: #0B2545;
-      --blue: #1A3BB0;
-      --blue-deep: #00248B;
-      --lav: #EEF3FD;
-      --ink: #0B2545;
+      --white: #FFFEFF;
+      --lavender: #E6EDFD;
+      --periwinkle: #AFC5F6;
+      --persian: #1A3BB0;
+      --prussian: #0B2545;
       --muted: #4A5F7E;
-      --border: #CBDDF8;
-      --danger: #DC2626;
+      --danger: #B91C1C;
     }
     * { box-sizing: border-box; margin: 0; padding: 0; }
     body {
@@ -120,124 +153,114 @@ function renderPinGate(nextPath, errorMessage = '') {
       align-items: center;
       justify-content: center;
       padding: 24px;
-      background: radial-gradient(circle at top right, rgba(26, 59, 176, 0.14), transparent 46%),
-                  linear-gradient(160deg, #F8FAFF 0%, #EEF3FD 100%);
-      color: var(--ink);
+      background: var(--lavender);
+      color: var(--prussian);
       font-family: "Inter", system-ui, -apple-system, sans-serif;
       -webkit-font-smoothing: antialiased;
     }
     .card {
       width: 100%;
       max-width: 420px;
-      background: #FFFFFF;
-      border: 1px solid var(--border);
+      background: var(--white);
+      border: 1px solid var(--periwinkle);
       border-radius: 24px;
-      padding: 36px 32px 32px;
-      box-shadow: 0 20px 50px rgba(11, 37, 69, 0.10);
+      padding: 34px 28px 28px;
+      box-shadow: 0 2px 8px rgba(11, 37, 69, 0.06);
     }
-    .brand {
-      display: flex;
-      align-items: center;
-      gap: 12px;
-      margin-bottom: 24px;
-    }
-    .brand img {
-      width: 40px;
-      height: 40px;
-      border-radius: 10px;
-      object-fit: contain;
-    }
+    .brand { display: flex; align-items: center; gap: 12px; margin-bottom: 20px; }
+    .brand img { width: 40px; height: 40px; border-radius: 12px; object-fit: contain; }
+    .brand-title { font-family: "Plus Jakarta Sans", system-ui, sans-serif; font-weight: 700; font-size: 17px; color: var(--prussian); }
+    .brand-sub { font-size: 12px; color: var(--muted); }
     .badge {
       display: inline-flex;
       align-items: center;
       gap: 6px;
-      font-size: 11px;
-      font-weight: 700;
-      letter-spacing: 0.06em;
-      text-transform: uppercase;
-      color: var(--blue);
-      background: rgba(26, 59, 176, 0.08);
-      padding: 4px 10px;
-      border-radius: 999px;
-      margin-bottom: 10px;
+      font-family: "Plus Jakarta Sans", system-ui, sans-serif;
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--persian);
+      background: var(--lavender);
+      border: 1px solid var(--periwinkle);
+      padding: 4px 12px;
+      border-radius: 9999px;
+      margin-bottom: 12px;
     }
     h1 {
       font-family: "Plus Jakarta Sans", system-ui, sans-serif;
-      font-size: 24px;
-      font-weight: 800;
+      font-size: 28px;
+      font-weight: 700;
       line-height: 1.2;
-      color: var(--navy);
+      letter-spacing: -0.01em;
+      color: var(--prussian);
       margin-bottom: 8px;
     }
-    p.lead {
-      font-size: 14px;
-      line-height: 1.55;
-      color: var(--muted);
-      margin-bottom: 24px;
-    }
+    p.lead { font-size: 14px; line-height: 1.5; color: var(--muted); margin-bottom: 22px; }
     label {
       display: block;
+      font-family: "Plus Jakarta Sans", system-ui, sans-serif;
       font-size: 13px;
       font-weight: 600;
-      color: var(--navy);
+      color: var(--prussian);
       margin-bottom: 8px;
     }
     input[type="password"] {
       width: 100%;
       height: 52px;
       padding: 0 16px;
-      border-radius: 14px;
-      border: 1.5px solid var(--border);
-      background: #F9FBFF;
-      color: var(--navy);
+      border-radius: 16px;
+      border: 1px solid var(--periwinkle);
+      background: var(--white);
+      color: var(--prussian);
       font-family: "JetBrains Mono", monospace;
       font-size: 22px;
       font-weight: 600;
       letter-spacing: 0.35em;
       text-align: center;
-      outline: none;
-      transition: border-color 0.15s ease, box-shadow 0.15s ease;
     }
-    input[type="password"]:focus {
-      border-color: var(--blue);
-      box-shadow: 0 0 0 4px rgba(26, 59, 176, 0.12);
-      background: #FFFFFF;
-    }
+    input[type="password"]:focus { outline: none; border: 2px solid var(--persian); padding: 0 15px; }
     button {
       margin-top: 18px;
       width: 100%;
-      height: 48px;
+      height: 56px;
       border: 0;
-      border-radius: 14px;
-      background: linear-gradient(135deg, var(--blue-deep) 0%, var(--blue) 100%);
-      color: #FFFFFF;
+      border-radius: 9999px;
+      background: var(--persian);
+      color: var(--white);
       font-family: "Plus Jakarta Sans", system-ui, sans-serif;
-      font-size: 15px;
-      font-weight: 700;
+      font-size: 16px;
+      font-weight: 600;
       cursor: pointer;
-      transition: transform 0.15s ease, box-shadow 0.15s ease;
-      box-shadow: 0 10px 24px rgba(26, 59, 176, 0.24);
+      transition: opacity 0.15s ease;
     }
-    button:hover { transform: translateY(-1px); box-shadow: 0 14px 28px rgba(26, 59, 176, 0.30); }
-    button:active { transform: translateY(0); }
+    button:hover { opacity: 0.92; }
+    button:focus-visible { outline: 3px solid var(--periwinkle); outline-offset: 2px; }
     .err {
       margin-top: 12px;
-      padding: 10px 12px;
-      border-radius: 10px;
+      padding: 10px 14px;
+      border-radius: 14px;
       background: #FEF2F2;
-      border: 1px solid #FECACA;
+      border: 1px solid #FCA5A5;
       color: var(--danger);
       font-size: 13px;
       font-weight: 500;
+      display: flex;
+      gap: 8px;
+      align-items: flex-start;
     }
     .foot {
-      margin-top: 22px;
-      padding-top: 16px;
-      border-top: 1px solid #EEF3FD;
+      margin-top: 20px;
+      padding-top: 14px;
+      border-top: 1px solid var(--lavender);
       font-size: 12px;
       color: var(--muted);
       text-align: center;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
     }
+    .links { display: flex; justify-content: center; flex-wrap: wrap; gap: 12px; }
+    .links a { color: var(--persian); text-decoration: none; font-weight: 600; }
+    .links a:hover { text-decoration: underline; }
   </style>
 </head>
 <body>
@@ -245,29 +268,36 @@ function renderPinGate(nextPath, errorMessage = '') {
     <div class="brand">
       <img src="/assets/LogoKuota_.png" alt="Kuota">
       <div>
-        <div style="font-family:'Plus Jakarta Sans',sans-serif;font-weight:800;font-size:17px;color:#0B2545;">Kuota</div>
-        <div style="font-size:12px;color:#4A5F7E;">Portal Técnico &amp; Auditoría Archify</div>
+        <div class="brand-title">Kuota</div>
+        <div class="brand-sub">Portal Técnico &amp; Auditoría Archify</div>
       </div>
     </div>
-    <span class="badge">Acceso Protegido · PIN 6 dígitos</span>
+    <span class="badge">Acceso protegido · PIN 6 dígitos</span>
     <h1>Arquitectura y Seguridad</h1>
     <p class="lead">Este portal contiene documentación técnica interna, auditorías de seguridad y diagramas confidenciales de Kuota.</p>
     <form method="post" action="/__archify_auth">
       <input type="hidden" name="next" value="${escAttr(nextPath)}">
       <label for="pin">PIN de acceso (6 dígitos)</label>
       <input id="pin" name="pin" type="password" inputmode="numeric" pattern="[0-9]{6}" minlength="6" maxlength="6" placeholder="••••••" autocomplete="one-time-code" required autofocus>
-      ${errorMessage ? `<p class="err" role="alert">${escAttr(errorMessage)}</p>` : ''}
+      ${errorMessage ? `<p class="err" role="alert"><span aria-hidden="true">⚠</span><span>${escAttr(errorMessage)}</span></p>` : ''}
       <button type="submit">Desbloquear portal técnico</button>
     </form>
-    <p class="foot">Sesión firmada con HMAC-SHA256 &middot; Cookie HttpOnly (30 días)</p>
+    <div class="foot">
+      <span>Sesión firmada con HMAC-SHA256 &middot; Cookie HttpOnly (30 días)</span>
+      <nav class="links" aria-label="Ecosistema Kuota">
+        <a href="https://kuota-studio.vercel.app/studio" target="_blank" rel="noopener noreferrer">Studio</a>
+        <a href="https://kuota-cx.vercel.app/" target="_blank" rel="noopener noreferrer">CX</a>
+        <a href="https://kuota.pro/" target="_blank" rel="noopener noreferrer">kuota.pro</a>
+      </nav>
+    </div>
   </main>
 </body>
 </html>`;
 }
 
 export default async function middleware(request) {
-  const PIN = process.env.ARCHIFY_PIN || '';
-  const SECRET = process.env.ARCHIFY_SECRET || PIN;
+  const PIN = (process.env.ARCHIFY_PIN || '').trim();
+  const SECRET = (process.env.ARCHIFY_SECRET || PIN).trim();
   if (!PIN) {
     return new Response('Falta configurar ARCHIFY_PIN en Vercel.', {
       status: 503,
@@ -277,10 +307,9 @@ export default async function middleware(request) {
 
   const url = new URL(request.url);
 
-  // Endpoint virtual de autenticación / logout
   if (url.pathname === '/__archify_auth') {
     if (request.method !== 'POST') {
-      return new Response(null, { status: 303, headers: { Location: '/' } });
+      return new Response(null, { status: 303, headers: { Location: '/', 'Cache-Control': 'no-store' } });
     }
     const rawBody = await request.text();
     const params = new URLSearchParams(rawBody);
@@ -295,9 +324,21 @@ export default async function middleware(request) {
         },
       });
     }
-    const submittedPin = (params.get('pin') || '').trim();
+    const ip = (request.headers.get('x-forwarded-for') || 'unknown').split(',')[0].trim();
+    const throttle = checkPinThrottle(ip);
     const target = safeNextPath(params.get('next'));
+    if (throttle.blocked) {
+      return new Response(
+        renderPinGate(target, `Demasiados intentos fallidos. Espera ${Math.ceil(throttle.retrySec / 60)} min para reintentar.`),
+        {
+          status: 429,
+          headers: { ...PIN_GATE_HEADERS, 'Retry-After': String(throttle.retrySec) },
+        },
+      );
+    }
+    const submittedPin = (params.get('pin') || '').trim();
     if (!timingSafeEqualStr(submittedPin, PIN)) {
+      recordPinFailure(ip);
       return new Response(
         renderPinGate(target, 'PIN incorrecto. Verifica los 6 dígitos con el equipo de Kuota.'),
         {
@@ -306,6 +347,7 @@ export default async function middleware(request) {
         },
       );
     }
+    failedAttempts.delete(ip);
     const expStr = String(Date.now() + SESSION_MAX_AGE * 1000);
     const sig = await signExp(expStr, SECRET);
     return new Response(null, {
@@ -319,9 +361,11 @@ export default async function middleware(request) {
   }
 
   if (await hasValidSession(request, SECRET)) {
+    const isCacheableStatic =
+      url.pathname.startsWith('/assets/') || /^\/v\d+-[a-z0-9-]+\.html$/i.test(url.pathname);
     return next({
       headers: {
-        'Cache-Control': 'private, no-store',
+        'Cache-Control': isCacheableStatic ? 'private, max-age=3600' : 'private, no-store',
       },
     });
   }

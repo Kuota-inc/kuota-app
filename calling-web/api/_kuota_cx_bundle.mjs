@@ -1,5 +1,12 @@
 // backend/src/vercelCallingApp.ts
 import express from "express";
+import { waitUntil } from "@vercel/functions";
+function runBg(promise) {
+  const safe = Promise.resolve(promise).catch(() => {});
+  if (process.env.VERCEL && typeof waitUntil === "function") {
+    try { waitUntil(safe); } catch {}
+  }
+}
 
 // backend/src/db/client.ts
 import { AsyncLocalStorage } from "node:async_hooks";
@@ -569,7 +576,7 @@ var config = {
   // Nunca con la pasarela de 360pay de producción conectada: el simulador permitiría marcar cobros reales como pagados.
   sandboxEnabled: isProd ? process.env.KUOTA_SANDBOX === "1" && !liveGateway() : process.env.KUOTA_SANDBOX !== "0",
   /** Base pública de la página de pago a la que apunta el link y el QR. */
-  payBaseUrl: (process.env.KUOTA_PAY_BASE_URL || "http://localhost:5173/pay").replace(/\/+$/, ""),
+  payBaseUrl: (process.env.KUOTA_PAY_BASE_URL || "https://kuota-studio.vercel.app/pay").replace(/\/+$/, ""),
   // El APK carga la app desde https://localhost (WebView con esquema https): ese origen se acepta
   // salvo que se deshabilite explícitamente con KUOTA_ALLOW_APK_ORIGIN=0 (ej. solo web).
   corsOrigins: [
@@ -1275,7 +1282,7 @@ function getTelephonyConfig(env = process.env) {
     activeProvider,
     asterisk: {
       configured: asteriskConfigured,
-      ariUrl: ariUrl || "http://127.0.0.1:8088",
+      ariUrl: ariUrl || null,
       ariUser,
       ariPassword,
       ariApp: (env.ASTERISK_ARI_APP || "kuota-cx").trim(),
@@ -1286,29 +1293,29 @@ function getTelephonyConfig(env = process.env) {
     },
     livekit: {
       configured: livekitConfigured,
-      httpUrl: lkHttp || "http://127.0.0.1:7880",
-      wsUrl: lkUrl || "ws://127.0.0.1:7880",
+      httpUrl: lkHttp || null,
+      wsUrl: lkUrl || null,
       apiKey: lkKey,
       apiSecret: lkSecret,
       sipTrunkId: (env.LIVEKIT_SIP_TRUNK_ID || "").trim()
     },
     whisper: {
       configured: Boolean((env.FASTER_WHISPER_URL || "").trim()),
-      url: (env.FASTER_WHISPER_URL || "http://127.0.0.1:8000").trim().replace(/\/+$/, ""),
+      url: (env.FASTER_WHISPER_URL || "").trim().replace(/\/+$/, "") || null,
       model: (env.FASTER_WHISPER_MODEL || "Systran/faster-whisper-small").trim()
     },
     tts: {
       configured: Boolean((env.PIPER_TTS_URL || env.KOKORO_TTS_URL || "").trim()),
-      url: (env.KOKORO_TTS_URL || env.PIPER_TTS_URL || "http://127.0.0.1:8880").trim().replace(/\/+$/, ""),
+      url: (env.KOKORO_TTS_URL || env.PIPER_TTS_URL || "").trim().replace(/\/+$/, "") || null,
       voice: (env.TTS_VOICE || "es_PE-davefx-medium").trim()
     },
     minio: {
       configured: Boolean((env.MINIO_ENDPOINT || "").trim()),
-      endpoint: (env.MINIO_ENDPOINT || "http://127.0.0.1:9000").trim().replace(/\/+$/, ""),
+      endpoint: (env.MINIO_ENDPOINT || "").trim().replace(/\/+$/, "") || null,
       bucket: (env.MINIO_RECORDINGS_BUCKET || "kuota-cx-recordings").trim()
     },
-    grafanaUrl: (env.GRAFANA_URL || "http://localhost:3005").trim(),
-    prometheusUrl: (env.PROMETHEUS_URL || "http://localhost:9090").trim()
+    grafanaUrl: (env.GRAFANA_URL || "").trim() || null,
+    prometheusUrl: (env.PROMETHEUS_URL || "").trim() || null
   };
 }
 function base64Url(input) {
@@ -1616,7 +1623,7 @@ async function sendTelephonyControl(opts) {
 async function probeOpenSourceStackStatus() {
   const cfg = getTelephonyConfig();
   const probe = async (configured, url, headers) => {
-    if (!configured) return { status: "not_configured", url };
+    if (!configured || !url) return { status: "not_configured", url: null };
     try {
       const r = await fetchWithTimeout(url, { headers }, 4e3);
       return { status: r.status < 500 ? "ok" : "degraded", url, http: r.status };
@@ -1626,11 +1633,11 @@ async function probeOpenSourceStackStatus() {
   };
   const ariHeaders = cfg.asterisk.configured ? { Authorization: `Basic ${Buffer.from(`${cfg.asterisk.ariUser}:${cfg.asterisk.ariPassword}`).toString("base64")}` } : void 0;
   const [asterisk, livekit, whisper, tts, minio] = await Promise.all([
-    probe(cfg.asterisk.configured, `${cfg.asterisk.ariUrl}/ari/asterisk/info`, ariHeaders),
-    probe(cfg.livekit.configured, `${cfg.livekit.httpUrl}/`),
-    probe(cfg.whisper.configured, `${cfg.whisper.url}/health`),
-    probe(cfg.tts.configured, `${cfg.tts.url}/health`),
-    probe(cfg.minio.configured, `${cfg.minio.endpoint}/minio/health/live`)
+    probe(cfg.asterisk.configured, cfg.asterisk.ariUrl ? `${cfg.asterisk.ariUrl}/ari/asterisk/info` : null, ariHeaders),
+    probe(cfg.livekit.configured, cfg.livekit.httpUrl ? `${cfg.livekit.httpUrl}/` : null),
+    probe(cfg.whisper.configured, cfg.whisper.url ? `${cfg.whisper.url}/health` : null),
+    probe(cfg.tts.configured, cfg.tts.url ? `${cfg.tts.url}/health` : null),
+    probe(cfg.minio.configured, cfg.minio.endpoint ? `${cfg.minio.endpoint}/minio/health/live` : null)
   ]);
   return {
     active_provider: cfg.activeProvider,
@@ -1899,10 +1906,10 @@ async function analyzeAudioWithGemini(opts) {
     const ctrl = new AbortController();
     const timer = setTimeout(() => ctrl.abort(), 25e3);
     const res = await fetch(
-      `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`,
+      `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`,
       {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: { "Content-Type": "application/json", "x-goog-api-key": apiKey },
         body: JSON.stringify({
           contents: [
             {
@@ -3157,7 +3164,8 @@ async function issueCallPaymentOrActivationLink(opts) {
   }
   let linkType = "ACTIVATION_LINK";
   let linkId = null;
-  let url = `${opts.origin.replace(/\/$/, "")}/agentic?utm_source=kuota_cx&phone=${encodeURIComponent(opts.toPhone)}`;
+  const studioBase = (process.env.KUOTA_STUDIO_URL || "https://kuota-studio.vercel.app").replace(/\/$/, "");
+  let url = `${studioBase}/agentic?utm_source=kuota_cx&phone=${encodeURIComponent(opts.toPhone)}`;
   if (resolvedMerchantId && amountCents >= 1e3 && amountCents <= 1e7) {
     const id = randomId("lnk", 8);
     const token = randomToken(16);
@@ -3781,7 +3789,7 @@ function renderDynamicScript(template, ctx) {
     kyc_status: String(c.kyc_status || "PENDIENTE"),
     debt_soles: debtCents > 0 ? formatSoles(debtCents) : "S/ 0.00",
     agent_name: ctx.agentName || "tu asesor Kuota",
-    payment_link: ctx.paymentLink || "https://kuota.pe/agentic"
+    payment_link: ctx.paymentLink || "https://kuota-studio.vercel.app/agentic"
   };
   return template.replace(/\{\{\s*([a-z0-9_]+)\s*\}\}/gi, (_m, k) => vars[k.toLowerCase()] ?? "");
 }
@@ -4858,7 +4866,7 @@ async function handleLiveKitWebhookEvent(payload) {
     const rawCaller = attrs["sip.phoneNumber"] || attrs["sip.callFrom"] || identity.replace(/^sip_/, "") || "Desconocido";
     const norm = normalizePeruPhone(rawCaller);
     const fromNumber = norm.valid ? norm.e164 : rawCaller.slice(0, 30);
-    const toNumber = attrs["sip.trunkPhoneNumber"] || process.env.KUOTA_CX_CALLER_ID || "+51993643445";
+    const toNumber = attrs["sip.trunkPhoneNumber"] || (process.env.KUOTA_CX_CALLER_ID || "").trim() || "SIN_NUMERO_TRONCAL";
     const contact = norm.valid ? await db.get(
       "SELECT * FROM cx_contacts WHERE phone_e164 = ? OR alt_phone_e164 = ? ORDER BY priority DESC, updated_at DESC LIMIT 1",
       norm.e164,
@@ -4906,8 +4914,7 @@ async function handleLiveKitWebhookEvent(payload) {
     if (["QUEUED", "DIALING", "RINGING", "AMD_CHECK"].includes(call.status)) {
       await performCallAction({ callId: call.id, action: "ANSWER", actor: "livekit-webhook" }).catch(() => {
       });
-      if (roomName) void maybeStartLiveKitAudioEgress(roomName, call.id).catch(() => {
-      });
+      if (roomName) runBg(maybeStartLiveKitAudioEgress(roomName, call.id));
     }
     return { handled: true, call_id: call.id, event: ev };
   }
@@ -5271,6 +5278,10 @@ callingRouter.post("/lists/:id/sync-kuota", async (req, res) => {
   res.json(result);
 });
 callingRouter.get("/lists/:id/export", async (req, res) => {
+  const agSess = verifyAgentSession(req);
+  if (agSess && agSess.role === "AGENT" && !agSess.can_export) {
+    return fail(res, 403, "EXPORT_FORBIDDEN", "Tu perfil de asesor no tiene permiso para exportar bases.");
+  }
   const list = await db.get("SELECT * FROM cx_contact_lists WHERE id = ?", req.params.id);
   if (!list) return fail(res, 404, "LIST_NOT_FOUND", "Base de contactos no encontrada.");
   const rows = await db.all(
@@ -5515,6 +5526,22 @@ function signAgentSession(agent) {
   const sig = crypto6.createHmac("sha256", secrets.sessionSecret).update(payload).digest("base64url");
   return `${payload}.${sig}`;
 }
+function verifyAgentSession(req) {
+  const raw = String(req.headers["x-agent-session"] || "").trim();
+  const dot = raw.indexOf(".");
+  if (dot <= 0) return null;
+  const payload = raw.slice(0, dot);
+  const sig = raw.slice(dot + 1);
+  const expected = crypto6.createHmac("sha256", secrets.sessionSecret).update(payload).digest("base64url");
+  if (!safeEqual(sig, expected)) return null;
+  try {
+    const parsed = JSON.parse(Buffer.from(payload, "base64url").toString("utf8"));
+    if (!parsed || typeof parsed.exp !== "number" || parsed.exp * 1e3 <= Date.now()) return null;
+    return parsed;
+  } catch {
+    return null;
+  }
+}
 callingRouter.post("/auth/agent-login", async (req, res) => {
   await ensureCallingBootstrap();
   const b = req.body ?? {};
@@ -5542,6 +5569,10 @@ callingRouter.post("/auth/agent-login", async (req, res) => {
   });
 });
 callingRouter.patch("/agents/:id/access", async (req, res) => {
+  const agSess = verifyAgentSession(req);
+  if (agSess && !["SUPERVISOR", "ADMIN"].includes(String(agSess.role || "").toUpperCase())) {
+    return fail(res, 403, "SUPERVISOR_REQUIRED", "Solo un Supervisor o Administrador puede modificar roles y PINs.");
+  }
   const agent = await db.get("SELECT * FROM cx_agents WHERE id = ?", req.params.id);
   if (!agent) return fail(res, 404, "AGENT_NOT_FOUND", "Agente no encontrado.");
   const b = req.body ?? {};
@@ -5688,7 +5719,11 @@ callingRouter.get("/telephony/livekit/inbound", async (_req, res) => {
 });
 callingRouter.post("/telephony/livekit/inbound", async (req, res) => {
   const b = req.body ?? {};
-  const numbers = Array.isArray(b.numbers) && b.numbers.length ? b.numbers.map((n) => cleanStr(n, 30)).filter(Boolean) : [process.env.KUOTA_CX_CALLER_ID || "+51993643445"];
+  const defaultCaller = (process.env.KUOTA_CX_CALLER_ID || "").trim();
+  const numbers = Array.isArray(b.numbers) && b.numbers.length ? b.numbers.map((n) => cleanStr(n, 30)).filter(Boolean) : (defaultCaller ? [defaultCaller] : []);
+  if (!numbers.length) {
+    return fail(res, 422, "NUMBERS_REQUIRED", "Especifica al menos un número DID o configura KUOTA_CX_CALLER_ID.");
+  }
   try {
     const trunk = await createLiveKitInboundTrunk({
       name: cleanStr(b.name, 80) || "Kuota Zadarma Inbound",
@@ -6118,8 +6153,7 @@ callingRouter.post("/calls/:id/recording", async (req, res) => {
   const recUrl = `/api/v1/calling/calls/${encodeURIComponent(callId)}/recording`;
   await db.run("UPDATE cx_calls SET recording_url = ?, updated_at = ? WHERE id = ?", recUrl, nowIso(), callId);
   if (b.auto_analyze !== false) {
-    void runCallIntelligence({ callId, audioBase64: rawB64, mimeType: mime, actor: actor(req) }).catch(() => {
-    });
+    runBg(runCallIntelligence({ callId, audioBase64: rawB64, mimeType: mime, actor: actor(req) }));
   }
   res.status(201).json({
     ok: true,

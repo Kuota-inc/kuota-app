@@ -562,6 +562,8 @@
     lastCreatedLink: null,
     mcpData: null,
     recData: null,
+    customersData: null,
+    billingData: null,
     lastCreatedMcpToken: null,
     editingProduct: null,
     draftPhotos: [],
@@ -621,21 +623,67 @@
     render();
     if (state.view === 'finances' && !state.analytics) void loadAnalytics(state.analyticsDays);
     if (state.view === 'sell_link' && !state.paymentLinks) void loadPaymentLinksOverview();
+    if (state.view === 'customers' && !state.customersData) void loadCustomers();
+    if (state.view === 'settings' && !state.billingData) void loadBilling();
   }
 
   let syncAbort = null;
   let syncTimer = null;
+  let syncPollTimer = null;
+  let syncPollEtag = '';
   let syncBackoff = 1500;
   let syncLastVer = 0;
 
   function stopSyncStream() {
     clearTimeout(syncTimer);
     syncTimer = null;
+    clearTimeout(syncPollTimer);
+    syncPollTimer = null;
     if (syncAbort) {
       syncAbort.abort();
       syncAbort = null;
     }
     state.syncLive = false;
+  }
+
+  async function pollSyncStateOnce(intervalMs = 5000, retrySseAfter = 6) {
+    if (!getSession() || document.hidden) return;
+    try {
+      const headers = { 'X-Device-Id': getDeviceId(), 'X-Kuota-Client': 'studio' };
+      if (syncPollEtag) headers['If-None-Match'] = syncPollEtag;
+      const res = await fetch('/api/v1/merchants/me/sync/state', {
+        method: 'GET',
+        credentials: 'same-origin',
+        headers
+      });
+      if (res.status === 401 || res.status === 403) {
+        const ok = await refreshSessionToken();
+        if (!ok) {
+          expireSession('Tu sesión venció o fue cerrada desde otro dispositivo.');
+          return;
+        }
+      } else if (res.status === 304) {
+        state.syncLive = true;
+        updateSyncDot();
+      } else if (res.ok) {
+        const et = res.headers.get('ETag');
+        if (et) syncPollEtag = et;
+        const p = await res.json().catch(() => null);
+        state.syncLive = true;
+        updateSyncDot();
+        const sv = Number((p && p.version) || 0);
+        if (syncLastVer > 0 && sv > syncLastVer) refreshSilent('Sincronizado con tu app Kuota');
+        syncLastVer = Math.max(syncLastVer, sv);
+      }
+    } catch {
+      /* noop */
+    }
+    if (!getSession() || document.hidden) return;
+    if (retrySseAfter <= 1) {
+      syncPollTimer = setTimeout(() => void startSyncStream(false), intervalMs);
+    } else {
+      syncPollTimer = setTimeout(() => void pollSyncStateOnce(intervalMs, retrySseAfter - 1), intervalMs);
+    }
   }
 
   function updateSyncDot() {
@@ -676,6 +724,24 @@
     try {
       state.paymentLinks = await api('/payment-links/overview');
       if (state.view === 'sell_link') render();
+    } catch {
+      /* noop */
+    }
+  }
+
+  async function loadCustomers() {
+    try {
+      state.customersData = await api('/merchants/me/customers');
+      if (state.view === 'customers') render();
+    } catch {
+      /* noop */
+    }
+  }
+
+  async function loadBilling() {
+    try {
+      state.billingData = await api('/merchants/me/billing');
+      if (state.view === 'settings') render();
     } catch {
       /* noop */
     }
@@ -749,6 +815,16 @@
       }
       if (res.status === 429) {
         shouldReconnect = false;
+        return;
+      }
+      if (res.status === 503) {
+        const body = await res.json().catch(() => ({}));
+        const pollMs = Math.max(3000, Math.min(15000, Number(body && body.poll_interval_ms) || 5000));
+        shouldReconnect = false;
+        syncAbort = null;
+        state.syncLive = true;
+        updateSyncDot();
+        syncPollTimer = setTimeout(() => void pollSyncStateOnce(pollMs, 6), pollMs);
         return;
       }
       if (!res.ok || !res.body) throw new Error('SSE ' + res.status);
@@ -851,14 +927,16 @@
     state.loading = true;
     render();
     try {
-      const [storeRes, ordRes, refRes, mcpRes, recRes, analyticsRes, linksRes] = await Promise.all([
+      const [storeRes, ordRes, refRes, mcpRes, recRes, analyticsRes, linksRes, custRes, billRes] = await Promise.all([
         api('/store/me'),
         fetchOrdersPage().catch(() => null),
         api('/store/me/refunds').catch(() => ({ items: [] })),
         api('/store/me/mcp-connectors').catch(() => null),
         api('/merchants/me/reconciliation/overview').catch(() => null),
         api('/store/me/analytics?days=' + state.analyticsDays).catch(() => null),
-        api('/payment-links/overview').catch(() => null)
+        api('/payment-links/overview').catch(() => null),
+        api('/merchants/me/customers').catch(() => null),
+        api('/merchants/me/billing').catch(() => null)
       ]);
       state.storeData = storeRes;
       state.draftSections = JSON.parse(JSON.stringify(storeRes?.store?.custom_sections || []));
@@ -873,6 +951,8 @@
       state.recData = recRes;
       if (analyticsRes) state.analytics = analyticsRes;
       if (linksRes) state.paymentLinks = linksRes;
+      if (custRes) state.customersData = custRes;
+      if (billRes) state.billingData = billRes;
       const h = parseHash();
       if (h.view === 'product_editor') {
         const found =

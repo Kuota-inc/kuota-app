@@ -50,7 +50,7 @@
   --font-body: 'Inter', system-ui, -apple-system, sans-serif;
 
   font-family: var(--font-body);
-  background-color: #0b2545;
+  background-color: #e6edfd;
   text-rendering: optimizeLegibility;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
@@ -643,6 +643,32 @@ html[data-theme='dark'] .text-red-800,
 html[data-theme='dark'] .text-red-900,
 html[data-theme='dark'] .text-red-600 {
   color: #fecdd3 !important;
+}
+html[data-theme='dark'] .text-slate-700,
+html[data-theme='dark'] .text-slate-600 {
+  color: #cbd5e1 !important;
+}
+html[data-theme='dark'] .text-indigo-700,
+html[data-theme='dark'] .text-indigo-800,
+html[data-theme='dark'] .text-sky-900,
+html[data-theme='dark'] .text-violet-900 {
+  color: #c7d2fe !important;
+}
+html[data-theme='dark'] .bg-sky-50,
+html[data-theme='dark'] .bg-sky-100,
+html[data-theme='dark'] .bg-blue-50,
+html[data-theme='dark'] .bg-blue-100,
+html[data-theme='dark'] .bg-indigo-50,
+html[data-theme='dark'] .bg-indigo-100,
+html[data-theme='dark'] .bg-violet-50,
+html[data-theme='dark'] .bg-violet-100 {
+  background-color: rgba(30, 58, 138, 0.36) !important;
+}
+html[data-theme='dark'] .divide-\[\#E6EDFD\] > :not([hidden]) ~ :not([hidden]) {
+  border-color: rgba(175, 197, 246, 0.16) !important;
+}
+html[data-theme='dark'] {
+  background-color: #0b162d;
 }
 .kuota-logo-dark { display: none; }
 html[data-theme='dark'] .kuota-logo-light { display: none; }

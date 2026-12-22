@@ -3,7 +3,7 @@
 import React, { useEffect, useState } from 'react';
 import { v2Api, type BuyerProfile } from '../../api/v2';
 import { v3Api, type BuyerBudgetSummary } from '../../api/v3';
-import { supportDisplay, whatsappLink } from '../../config/support';
+import { hasSupportWhatsApp, supportDisplay, whatsappLink } from '../../config/support';
 import { useToast } from '../../components/toast-context';
 import { LoadState } from '../../components/LoadState';
 import { Avatar } from '../../components/Avatar';
@@ -717,43 +717,44 @@ export const BuyerApp: React.FC<BuyerAppProps> = ({
           })}
         </div>
 
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-[11px]">
-          <div className="p-2.5 rounded-[14px] bg-[#E6EDFD]/70">
-            <p className="text-[#4A5F7E]">Equipo</p>
-            <p className="font-display font-bold text-[#0B2545] tabular-nums">
-              {hwProfile.deviceMemoryGb ? `${hwProfile.deviceMemoryGb} GB` : 'Auto'}
-              {hwProfile.cpuCores ? ` · ${hwProfile.cpuCores}c` : ''}
-            </p>
+        <details className="rounded-[16px] bg-[#E6EDFD]/60 px-3 py-2 text-[11px] text-[#4A5F7E]">
+          <summary className="font-display font-semibold text-[#0B2545] cursor-pointer select-none">
+            Diagnóstico del dispositivo ({hwProfile.activeTier === 'lite' ? 'Modo ligero' : hwProfile.activeTier === 'balanced' ? 'Modo equilibrado' : 'Modo estándar'})
+          </summary>
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 pt-2">
+            <div className="p-2 rounded-[12px] bg-[#FFFEFF]/80">
+              <p className="text-[#4A5F7E]">Equipo</p>
+              <p className="font-display font-bold text-[#0B2545] tabular-nums">
+                {hwProfile.deviceMemoryGb ? `${hwProfile.deviceMemoryGb} GB` : 'Auto'}
+                {hwProfile.cpuCores ? ` · ${hwProfile.cpuCores}c` : ''}
+              </p>
+            </div>
+            <div className="p-2 rounded-[12px] bg-[#FFFEFF]/80">
+              <p className="text-[#4A5F7E]">Red y control</p>
+              <p className="font-display font-bold text-[#0B2545] uppercase">
+                {hwProfile.effectiveNetwork || 'Estándar'} · {hwProfile.pointerClass === 'fine' ? 'PC' : 'Táctil'}
+              </p>
+            </div>
+            <div className="p-2 rounded-[12px] bg-[#FFFEFF]/80">
+              <p className="text-[#4A5F7E]">Velocidad</p>
+              <p className="font-display font-bold text-[#0B2545] tabular-nums">
+                {uxMetrics.lcpMs !== null ? `${(uxMetrics.lcpMs / 1000).toFixed(2)} s` : 'Óptima'}
+              </p>
+            </div>
+            <div className="p-2 rounded-[12px] bg-[#FFFEFF]/80">
+              <p className="text-[#4A5F7E]">Respuesta</p>
+              <p className="font-display font-bold text-[#0B2545] tabular-nums">
+                {uxMetrics.inpMs !== null ? `${uxMetrics.inpMs} ms` : 'Fluida'}
+              </p>
+            </div>
           </div>
-          <div className="p-2.5 rounded-[14px] bg-[#E6EDFD]/70">
-            <p className="text-[#4A5F7E]">Red y control</p>
-            <p className="font-display font-bold text-[#0B2545] uppercase">
-              {hwProfile.effectiveNetwork || 'Estándar'} · {hwProfile.pointerClass === 'fine' ? 'PC' : 'Táctil'}
+          {uxMetrics.lastCheckoutMs !== null && (
+            <p className="text-[11px] text-[#4A5F7E] tabular-nums mt-2">
+              Última compra preparada en {(uxMetrics.lastCheckoutMs / 1000).toFixed(1)} s
+              {uxMetrics.lastCheckoutItems ? ` (${uxMetrics.lastCheckoutItems} ${uxMetrics.lastCheckoutItems === 1 ? 'producto' : 'productos'})` : ''}.
             </p>
-          </div>
-          <div className="p-2.5 rounded-[14px] bg-[#E6EDFD]/70">
-            <p className="text-[#4A5F7E]">Carga (LCP)</p>
-            <p className="font-display font-bold text-[#0B2545] tabular-nums">
-              {uxMetrics.lcpMs !== null ? `${(uxMetrics.lcpMs / 1000).toFixed(2)} s` : 'Midiendo…'}
-            </p>
-          </div>
-          <div className="p-2.5 rounded-[14px] bg-[#E6EDFD]/70">
-            <p className="text-[#4A5F7E]">Estabilidad</p>
-            <p className="font-display font-bold text-[#0B2545] tabular-nums">
-              {uxMetrics.inpMs !== null
-                ? `INP ${uxMetrics.inpMs} ms`
-                : uxMetrics.cls !== null
-                  ? `CLS ${uxMetrics.cls}`
-                  : 'Midiendo…'}
-            </p>
-          </div>
-        </div>
-        {uxMetrics.lastCheckoutMs !== null && (
-          <p className="text-[11px] text-[#4A5F7E] tabular-nums">
-            Última compra preparada en {(uxMetrics.lastCheckoutMs / 1000).toFixed(1)} s
-            {uxMetrics.lastCheckoutItems ? ` (${uxMetrics.lastCheckoutItems} ${uxMetrics.lastCheckoutItems === 1 ? 'producto' : 'productos'})` : ''}.
-          </p>
-        )}
+          )}
+        </details>
       </section>
 
       <section className="p-4 rounded-[24px] kuota-card space-y-2.5">
@@ -777,7 +778,7 @@ export const BuyerApp: React.FC<BuyerAppProps> = ({
           className="w-full h-12 px-4 flex items-center justify-between rounded-full lg-btn-primary text-[#FFFEFF] text-xs font-semibold"
         >
           <span className="flex items-center gap-2">
-            <Send size={15} /> Soporte WhatsApp ({supportDisplay()})
+            <Send size={15} /> {hasSupportWhatsApp ? `Soporte WhatsApp (${supportDisplay()})` : `Soporte Kuota (${supportDisplay()})`}
           </span>
           <ExternalLink size={14} />
         </a>

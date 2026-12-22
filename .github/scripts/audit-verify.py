@@ -34,7 +34,7 @@ def app_version():
     m_cl = re.search(r'^##\s+(v\d+\.\d+\.\d+)[^\n]*?—\s*(\d{4}-\d{2}-\d{2})', changelog, re.M)
     cl_ver, cl_date = (m_cl.group(1), m_cl.group(2)) if m_cl else ('', '')
     ver_ts = read('backend/src/version.ts') or ''
-    m_ts = re.search(r"APP_VERSION\s*=\s*['\"](\d+\.\d+\.\d+)['\"]", ver_ts)
+    m_ts = re.search(r"(?:KUOTA_API_VERSION|APP_VERSION)\s*=\s*['\"](\d+\.\d+\.\d+)['\"]", ver_ts)
     if m_ts:
         canonical = f'v{m_ts.group(1)}'
         date = cl_date if cl_ver == canonical else datetime.datetime.now(datetime.timezone.utc).strftime('%Y-%m-%d')

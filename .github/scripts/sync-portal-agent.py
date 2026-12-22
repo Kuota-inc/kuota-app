@@ -124,9 +124,23 @@ def get_recent_activity():
         print(f"Warning: could not get git activity: {e}")
         return []
 
+def read_verification_data():
+    vpath = os.path.join('docs', 'auditoria-archify', 'verification.json')
+    if os.path.exists(vpath):
+        try:
+            with open(vpath, 'r', encoding='utf-8') as f:
+                return json.load(f)
+        except Exception:
+            pass
+    return {}
+
 def generate_portal_html(sha, short_sha, branch, now_iso, docs_data, recent_activity):
     docs_json = json.dumps(docs_data, ensure_ascii=False).replace('</', '<\\/').replace('<!--', '<\\!--')
     activity_json = json.dumps(recent_activity, ensure_ascii=False).replace('</', '<\\/').replace('<!--', '<\\!--')
+    ver = read_verification_data()
+    live_version = html_lib.escape(str(ver.get('version_app') or 'v5.23.0'), quote=True)
+    live_endpoints = int(ver.get('endpoints_en_codigo') or 345)
+    live_migrations = int(ver.get('migraciones') or 64)
     branch_html = html_lib.escape(str(branch), quote=True)
     branch_url = url_quote(str(branch), safe='/')
     short_sha_html = html_lib.escape(str(short_sha), quote=True)
@@ -139,7 +153,7 @@ def generate_portal_html(sha, short_sha, branch, now_iso, docs_data, recent_acti
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=5.0">
   <title>Kuota — Arquitectura de Software, Conciliación de Pagos y Seguridad</title>
   <meta name="description" content="Portal técnico oficial de Kuota. Arquitectura de componentes, conciliación contable, controles de seguridad y simulador de comisiones.">
-  <link rel="icon" type="image/svg+xml" href="assets/Group Logokuotasvg.svg">
+  <link rel="icon" type="image/svg+xml" href="assets/Group%20Logokuotasvg.svg">
   
   <!-- Tipografía Oficial Kuota: Plus Jakarta Sans (Títulos/Métricas) e Inter (Cuerpo) -->
   <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -147,13 +161,8 @@ def generate_portal_html(sha, short_sha, branch, now_iso, docs_data, recent_acti
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@500;600;700;800&family=JetBrains+Mono:wght@500;600&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css" crossorigin="anonymous">
   
-  <!-- Lector Markdown local con fallback a CDN + KaTeX & Mermaid -->
+  <!-- Lector Markdown local + KaTeX & Mermaid -->
   <script src="assets/marked.min.js"></script>
-  <script>
-    if (!window.marked) {{
-      document.write('<script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"><\\/script>');
-    }}
-  </script>
   <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js" crossorigin="anonymous"></script>
   <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js" crossorigin="anonymous"></script>
   <script defer src="https://cdn.jsdelivr.net/npm/mermaid@10/dist/mermaid.min.js" crossorigin="anonymous"></script>
@@ -177,8 +186,8 @@ def generate_portal_html(sha, short_sha, branch, now_iso, docs_data, recent_acti
        - Tipografías: Plus Jakarta Sans / Inter / JetBrains Mono
        ========================================================================== */
     :root {{
-      --kuota-white: #FFFFFF;
-      --kuota-lavender: #EEF3FD;
+      --kuota-white: #FFFEFF;
+      --kuota-lavender: #E6EDFD;
       --kuota-periwinkle: #AFC5F6;
       --kuota-periwinkle-soft: #DCE7FA;
       --kuota-persian-blue: #1A3BB0;
@@ -186,7 +195,7 @@ def generate_portal_html(sha, short_sha, branch, now_iso, docs_data, recent_acti
       --kuota-persian-blue-light: #2A56EB;
       --kuota-prussian-blue: #0B2545;
       --kuota-text-secondary: #4A5F7E;
-      --kuota-text-tertiary: #788BA5;
+      --kuota-text-tertiary: #4A5F7E;
       
       --green: #10B981;
       --green-soft: #DCFCE7;
@@ -209,17 +218,17 @@ def generate_portal_html(sha, short_sha, branch, now_iso, docs_data, recent_acti
 
     /* TEMA CLARO */
     html[data-theme="kuota-light"] {{
-      --bg: #EEF3FD;
-      --surface: #FFFFFF;
+      --bg: #E6EDFD;
+      --surface: #FFFEFF;
       --surface-elevated: #F8FAFD;
       --surface-soft: #E4EEFC;
-      --border: #CBDDF8;
-      --border-subtle: #E2EDFD;
-      --border-strong: #9BBDF2;
+      --border: #AFC5F6;
+      --border-subtle: #DCE7FA;
+      --border-strong: #8FAFE8;
       
       --text: #0B2545;
       --text-secondary: #4A5F7E;
-      --text-tertiary: #788BA5;
+      --text-tertiary: #4A5F7E;
       
       --shadow-sm: 0 1px 3px rgba(11, 37, 69, 0.05);
       --shadow-md: 0 4px 16px rgba(11, 37, 69, 0.07);
@@ -244,8 +253,8 @@ def generate_portal_html(sha, short_sha, branch, now_iso, docs_data, recent_acti
       --border-strong: rgba(175, 197, 246, 0.28);
       
       --text: #F8FAFC;
-      --text-secondary: #94A3B8;
-      --text-tertiary: #64748B;
+      --text-secondary: #CBD5E1;
+      --text-tertiary: #94A3B8;
       
       --shadow-sm: 0 2px 8px rgba(0, 0, 0, 0.35);
       --shadow-md: 0 8px 24px rgba(0, 0, 0, 0.55);
@@ -283,6 +292,10 @@ def generate_portal_html(sha, short_sha, branch, now_iso, docs_data, recent_acti
     ::selection {{
       background-color: var(--kuota-persian-blue);
       color: #FFFFFF;
+    }}
+    button:focus-visible, a:focus-visible, input:focus-visible, [tabindex]:focus-visible {{
+      outline: 2px solid var(--kuota-persian-blue);
+      outline-offset: 2px;
     }}
 
     /* SVGs Geométricos Oficiales */
@@ -2655,7 +2668,7 @@ def generate_portal_html(sha, short_sha, branch, now_iso, docs_data, recent_acti
   <header class="kuota-header">
     <div class="brand-wrap">
       <a href="#" class="brand-wrap">
-        <img src="assets/Group Logokuotasvg.svg" alt="" class="kuota-icon-img">
+        <img src="assets/Group%20Logokuotasvg.svg" alt="" class="kuota-icon-img">
         <svg class="kuota-wordmark-svg" viewBox="145 25 292 85" aria-label="Kuota" role="img">
           <path d="M149.7 104V28.3H157.2V81.3L154 80.8L184.1 50.4H193.8L172.8 71.9L195.7 104H186.7L165.2 74.3L170 74.7L154.7 90.5L157.2 84.3V104H149.7ZM223.485 105.2C219.752 105.2 216.352 104.333 213.285 102.6C210.218 100.8 207.785 98.3333 205.985 95.2C204.252 92 203.385 88.3333 203.385 84.2V50.4H210.885V83.3C210.885 86.1667 211.452 88.7 212.585 90.9C213.785 93.0333 215.418 94.7 217.485 95.9C219.618 97.1 222.052 97.7 224.785 97.7C227.518 97.7 229.952 97.1 232.085 95.9C234.218 94.6333 235.885 92.8667 237.085 90.6C238.285 88.2667 238.885 85.5 238.885 82.3V50.4H246.385V104H238.885V93.6L240.585 94C239.318 97.4667 237.152 100.2 234.085 102.2C231.018 104.2 227.485 105.2 223.485 105.2ZM286.909 105.2C281.843 105.2 277.243 104 273.109 101.6C268.976 99.1333 265.676 95.8 263.209 91.6C260.809 87.3333 259.609 82.5 259.609 77.1C259.609 71.7667 260.809 67 263.209 62.8C265.609 58.6 268.843 55.3 272.909 52.9C277.043 50.4333 281.709 49.2 286.909 49.2C292.109 49.2 296.743 50.4 300.809 52.8C304.943 55.2 308.176 58.5 310.509 62.7C312.909 66.9 314.109 71.7 314.109 77.1C314.109 82.5667 312.876 87.4333 310.409 91.7C307.943 95.9 304.643 99.2 300.509 101.6C296.443 104 291.909 105.2 286.909 105.2ZM286.909 97.7C290.509 97.7 293.743 96.8 296.609 95C299.543 93.2 301.843 90.7333 303.509 87.6C305.243 84.4667 306.109 80.9667 306.109 77.1C306.109 73.2333 305.243 69.7667 303.509 66.7C301.843 63.6333 299.543 61.2 296.609 59.4C293.743 57.6 290.509 56.7 286.909 56.7C283.309 56.7 280.043 57.6 277.109 59.4C274.243 61.2 271.943 63.6333 270.209 66.7C268.476 69.7667 267.609 73.2333 267.609 77.1C267.609 80.9667 268.476 84.4667 270.209 87.6C271.943 90.7333 274.243 93.2 277.109 95C280.043 96.8 283.309 97.7 286.909 97.7ZM346.86 104.6C342.06 104.6 338.36 103.2 335.76 100.4C333.16 97.6 331.86 93.6 331.86 88.4V57.9H321.96V50.4H324.46C326.727 50.4 328.527 49.6667 329.86 48.2C331.193 46.6667 331.86 44.7667 331.86 42.5V38H339.36V50.4H351.16V57.9H339.36V88.4C339.36 90.2 339.627 91.8 340.16 93.2C340.693 94.5333 341.593 95.6 342.86 96.4C344.193 97.2 345.96 97.6 348.16 97.6C348.693 97.6 349.327 97.5667 350.06 97.5C350.793 97.4333 351.427 97.3667 351.96 97.3V104C351.16 104.2 350.26 104.333 349.26 104.4C348.26 104.533 347.46 104.6 346.86 104.6ZM379.653 105.2C376.253 105.2 373.22 104.567 370.553 103.3C367.886 101.967 365.786 100.167 364.253 97.9C362.72 95.6333 361.953 93.0333 361.953 90.1C361.953 87.3 362.553 84.7667 363.753 82.5C364.953 80.1667 366.82 78.2 369.353 76.6C371.886 75 375.12 73.8667 379.053 73.2L400.053 69.7V76.5L380.853 79.7C376.986 80.3667 374.186 81.6 372.453 83.4C370.786 85.2 369.953 87.3333 369.953 89.8C369.953 92.2 370.886 94.2333 372.753 95.9C374.686 97.5667 377.153 98.4 380.153 98.4C383.82 98.4 387.02 97.6333 389.753 96.1C392.486 94.5 394.62 92.3667 396.153 89.7C397.686 87.0333 398.453 84.0667 398.453 80.8V67.2C398.453 64 397.286 61.4 394.953 59.4C392.62 57.4 389.586 56.4 385.853 56.4C382.586 56.4 379.72 57.2333 377.253 58.9C374.786 60.5 372.953 62.6 371.753 65.2L364.953 61.5C365.953 59.2333 367.52 57.1667 369.653 55.3C371.853 53.4333 374.353 51.9667 377.153 50.9C379.953 49.7667 382.853 49.2 385.853 49.2C389.786 49.2 393.253 49.9667 396.253 51.5C399.32 53.0333 401.686 55.1667 403.353 57.9C405.086 60.5667 405.953 63.6667 405.953 67.2V104H398.453V93.3L399.553 94.4C398.62 96.4 397.153 98.2333 395.153 99.9C393.22 101.5 390.92 102.8 388.253 103.8C385.653 104.733 382.786 105.2 379.653 105.2ZM423.98 104V93H431.98V104H423.98Z" fill="currentColor"/>
         </svg>
@@ -2724,6 +2737,7 @@ def generate_portal_html(sha, short_sha, branch, now_iso, docs_data, recent_acti
           </svg>
           Rama: {branch_html}
         </span>
+        <span class="hero-chip">Backend {live_version}</span>
         <span class="hero-chip">Archify v2.17.0</span>
         <span class="hero-chip">Ley N° 29733 (Perú)</span>
         <span class="hero-chip" style="background: rgba(16, 185, 129, 0.25);">
@@ -2749,10 +2763,10 @@ def generate_portal_html(sha, short_sha, branch, now_iso, docs_data, recent_acti
         <div class="metric-lbl">Controles de Seguridad</div>
         <div class="metric-desc">Parámetros auditados y exportados a CSV/XLSX.</div>
       </div>
-      <div class="metric-card" onclick="switchMainTab('seguridad')">
-        <div class="metric-val">14</div>
-        <div class="metric-lbl">Endpoints Catalogados</div>
-        <div class="metric-desc">Rutas mapeadas con actores y niveles de acceso.</div>
+      <div class="metric-card" onclick="switchMainTab('seguridad')" role="button" tabindex="0">
+        <div class="metric-val">{live_endpoints}</div>
+        <div class="metric-lbl">Endpoints en Código</div>
+        <div class="metric-desc">14 críticos auditados · {live_migrations} migraciones SQL.</div>
       </div>
       <div class="metric-card" onclick="switchMainTab('hallazgos')">
         <div class="metric-val">6</div>
@@ -2848,58 +2862,58 @@ def generate_portal_html(sha, short_sha, branch, now_iso, docs_data, recent_acti
           <button class="d-pill" onclick="changeDiagram('v7-conciliacion-incidentes.html', this, 'Workflow de conciliación diaria, circuit breaker y auditoría WORM.', 'v7-conciliacion.workflow')">V7: Conciliación</button>
         </div>
 
-        <iframe id="archify-iframe" class="archify-iframe" src="v1-arquitectura-actual.html"></iframe>
+        <iframe id="archify-iframe" class="archify-iframe" title="Diagrama interactivo de arquitectura Kuota" src="v1-arquitectura-actual.html"></iframe>
 
         <div class="archify-footer">
-          <div id="archify-desc">Arquitectura actual de componentes en Flutter/React Native, Express backend, 360Pay, Didit y PostgreSQL.</div>
+          <div id="archify-desc">Arquitectura actual de componentes en React + Vite + Capacitor (Android Kotlin), Express 5 en Vercel Fluid, 360Pay, Didit y Neon PostgreSQL.</div>
           <div style="font-family: var(--font-mono); font-size: 0.75rem;">Resoluciones validadas: 1440x900 &middot; 2048x1320</div>
         </div>
       </div>
 
-      <!-- Diagramas Oficiales de Arquitectura Kuota v5.9 -->
+      <!-- Diagramas Oficiales de Arquitectura Kuota -->
       <div style="margin-top: 2rem;">
-        <div class="section-eyebrow">Presentación &amp; Agentic Commerce &middot; Kuota v5.9.0</div>
+        <div class="section-eyebrow">Presentación &amp; Agentic Commerce &middot; Kuota {live_version}</div>
         <h3 style="font-family: var(--font-display); font-size: 1.35rem; font-weight: 800; color: var(--text); margin: 0.25rem 0 0.5rem;">Diagramas Oficiales de Arquitectura (Alta Resolución 16:9)</h3>
         <p class="section-desc" style="margin-bottom: 1.25rem;">Láminas listas para reuniones ejecutivas, Google Drive e inversionistas: Agentic Commerce (UCP/MCP/AP2), arquitectura general y blueprint técnico.</p>
         <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(290px, 1fr)); gap: 1.15rem;">
           <article style="background: var(--surface); border: 1px solid var(--border); border-radius: 18px; overflow: hidden; box-shadow: var(--shadow-sm); display: flex; flex-direction: column;">
-            <a href="assets/arquitectura-agentic-commerce.jpg" target="_blank" style="display: block; aspect-ratio: 16/9; overflow: hidden; background: var(--surface-soft);">
-              <img src="assets/arquitectura-agentic-commerce.jpg" alt="Arquitectura Agentic Commerce Kuota v5.9" loading="lazy" style="width: 100%; height: 100%; object-fit: cover; display: block;">
+            <a href="assets/arquitectura-agentic-commerce.jpg" target="_blank" rel="noopener noreferrer" style="display: block; aspect-ratio: 16/9; overflow: hidden; background: var(--surface-soft);">
+              <img src="assets/arquitectura-agentic-commerce.jpg" alt="Arquitectura Agentic Commerce Kuota" loading="lazy" style="width: 100%; height: 100%; object-fit: cover; display: block;">
             </a>
             <div style="padding: 1rem 1.1rem; display: flex; flex-direction: column; gap: 0.45rem; flex: 1;">
-              <div style="font-family: var(--font-mono); font-size: 0.7rem; font-weight: 600; color: var(--kuota-persian-blue);">NUEVO &middot; KUOTA v5.9 &middot; UCP / MCP / AP2</div>
+              <div class="doc-tile-accent" style="font-family: var(--font-mono); font-size: 0.7rem; font-weight: 600;">KUOTA {live_version} &middot; UCP / MCP / AP2</div>
               <h4 style="font-family: var(--font-display); font-size: 1rem; font-weight: 700; color: var(--text);">Agentic Commerce Architecture</h4>
-              <p style="font-size: 0.84rem; color: var(--text-secondary); flex: 1;">Flujo de agentes IA externos (ChatGPT, Gemini, Claude, OpenWA) hacia /.well-known/ucp, MCP por comercio, checkout 360 Pay / Yape-Plin y boleta SUNAT.</p>
+              <p style="font-size: 0.84rem; color: var(--text-secondary); flex: 1;">Flujo de agentes IA externos (ChatGPT, Gemini, Claude, WhatsApp) hacia /.well-known/ucp, MCP por comercio, checkout 360 Pay / Yape-Plin y boleta SUNAT.</p>
               <div style="display: flex; gap: 0.5rem; margin-top: 0.5rem; flex-wrap: wrap;">
-                <a href="assets/arquitectura-agentic-commerce.jpg" target="_blank" class="reader-btn">Ver HD ↗</a>
-                <a href="assets/arquitectura-agentic-commerce.jpg" download="Kuota-Arquitectura-Agentic-Commerce-v5.9.jpg" class="reader-btn">Descargar JPG</a>
+                <a href="assets/arquitectura-agentic-commerce.jpg" target="_blank" rel="noopener noreferrer" class="reader-btn">Ver HD ↗</a>
+                <a href="assets/arquitectura-agentic-commerce.jpg" download="Kuota-Arquitectura-Agentic-Commerce.jpg" class="reader-btn">Descargar JPG</a>
               </div>
             </div>
           </article>
           <article style="background: var(--surface); border: 1px solid var(--border); border-radius: 18px; overflow: hidden; box-shadow: var(--shadow-sm); display: flex; flex-direction: column;">
-            <a href="assets/arquitectura-general-v5.7.jpg" target="_blank" style="display: block; aspect-ratio: 16/9; overflow: hidden; background: var(--surface-soft);">
-              <img src="assets/arquitectura-general-v5.7.jpg" alt="Arquitectura General Kuota v5.7" loading="lazy" style="width: 100%; height: 100%; object-fit: cover; display: block;">
+            <a href="assets/arquitectura-general-v5.7.jpg" target="_blank" rel="noopener noreferrer" style="display: block; aspect-ratio: 16/9; overflow: hidden; background: var(--surface-soft);">
+              <img src="assets/arquitectura-general-v5.7.jpg" alt="Arquitectura General Kuota" loading="lazy" style="width: 100%; height: 100%; object-fit: cover; display: block;">
             </a>
             <div style="padding: 1rem 1.1rem; display: flex; flex-direction: column; gap: 0.45rem; flex: 1;">
-              <div style="font-family: var(--font-mono); font-size: 0.7rem; font-weight: 600; color: var(--kuota-persian-blue);">EJECUTIVA &middot; REUNIÓN 15 MIN</div>
+              <div class="doc-tile-accent" style="font-family: var(--font-mono); font-size: 0.7rem; font-weight: 600;">EJECUTIVA &middot; REUNIÓN 15 MIN</div>
               <h4 style="font-family: var(--font-display); font-size: 1rem; font-weight: 700; color: var(--text);">Arquitectura General Kuota</h4>
-              <p style="font-size: 0.84rem; color: var(--text-secondary); flex: 1;">Vista integral de canales (APK Android, Kuota Studio, WhatsApp IA), Vercel Fluid Compute, PostgreSQL y ecosistema financiero peruano.</p>
+              <p style="font-size: 0.84rem; color: var(--text-secondary); flex: 1;">Vista integral de canales (App Android/Web, Kuota Studio, WhatsApp IA), Vercel Fluid Compute, Neon PostgreSQL, Upstash Redis y ecosistema financiero peruano.</p>
               <div style="display: flex; gap: 0.5rem; margin-top: 0.5rem; flex-wrap: wrap;">
-                <a href="assets/arquitectura-general-v5.7.jpg" target="_blank" class="reader-btn">Ver HD ↗</a>
+                <a href="assets/arquitectura-general-v5.7.jpg" target="_blank" rel="noopener noreferrer" class="reader-btn">Ver HD ↗</a>
                 <a href="assets/arquitectura-general-v5.7.jpg" download="Kuota-Arquitectura-General.jpg" class="reader-btn">Descargar JPG</a>
               </div>
             </div>
           </article>
           <article style="background: var(--surface); border: 1px solid var(--border); border-radius: 18px; overflow: hidden; box-shadow: var(--shadow-sm); display: flex; flex-direction: column;">
-            <a href="assets/arquitectura-tecnica-v5.7.jpg" target="_blank" style="display: block; aspect-ratio: 16/9; overflow: hidden; background: var(--surface-soft);">
-              <img src="assets/arquitectura-tecnica-v5.7.jpg" alt="Blueprint Técnico Kuota v5.7" loading="lazy" style="width: 100%; height: 100%; object-fit: cover; display: block;">
+            <a href="assets/arquitectura-tecnica-v5.7.jpg" target="_blank" rel="noopener noreferrer" style="display: block; aspect-ratio: 16/9; overflow: hidden; background: var(--surface-soft);">
+              <img src="assets/arquitectura-tecnica-v5.7.jpg" alt="Blueprint Técnico Kuota" loading="lazy" style="width: 100%; height: 100%; object-fit: cover; display: block;">
             </a>
             <div style="padding: 1rem 1.1rem; display: flex; flex-direction: column; gap: 0.45rem; flex: 1;">
-              <div style="font-family: var(--font-mono); font-size: 0.7rem; font-weight: 600; color: var(--kuota-persian-blue);">DEEP-DIVE &middot; INGENIERÍA</div>
+              <div class="doc-tile-accent" style="font-family: var(--font-mono); font-size: 0.7rem; font-weight: 600;">DEEP-DIVE &middot; INGENIERÍA</div>
               <h4 style="font-family: var(--font-display); font-size: 1rem; font-weight: 700; color: var(--text);">Blueprint Técnico Detallado</h4>
-              <p style="font-size: 0.84rem; color: var(--text-secondary); flex: 1;">Desglose por capas: plugins Kotlin nativos, Express 5 + 119+ endpoints, dual-pool PostgreSQL, ledger WORM, scrypt + HMAC y webhooks.</p>
+              <p style="font-size: 0.84rem; color: var(--text-secondary); flex: 1;">Desglose por capas: plugins Kotlin nativos, Express 5 + {live_endpoints} endpoints, {live_migrations} migraciones SQL, dual-pool PostgreSQL, Upstash Redis, ledger WORM y webhooks HMAC.</p>
               <div style="display: flex; gap: 0.5rem; margin-top: 0.5rem; flex-wrap: wrap;">
-                <a href="assets/arquitectura-tecnica-v5.7.jpg" target="_blank" class="reader-btn">Ver HD ↗</a>
+                <a href="assets/arquitectura-tecnica-v5.7.jpg" target="_blank" rel="noopener noreferrer" class="reader-btn">Ver HD ↗</a>
                 <a href="assets/arquitectura-tecnica-v5.7.jpg" download="Kuota-Blueprint-Tecnico.jpg" class="reader-btn">Descargar JPG</a>
               </div>
             </div>
@@ -3276,7 +3290,7 @@ def generate_portal_html(sha, short_sha, branch, now_iso, docs_data, recent_acti
             <span class="finding-name">Riesgo de Ejecución de Endpoint de Simulación en Producción</span>
           </div>
           <div style="display: flex; align-items: center; gap: 0.75rem;">
-            <span class="severity-badge sev-high">Alta &middot; Mitigada</span>
+            <span class="severity-badge" style="background: var(--green-soft); color: var(--green-dark);">Mitigada &middot; Verificada</span>
             <span class="chevron">
               <svg class="icon-svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
                 <polyline points="6 9 12 15 18 9"/>
@@ -3285,9 +3299,8 @@ def generate_portal_html(sha, short_sha, branch, now_iso, docs_data, recent_acti
           </div>
         </div>
         <div class="finding-details">
-          <p><b>Evidencia en código:</b> <code>backend/src/routes/dev.routes.ts:postSettlePending:L86-L108</code></p>
-          <p style="margin-top: 0.4rem;"><b>Vector de fallo:</b> Si se despliega sin apagar las variables de sandbox, permitiría liquidar saldos reales prematuramente sin confirmación bancaria.</p>
-          <p style="margin-top: 0.4rem;"><b>Solución:</b> Excluir físicamente <code>dev.routes.ts</code> del bundle en el paso de compilación para producción.</p>
+          <p><b>Evidencia en código:</b> <code>backend/src/app.ts</code> monta <code>devRouter</code> condicionalmente solo cuando <code>!config.isProd</code>.</p>
+          <p style="margin-top: 0.4rem;"><b>Estado actual:</b> <b>MITIGADO</b> — En producción <code>/api/v1/dev/*</code> responde HTTP 404 automáticamente (verificado en <code>08-verificacion-automatica.md</code>).</p>
         </div>
       </div>
 
@@ -3531,11 +3544,11 @@ def generate_portal_html(sha, short_sha, branch, now_iso, docs_data, recent_acti
 
         <div class="doc-tile" onclick="openDocTile('hallazgos')">
           <div>
-            <div style="font-family: var(--font-mono); font-size: 0.72rem; color: var(--red); font-weight: 700;">SEGURIDAD TÉCNICA</div>
+            <div style="font-family: var(--font-mono); font-size: 0.72rem; color: var(--red-dark); font-weight: 700;">SEGURIDAD TÉCNICA</div>
             <div style="font-family: var(--font-display); font-size: 1.05rem; font-weight: 700; margin: 0.35rem 0;">05-registro-hallazgos.md</div>
             <div style="font-size: 0.85rem; color: var(--text-secondary);">6 hallazgos analizados con vectores de abuso y criterios de remediación.</div>
           </div>
-          <div style="font-size: 0.8rem; font-weight: 700; color: var(--red); margin-top: 1rem; display: flex; align-items: center; gap: 0.35rem;">
+          <div style="font-size: 0.8rem; font-weight: 700; color: var(--red-dark); margin-top: 1rem; display: flex; align-items: center; gap: 0.35rem;">
             <span>Abrir en lector</span>
             <svg class="icon-svg" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
               <line x1="12" y1="19" x2="12" y2="5"/><polyline points="5 12 12 5 19 12"/>
@@ -3550,6 +3563,20 @@ def generate_portal_html(sha, short_sha, branch, now_iso, docs_data, recent_acti
             <div style="font-size: 0.85rem; color: var(--text-secondary);">Contraste contra documentos previos, inventario de pruebas y dudas con 360Pay.</div>
           </div>
           <div class="doc-tile-accent" style="font-size: 0.8rem; font-weight: 700; margin-top: 1rem; display: flex; align-items: center; gap: 0.35rem;">
+            <span>Abrir en lector</span>
+            <svg class="icon-svg" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <line x1="12" y1="19" x2="12" y2="5"/><polyline points="5 12 12 5 19 12"/>
+            </svg>
+          </div>
+        </div>
+
+        <div class="doc-tile" onclick="openDocTile('verificacion')">
+          <div>
+            <div style="font-family: var(--font-mono); font-size: 0.72rem; color: var(--green-dark); font-weight: 700;">ESTADO EN VIVO · CI/CD</div>
+            <div style="font-family: var(--font-display); font-size: 1.05rem; font-weight: 700; margin: 0.35rem 0;">08-verificacion-automatica.md</div>
+            <div style="font-size: 0.85rem; color: var(--text-secondary);">Verificación automática de {live_endpoints} endpoints, {live_migrations} migraciones y vigencia de hallazgos en {live_version}.</div>
+          </div>
+          <div style="font-size: 0.8rem; font-weight: 700; color: var(--green-dark); margin-top: 1rem; display: flex; align-items: center; gap: 0.35rem;">
             <span>Abrir en lector</span>
             <svg class="icon-svg" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
               <line x1="12" y1="19" x2="12" y2="5"/><polyline points="5 12 12 5 19 12"/>
@@ -3571,7 +3598,7 @@ def generate_portal_html(sha, short_sha, branch, now_iso, docs_data, recent_acti
     <div class="footer-wrap">
       <div style="display: flex; align-items: center; gap: 0.85rem;">
         <div style="display: inline-flex; align-items: center; gap: 0.5rem;">
-          <img src="assets/Group Logokuotasvg.svg" alt="" style="height: 24px; width: 24px; border-radius: 6px;">
+          <img src="assets/Group%20Logokuotasvg.svg" alt="" style="height: 24px; width: 24px; border-radius: 6px;">
           <svg class="kuota-wordmark-svg kuota-wordmark-sm" viewBox="145 25 292 85" aria-label="Kuota" role="img">
             <path d="M149.7 104V28.3H157.2V81.3L154 80.8L184.1 50.4H193.8L172.8 71.9L195.7 104H186.7L165.2 74.3L170 74.7L154.7 90.5L157.2 84.3V104H149.7ZM223.485 105.2C219.752 105.2 216.352 104.333 213.285 102.6C210.218 100.8 207.785 98.3333 205.985 95.2C204.252 92 203.385 88.3333 203.385 84.2V50.4H210.885V83.3C210.885 86.1667 211.452 88.7 212.585 90.9C213.785 93.0333 215.418 94.7 217.485 95.9C219.618 97.1 222.052 97.7 224.785 97.7C227.518 97.7 229.952 97.1 232.085 95.9C234.218 94.6333 235.885 92.8667 237.085 90.6C238.285 88.2667 238.885 85.5 238.885 82.3V50.4H246.385V104H238.885V93.6L240.585 94C239.318 97.4667 237.152 100.2 234.085 102.2C231.018 104.2 227.485 105.2 223.485 105.2ZM286.909 105.2C281.843 105.2 277.243 104 273.109 101.6C268.976 99.1333 265.676 95.8 263.209 91.6C260.809 87.3333 259.609 82.5 259.609 77.1C259.609 71.7667 260.809 67 263.209 62.8C265.609 58.6 268.843 55.3 272.909 52.9C277.043 50.4333 281.709 49.2 286.909 49.2C292.109 49.2 296.743 50.4 300.809 52.8C304.943 55.2 308.176 58.5 310.509 62.7C312.909 66.9 314.109 71.7 314.109 77.1C314.109 82.5667 312.876 87.4333 310.409 91.7C307.943 95.9 304.643 99.2 300.509 101.6C296.443 104 291.909 105.2 286.909 105.2ZM286.909 97.7C290.509 97.7 293.743 96.8 296.609 95C299.543 93.2 301.843 90.7333 303.509 87.6C305.243 84.4667 306.109 80.9667 306.109 77.1C306.109 73.2333 305.243 69.7667 303.509 66.7C301.843 63.6333 299.543 61.2 296.609 59.4C293.743 57.6 290.509 56.7 286.909 56.7C283.309 56.7 280.043 57.6 277.109 59.4C274.243 61.2 271.943 63.6333 270.209 66.7C268.476 69.7667 267.609 73.2333 267.609 77.1C267.609 80.9667 268.476 84.4667 270.209 87.6C271.943 90.7333 274.243 93.2 277.109 95C280.043 96.8 283.309 97.7 286.909 97.7ZM346.86 104.6C342.06 104.6 338.36 103.2 335.76 100.4C333.16 97.6 331.86 93.6 331.86 88.4V57.9H321.96V50.4H324.46C326.727 50.4 328.527 49.6667 329.86 48.2C331.193 46.6667 331.86 44.7667 331.86 42.5V38H339.36V50.4H351.16V57.9H339.36V88.4C339.36 90.2 339.627 91.8 340.16 93.2C340.693 94.5333 341.593 95.6 342.86 96.4C344.193 97.2 345.96 97.6 348.16 97.6C348.693 97.6 349.327 97.5667 350.06 97.5C350.793 97.4333 351.427 97.3667 351.96 97.3V104C351.16 104.2 350.26 104.333 349.26 104.4C348.26 104.533 347.46 104.6 346.86 104.6ZM379.653 105.2C376.253 105.2 373.22 104.567 370.553 103.3C367.886 101.967 365.786 100.167 364.253 97.9C362.72 95.6333 361.953 93.0333 361.953 90.1C361.953 87.3 362.553 84.7667 363.753 82.5C364.953 80.1667 366.82 78.2 369.353 76.6C371.886 75 375.12 73.8667 379.053 73.2L400.053 69.7V76.5L380.853 79.7C376.986 80.3667 374.186 81.6 372.453 83.4C370.786 85.2 369.953 87.3333 369.953 89.8C369.953 92.2 370.886 94.2333 372.753 95.9C374.686 97.5667 377.153 98.4 380.153 98.4C383.82 98.4 387.02 97.6333 389.753 96.1C392.486 94.5 394.62 92.3667 396.153 89.7C397.686 87.0333 398.453 84.0667 398.453 80.8V67.2C398.453 64 397.286 61.4 394.953 59.4C392.62 57.4 389.586 56.4 385.853 56.4C382.586 56.4 379.72 57.2333 377.253 58.9C374.786 60.5 372.953 62.6 371.753 65.2L364.953 61.5C365.953 59.2333 367.52 57.1667 369.653 55.3C371.853 53.4333 374.353 51.9667 377.153 50.9C379.953 49.7667 382.853 49.2 385.853 49.2C389.786 49.2 393.253 49.9667 396.253 51.5C399.32 53.0333 401.686 55.1667 403.353 57.9C405.086 60.5667 405.953 63.6667 405.953 67.2V104H398.453V93.3L399.553 94.4C398.62 96.4 397.153 98.2333 395.153 99.9C393.22 101.5 390.92 102.8 388.253 103.8C385.653 104.733 382.786 105.2 379.653 105.2ZM423.98 104V93H431.98V104H423.98Z" fill="currentColor"/>
           </svg>
@@ -3581,14 +3608,17 @@ def generate_portal_html(sha, short_sha, branch, now_iso, docs_data, recent_acti
           <div>Monorepo Kuota &middot; Commit <code>{short_sha_html}</code> &middot; Rama <code>{branch_html}</code></div>
         </div>
       </div>
-      <div style="display: flex; gap: 1.25rem; align-items: center; flex-wrap: wrap;">
-        <a href="https://github.com/Kuota-inc/kuota-app" target="_blank" style="color: var(--text-secondary); text-decoration: none; font-weight: 600; display: inline-flex; align-items: center; gap: 0.35rem;">
+      <div style="display: flex; gap: 1.15rem; align-items: center; flex-wrap: wrap;">
+        <a href="https://kuota-studio.vercel.app/studio" target="_blank" rel="noopener noreferrer" style="color: var(--text-secondary); text-decoration: none; font-weight: 600;">Studio ↗</a>
+        <a href="https://kuota-cx.vercel.app/" target="_blank" rel="noopener noreferrer" style="color: var(--text-secondary); text-decoration: none; font-weight: 600;">CX ↗</a>
+        <a href="https://kuota-contenido.vercel.app/" target="_blank" rel="noopener noreferrer" style="color: var(--text-secondary); text-decoration: none; font-weight: 600;">Contenido ↗</a>
+        <a href="https://kuota.pro/" target="_blank" rel="noopener noreferrer" style="color: var(--text-secondary); text-decoration: none; font-weight: 600;">kuota.pro ↗</a>
+        <a href="https://github.com/Kuota-inc/kuota-app" target="_blank" rel="noopener noreferrer" style="color: var(--text-secondary); text-decoration: none; font-weight: 600; display: inline-flex; align-items: center; gap: 0.35rem;">
           <span>GitHub</span>
           <svg class="icon-svg" width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M7 17L17 7"/><path d="M7 7h10v10"/></svg>
         </a>
         <a href="01-matriz-controles-y-parametros.xlsx" download="01-matriz-controles-y-parametros.xlsx" class="doc-tile-accent" style="text-decoration: none; font-weight: 700;">Excel (.xlsx)</a>
         <a href="01-matriz-controles-y-parametros.csv" download="01-matriz-controles-y-parametros.csv" style="color: var(--text-secondary); text-decoration: none; font-weight: 600;">CSV (BOM)</a>
-        <a href="auditoria-archify.zip" download="auditoria-archify.zip" class="footer-zip-pill">Auditoría ZIP</a>
       </div>
     </div>
   </footer>
@@ -3613,7 +3643,7 @@ def generate_portal_html(sha, short_sha, branch, now_iso, docs_data, recent_acti
     <div class="drawer-header">
       <div class="drawer-title-box">
         <div class="drawer-brand-badge">
-          <img src="assets/Group Logokuotasvg.svg" alt="Kuota" class="drawer-brand-img">
+          <img src="assets/Group%20Logokuotasvg.svg" alt="Kuota" class="drawer-brand-img">
         </div>
         <div>
           <div id="activity-drawer-title" class="drawer-title">Centro de Control Kuota</div>
@@ -3786,15 +3816,15 @@ def generate_portal_html(sha, short_sha, branch, now_iso, docs_data, recent_acti
           <div style="font-size: 0.72rem; color: var(--text-tertiary);">Google Gemini Flash &bull; Cloud Conectado (Vercel Serverless)</div>
         </div>
       </div>
-      <button class="drawer-close-btn" onclick="closeAiSettingsModal()">&times;</button>
+      <button class="drawer-close-btn" onclick="closeAiSettingsModal()" aria-label="Cerrar configuración de IA">&times;</button>
     </div>
     <div class="modal-body">
-      <div style="background: rgba(16, 185, 129, 0.07); border: 1px solid rgba(16, 185, 129, 0.22); border-radius: 12px; padding: 0.75rem 0.9rem; margin-bottom: 0.85rem; display: flex; align-items: flex-start; gap: 0.65rem;">
+      <div style="background: rgba(16, 185, 129, 0.08); border: 1px solid rgba(16, 185, 129, 0.25); border-radius: 12px; padding: 0.75rem 0.9rem; margin-bottom: 0.85rem; display: flex; align-items: flex-start; gap: 0.65rem;">
         <span class="live-dot" style="margin-top: 5px; flex-shrink: 0; background: #10B981; box-shadow: 0 0 8px rgba(16, 185, 129, 0.7);"></span>
         <div>
-          <div style="font-weight: 700; font-size: 0.8rem; color: var(--green);">Conexión Cloud Autónoma Activa</div>
+          <div style="font-weight: 700; font-size: 0.8rem; color: var(--green-dark);">Conexión Cloud Autónoma Activa</div>
           <div style="font-size: 0.73rem; color: var(--text-secondary); margin-top: 0.15rem; line-height: 1.45;">
-            El asistente opera de manera autónoma en la nube conectándose directamente con la <b>API de Google Gemini</b> a través de la función serverless de Vercel (<code>/api/chat</code>). No requiere configuración manual ni dependencias locales.
+            El asistente opera de forma segura desde el servidor Vercel (<code>/api/chat</code>) usando la credencial protegida <code>GEMINI_API_KEY</code> del proyecto. Nunca se almacenan claves en el navegador.
           </div>
         </div>
       </div>
@@ -3804,34 +3834,21 @@ def generate_portal_html(sha, short_sha, branch, now_iso, docs_data, recent_acti
         <div style="margin-top: 0.35rem; display: flex; flex-direction: column; gap: 0.25rem;">
           <div style="display: flex; align-items: center; gap: 0.35rem;">
             <svg class="icon-svg" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><path d="m9 12 2 2 4-4"/></svg>
-            <span>Modelo: <code>gemini-3.5-flash-lite</code> (Google Generative AI)</span>
+            <span>Modelo activo: <code id="ai-active-model">gemini-2.5-flash-lite</code> (fallback: <code>2.5-flash</code>)</span>
           </div>
           <div style="display: flex; align-items: center; gap: 0.35rem;">
             <svg class="icon-svg" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><path d="m9 12 2 2 4-4"/></svg>
-            <span>Pipeline: Serverless Endpoint <code>POST /api/chat</code></span>
+            <span>Pipeline: Serverless Endpoint <code>POST /api/chat</code> (Cookie HttpOnly)</span>
           </div>
           <div style="display: flex; align-items: center; gap: 0.35rem;">
             <svg class="icon-svg" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><path d="m9 12 2 2 4-4"/></svg>
-            <span>Guardrails: 9 informes, 10 módulos de backend y 27 controles normativos</span>
+            <span>Guardrails: 9 informes, {live_endpoints} endpoints ({live_version}) y 27 controles</span>
           </div>
         </div>
       </div>
 
-      <div style="margin-top: 0.75rem; padding-top: 0.75rem; border-top: 1px solid var(--border);">
-        <label for="input-gemini-key" style="display: block; font-size: 0.72rem; font-weight: 700; color: var(--text); margin-bottom: 0.35rem;">API Key Personalizada de Google AI Studio (Opcional):</label>
-        <input type="password" id="input-gemini-key" class="settings-input" placeholder="Sobrescribir conexión por defecto (AIzaSy...)" autocomplete="off">
-        <div style="font-size: 0.68rem; color: var(--text-tertiary); margin-top: 0.3rem;">Opcional: déjalo vacío para usar la API Cloud integrada en el backend.</div>
-      </div>
-
-      <div style="display: flex; justify-content: space-between; align-items: center; gap: 0.5rem; margin-top: 1rem; flex-wrap: wrap;">
-        <a href="https://aistudio.google.com/app/apikey" target="_blank" class="feed-link" style="font-size: 0.73rem;">
-          <span>Google AI Studio</span>
-          <svg class="icon-svg" width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M7 17L17 7"/><path d="M7 7h10v10"/></svg>
-        </a>
-        <div style="display: flex; gap: 0.4rem;">
-          <button class="settings-btn secondary" onclick="clearAiKey()">Restablecer a Cloud</button>
-          <button class="settings-btn primary" onclick="saveAiKey()">Guardar Personalizada</button>
-        </div>
+      <div style="display: flex; justify-content: flex-end; margin-top: 0.75rem;">
+        <button type="button" class="settings-btn primary" onclick="closeAiSettingsModal()">Entendido</button>
       </div>
     </div>
   </div>
@@ -4125,10 +4142,26 @@ def generate_portal_html(sha, short_sha, branch, now_iso, docs_data, recent_acti
 
       const container = document.getElementById('reader-content');
 
+      function sanitizeMarkdownHtml(rawHtml) {{
+        const tpl = document.createElement('template');
+        tpl.innerHTML = rawHtml;
+        tpl.content.querySelectorAll('script,iframe,object,embed,style,form,base,meta,link').forEach(n => n.remove());
+        tpl.content.querySelectorAll('*').forEach(el => {{
+          for (const attr of Array.from(el.attributes)) {{
+            const name = attr.name.toLowerCase();
+            const val = String(attr.value || '').trim();
+            if (name.startsWith('on') || ((name === 'href' || name === 'src') && /^\s*(javascript|vbscript|data:text\/html)/i.test(val))) {{
+              el.removeAttribute(attr.name);
+            }}
+          }}
+        }});
+        return tpl.innerHTML;
+      }}
+
       if (window.marked) {{
-        container.innerHTML = marked.parse(doc.content);
+        container.innerHTML = sanitizeMarkdownHtml(marked.parse(doc.content));
       }} else {{
-        container.innerHTML = '<h1>' + doc.title + '</h1><pre style="white-space: pre-wrap;">' + doc.content + '</pre>';
+        container.innerHTML = '<h1>' + escapeHtml(doc.title) + '</h1><pre style="white-space: pre-wrap;">' + escapeHtml(doc.content) + '</pre>';
       }}
 
       renderDocRichContent(container);
@@ -4206,9 +4239,13 @@ def generate_portal_html(sha, short_sha, branch, now_iso, docs_data, recent_acti
     function copyCurrentDoc() {{
       const doc = TECHNICAL_DOCS[activeDoc];
       if (!doc) return;
-      navigator.clipboard.writeText(doc.content).then(() => {{
-        showToastMsg('¡Copiado el Markdown de ' + doc.filename + '!');
-      }});
+      if (!navigator.clipboard) {{
+        showToastMsg('Portapapeles no disponible en este navegador.');
+        return;
+      }}
+      navigator.clipboard.writeText(doc.content)
+        .then(() => showToastMsg('¡Copiado el Markdown de ' + doc.filename + '!'))
+        .catch(() => showToastMsg('No se pudo copiar al portapapeles.'));
     }}
 
     function downloadCurrentDoc() {{
@@ -4505,15 +4542,13 @@ def generate_portal_html(sha, short_sha, branch, now_iso, docs_data, recent_acti
 
         showBotTypingIndicator();
 
-        const savedKey = localStorage.getItem('kuota_gemini_api_key') || '';
         let aiReplied = false;
 
-        // Intentar invocar el endpoint Serverless /api/chat con Gemini Free Tier
+        // Invocar endpoint Serverless /api/chat (autenticado por cookie HttpOnly y clave GEMINI_API_KEY en servidor)
         try {{
           const payload = {{
             message: text,
-            messages: BOT_CONVERSATION.slice(-6),
-            apiKey: savedKey
+            messages: BOT_CONVERSATION.slice(-6)
           }};
 
           const res = await fetch('/api/chat', {{
@@ -4522,8 +4557,14 @@ def generate_portal_html(sha, short_sha, branch, now_iso, docs_data, recent_acti
             body: JSON.stringify(payload)
           }});
 
-          if (res.ok) {{
+          if (res.status === 401) {{
+            showToastMsg('Sesión expirada. Recarga e ingresa el PIN técnico.');
+          }} else if (res.ok) {{
             const data = await res.json();
+            if (data && data.model) {{
+              const mEl = document.getElementById('ai-active-model');
+              if (mEl) mEl.textContent = data.model;
+            }}
             if (data && data.success && data.reply) {{
               removeBotTypingIndicator();
               BOT_CONVERSATION.push({{
@@ -4793,7 +4834,7 @@ def generate_portal_html(sha, short_sha, branch, now_iso, docs_data, recent_acti
 
       if (bestMatch && highestScore > 0) {{
         return {{
-          text: `Encontré información relevante en el informe técnico **"${{escapeHtml(bestMatch.doc.title)}}"** (${{escapeHtml(bestMatch.doc.filename)}}).\\n\\nPuedes abrir el documento completo con formato Markdown en el lector interactivo para revisar todos los detalles técnicos.`,
+          text: `Encontré información relevante en el informe técnico **"${{bestMatch.doc.title}}"** (${{bestMatch.doc.filename}}).\\n\\nPuedes abrir el documento completo con formato Markdown en el lector interactivo para revisar todos los detalles técnicos.`,
           action: {{
             label: `Abrir ${{bestMatch.doc.filename}}`,
             onclick: `openDocTile('${{bestMatch.key}}')`
@@ -4815,10 +4856,6 @@ def generate_portal_html(sha, short_sha, branch, now_iso, docs_data, recent_acti
     function openAiSettingsModal() {{
       const modal = document.getElementById('ai-settings-modal');
       const backdrop = document.getElementById('ai-settings-modal-backdrop');
-      const input = document.getElementById('input-gemini-key');
-      if (input) {{
-        input.value = localStorage.getItem('kuota_gemini_api_key') || '';
-      }}
       if (modal) modal.classList.add('open');
       if (backdrop) backdrop.classList.add('open');
     }}
@@ -4830,39 +4867,10 @@ def generate_portal_html(sha, short_sha, branch, now_iso, docs_data, recent_acti
       if (backdrop) backdrop.classList.remove('open');
     }}
 
-    function saveAiKey() {{
-      const input = document.getElementById('input-gemini-key');
-      if (!input) return;
-      const key = input.value.trim();
-      if (key) {{
-        localStorage.setItem('kuota_gemini_api_key', key);
-        showToastMsg('¡API Key de Gemini guardada con éxito!');
-      }} else {{
-        localStorage.removeItem('kuota_gemini_api_key');
-        showToastMsg('Restablecido a la conexión Cloud de Google Gemini.');
-      }}
-      closeAiSettingsModal();
-      updateAiStatusLabel();
-    }}
-
-    function clearAiKey() {{
-      const input = document.getElementById('input-gemini-key');
-      if (input) input.value = '';
-      localStorage.removeItem('kuota_gemini_api_key');
-      closeAiSettingsModal();
-      updateAiStatusLabel();
-      showToastMsg('Clave eliminada. Conexión Cloud autónoma activa.');
-    }}
-
     function updateAiStatusLabel() {{
       const label = document.getElementById('bot-ai-status-label');
       if (!label) return;
-      const key = localStorage.getItem('kuota_gemini_api_key');
-      if (key) {{
-        label.textContent = 'Google Gemini Flash (Key Personal Conectada)';
-      }} else {{
-        label.textContent = 'Google Gemini Flash • Cloud Autónomo';
-      }}
+      label.textContent = 'Google Gemini 2.5 Flash • Cloud Autónomo';
     }}
 
     // Historial CI/CD: Filtros, Búsqueda y Renderizado
@@ -5009,8 +5017,15 @@ def generate_portal_html(sha, short_sha, branch, now_iso, docs_data, recent_acti
     function refreshActivityFeed() {{
       const icon = document.getElementById('icon-feed-refresh');
       if (icon) icon.style.animation = 'spin 0.8s linear infinite';
-      fetch('activity-feed.json?t=' + Date.now())
-        .then(res => res.json())
+      fetch('activity-feed.json?t=' + Date.now(), {{ headers: {{ Accept: 'application/json' }} }})
+        .then(res => {{
+          if (res.status === 401) {{
+            showToastMsg('Sesión PIN expirada. Recarga la página.');
+            throw new Error('401');
+          }}
+          if (!res.ok) throw new Error('HTTP ' + res.status);
+          return res.json();
+        }})
         .then(data => {{
           if (icon) icon.style.animation = '';
           if (data && data.events) {{
@@ -5024,14 +5039,16 @@ def generate_portal_html(sha, short_sha, branch, now_iso, docs_data, recent_acti
         .catch(() => {{
           if (icon) icon.style.animation = '';
           renderActivityFeed();
-          showToastMsg('Feed en sincronía.');
         }});
     }}
 
     // Sondeo de Fondo Automático (Auto-Polling cada 45 segundos)
     function refreshActivityFeedSilently() {{
-      fetch('activity-feed.json?t=' + Date.now())
-        .then(res => res.json())
+      fetch('activity-feed.json?t=' + Date.now(), {{ headers: {{ Accept: 'application/json' }} }})
+        .then(res => {{
+          if (res.status === 401 || !res.ok) return null;
+          return res.json();
+        }})
         .then(data => {{
           if (data && data.events && data.events.length > 0) {{
             const latestSha = data.events[0].sha;

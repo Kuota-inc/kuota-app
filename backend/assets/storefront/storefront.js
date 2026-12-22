@@ -20,6 +20,7 @@
   let customSections = Array.isArray(DATA.customSections) ? DATA.customSections : [];
 
   const cart = {};
+  const selectedVariants = {};
   let activeCat = 'Todas';
   let activeCol = 'ALL';
   let query = '';
@@ -38,7 +39,18 @@
       .replace(/'/g, '&#39;');
 
   function closeModals() {
+    clearTimeout(pollTimer);
+    pollTimer = null;
     document.querySelectorAll('.modal-bg').forEach((m) => m.classList.remove('open'));
+  }
+
+  function getVariantSummary(pid) {
+    const chosen = selectedVariants[pid];
+    if (!chosen || typeof chosen !== 'object') return '';
+    return Object.entries(chosen)
+      .filter(([, val]) => Boolean(val))
+      .map(([k, v]) => k + ': ' + v)
+      .join(' · ');
   }
 
   function renderCustomSections(list) {
@@ -215,10 +227,32 @@
           '</div>'
         : '';
     const hasSale = p.compare_at_price_cents && p.compare_at_price_cents > p.price_cents;
-    const variantsHtml =
-      p.variants && p.variants.length
-        ? '<div class="w2-meta"><strong>Variantes:</strong> ' + p.variants.map((v) => escH(v.name) + ': ' + (v.options || []).map(escH).join(', ')).join(' · ') + '</div>'
-        : '';
+    let variantsHtml = '';
+    if (p.variants && p.variants.length) {
+      if (!selectedVariants[p.product_id]) selectedVariants[p.product_id] = {};
+      variantsHtml =
+        '<div class="w2-meta">' +
+        p.variants
+          .map((v) => {
+            const opts = Array.isArray(v.options) ? v.options : [];
+            if (!opts.length) return '';
+            if (!selectedVariants[p.product_id][v.name]) selectedVariants[p.product_id][v.name] = opts[0];
+            const cur = selectedVariants[p.product_id][v.name];
+            return (
+              '<div style="margin-top:8px"><strong>' + escH(v.name) + ':</strong>' +
+              '<div style="display:flex;flex-wrap:wrap;gap:6px;margin-top:6px">' +
+              opts
+                .map(
+                  (opt) =>
+                    '<button type="button" class="chip ' + (cur === opt ? 'on' : '') + '" data-variant-pick="' + escH(p.product_id) + '" data-variant-group="' + escH(v.name) + '" data-variant-val="' + escH(opt) + '">' + escH(opt) + '</button>'
+                )
+                .join('') +
+              '</div></div>'
+            );
+          })
+          .join('') +
+        '</div>';
+    }
     const tagsHtml =
       p.tags && p.tags.length
         ? '<div class="ptags my-8">' + p.tags.map((t) => '<span class="ptag">#' + escH(t) + '</span>').join('') + '</div>'
@@ -304,7 +338,8 @@
       const q = cart[p.product_id] || 0;
       if (!q) continue;
       sub += q * p.price_cents;
-      lines.push('<div class="row checkout-line"><span>' + q + 'x ' + escH(p.name) + '</span><strong>' + fmt(q * p.price_cents) + '</strong></div>');
+      const vLabel = getVariantSummary(p.product_id);
+      lines.push('<div class="row checkout-line"><span>' + q + 'x ' + escH(p.name) + (vLabel ? ' (' + escH(vLabel) + ')' : '') + '</span><strong>' + fmt(q * p.price_cents) + '</strong></div>');
     }
     const ship = Number(chosen.fee_cents || 0);
     const itemsEl = document.getElementById('checkoutItems');
@@ -319,9 +354,30 @@
 
   async function loadOrderW4W5(orderId) {
     activeOrderId = orderId;
-    const res = await fetch('/api/v1/store/public/' + encodeURIComponent(SLUG) + '/orders/' + encodeURIComponent(orderId));
-    const data = await res.json();
-    if (!res.ok) return;
+    const sheet = document.getElementById('orderSheet');
+    let res;
+    let data;
+    try {
+      res = await fetch('/api/v1/store/public/' + encodeURIComponent(SLUG) + '/orders/' + encodeURIComponent(orderId));
+      data = await res.json().catch(() => ({}));
+    } catch {
+      if (sheet) {
+        sheet.innerHTML =
+          '<div class="row"><h3>No pudimos consultar tu pedido</h3><button type="button" class="btn btn-ghost" data-close-modal="1">Cerrar</button></div>' +
+          '<p class="w2-desc">Verifica tu conexión a internet e inténtalo de nuevo.</p>';
+      }
+      document.getElementById('orderModal')?.classList.add('open');
+      return;
+    }
+    if (!res.ok) {
+      if (sheet) {
+        sheet.innerHTML =
+          '<div class="row"><h3>Pedido no encontrado</h3><button type="button" class="btn btn-ghost" data-close-modal="1">Cerrar</button></div>' +
+          '<p class="w2-desc">' + escH((data && data.error && data.error.message) || 'No encontramos este pedido o el enlace venció.') + '</p>';
+      }
+      document.getElementById('orderModal')?.classList.add('open');
+      return;
+    }
     const o = data.order;
     const p = data.payment;
     const isPaid = ['PAID', 'ACCEPTED', 'SHIPPED', 'DELIVERED', 'FULFILLED'].includes(o.status);
@@ -361,7 +417,6 @@
       html += '<div class="cancel-banner">Estado: ' + escH(o.status) + (o.rejection_reason ? ' · ' + escH(o.rejection_reason) : '') + '</div>';
     }
 
-    const sheet = document.getElementById('orderSheet');
     if (sheet) sheet.innerHTML = html;
     document.getElementById('orderModal')?.classList.add('open');
 
@@ -374,7 +429,10 @@
   async function submitOrder(method) {
     const items = Object.entries(cart)
       .filter(([, q]) => q > 0)
-      .map(([product_id, qty]) => ({ product_id, qty }));
+      .map(([product_id, qty]) => {
+        const variant = getVariantSummary(product_id);
+        return variant ? { product_id, qty, variant } : { product_id, qty };
+      });
     if (!items.length) return;
     const buyer_name = (document.getElementById('buyerName')?.value || 'Cliente Web').trim();
     const buyer_phone = (document.getElementById('buyerPhone')?.value || '').trim();
@@ -405,7 +463,18 @@
     renderCatalog();
     closeModals();
     if (method === 'YAPE_PLIN' && data.whatsapp_url) {
-      window.open(data.whatsapp_url, '_blank', 'noopener');
+      const safeWa = /^https:\/\/(wa\.me|api\.whatsapp\.com)\//i.test(String(data.whatsapp_url)) ? String(data.whatsapp_url) : '';
+      if (safeWa) {
+        const win = window.open(safeWa, '_blank', 'noopener');
+        const sheet = document.getElementById('orderSheet');
+        if (sheet) {
+          sheet.innerHTML =
+            '<div class="row"><h3>Pedido ' + escH(data.id || '') + ' listo</h3><button type="button" class="btn btn-ghost" data-close-modal="1">Cerrar</button></div>' +
+            '<p class="w2-desc">' + (win ? 'Abrimos WhatsApp en una nueva pestaña.' : 'Tu navegador bloqueó la ventana emergente.') + ' Pulsa abajo para confirmar tu pedido por WhatsApp con el comercio:</p>' +
+            '<div class="pay-actions"><a class="btn btn-green btn-full" href="' + escH(safeWa) + '" target="_blank" rel="noopener noreferrer">Abrir WhatsApp para pagar ↗</a></div>';
+        }
+        document.getElementById('orderModal')?.classList.add('open');
+      }
     } else {
       history.replaceState(null, '', '?order=' + encodeURIComponent(data.id));
       await loadOrderW4W5(data.id);
@@ -413,10 +482,23 @@
   }
 
   document.addEventListener('click', async (e) => {
-    const t = e.target && e.target.closest ? e.target.closest('[data-cat],[data-col],[data-inc],[data-dec],[data-open],[data-close-modal],[data-swap-img],[data-add-modal],[data-copy-code],[data-sim-pay]') : null;
+    const t = e.target && e.target.closest ? e.target.closest('[data-cat],[data-col],[data-density],[data-variant-pick],[data-inc],[data-dec],[data-open],[data-close-modal],[data-swap-img],[data-add-modal],[data-copy-code],[data-sim-pay]') : null;
     if (!t) return;
     if (t.hasAttribute('data-close-modal')) {
       closeModals();
+      return;
+    }
+    const vPid = t.getAttribute('data-variant-pick');
+    if (vPid) {
+      const grp = t.getAttribute('data-variant-group') || '';
+      const val = t.getAttribute('data-variant-val') || '';
+      if (grp && val) {
+        if (!selectedVariants[vPid]) selectedVariants[vPid] = {};
+        selectedVariants[vPid][grp] = val;
+        t.parentElement?.querySelectorAll('[data-variant-pick]').forEach((b) => {
+          b.classList.toggle('on', b === t);
+        });
+      }
       return;
     }
     const swapUrl = t.getAttribute('data-swap-img');
@@ -443,12 +525,23 @@
     const simOrderId = t.getAttribute('data-sim-pay');
     if (simOrderId) {
       t.setAttribute('disabled', 'disabled');
-      await fetch('/api/v1/sandbox/360pay/pay-order', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ order_id: simOrderId, method: 'YAPE' })
-      });
-      await loadOrderW4W5(simOrderId);
+      try {
+        const simRes = await fetch('/api/v1/sandbox/360pay/pay-order', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ order_id: simOrderId, method: 'YAPE' })
+        });
+        if (!simRes.ok) {
+          const errData = await simRes.json().catch(() => ({}));
+          t.removeAttribute('disabled');
+          t.textContent = (errData && errData.error && errData.error.message) || 'Reintentar pago Sandbox';
+          return;
+        }
+        await loadOrderW4W5(simOrderId);
+      } catch {
+        t.removeAttribute('disabled');
+        t.textContent = 'Sin conexión · Reintentar';
+      }
       return;
     }
 

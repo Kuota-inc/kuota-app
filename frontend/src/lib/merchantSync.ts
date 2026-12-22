@@ -1,6 +1,6 @@
 // Sincronización en tiempo real Store Studio (/studio) ↔ App móvil Kuota (SSE autenticado + invalidación SWR).
 import { useEffect, useRef, useSyncExternalStore } from 'react';
-import { API_BASE, getMerchantId, getMerchantToken, tryRefreshMerchantToken } from '../api/client';
+import { API_BASE, getAppVersionCode, getMerchantId, getMerchantToken, tryRefreshMerchantToken } from '../api/client';
 import { deviceId } from '../api/payments';
 import { invalidateSwr } from './swrCache';
 
@@ -23,6 +23,8 @@ const statusListeners = new Set<StatusListener>();
 
 let controller: AbortController | null = null;
 let reconnectTimer: number | null = null;
+let pollTimer: number | null = null;
+let pollEtag = '';
 let backoffMs = 1500;
 let lastVersion = 0;
 let activeMerchantId: string | null = null;
@@ -69,9 +71,72 @@ function stopStream() {
     window.clearTimeout(reconnectTimer);
     reconnectTimer = null;
   }
+  if (pollTimer !== null) {
+    window.clearTimeout(pollTimer);
+    pollTimer = null;
+  }
   if (controller) {
     controller.abort();
     controller = null;
+  }
+}
+
+async function pollSyncState(intervalMs: number, remainingPolls: number) {
+  if (listeners.size === 0 || (typeof document !== 'undefined' && document.hidden)) {
+    setStatus('idle');
+    return;
+  }
+  const merchantId = getMerchantId();
+  const token = getMerchantToken();
+  if (!merchantId || !token) {
+    setStatus('idle');
+    return;
+  }
+  try {
+    const headers: Record<string, string> = {
+      'X-Merchant-Id': merchantId,
+      'X-Merchant-Token': token,
+      'X-Device-Id': deviceId(),
+      'X-Kuota-Client': 'app',
+      'X-App-Version-Code': String(getAppVersionCode())
+    };
+    if (pollEtag) headers['If-None-Match'] = pollEtag;
+    const res = await fetch(`${API_BASE}/merchants/me/sync/state`, { method: 'GET', headers });
+    if (res.status === 401 || res.status === 403) {
+      const outcome = await tryRefreshMerchantToken();
+      if (outcome === 'INVALID') {
+        authBlockedToken = token;
+        setStatus('idle');
+        return;
+      }
+    } else if (res.status === 304) {
+      setStatus('live');
+    } else if (res.ok) {
+      const et = res.headers.get('ETag');
+      if (et) pollEtag = et;
+      const payload = await res.json().catch(() => null);
+      setStatus('live');
+      const serverVer = Number(payload?.version || 0);
+      if (lastVersion > 0 && serverVer > lastVersion && payload?.last_event?.topic) {
+        dispatchEvent(payload.last_event as MerchantSyncEvent, merchantId);
+      } else if (serverVer > lastVersion) {
+        lastVersion = serverVer;
+      }
+    }
+  } catch {
+    /* reintento silencioso */
+  }
+  if (listeners.size === 0 || (typeof document !== 'undefined' && document.hidden)) return;
+  if (remainingPolls <= 1) {
+    pollTimer = window.setTimeout(() => {
+      pollTimer = null;
+      void connectStream();
+    }, intervalMs);
+  } else {
+    pollTimer = window.setTimeout(() => {
+      pollTimer = null;
+      void pollSyncState(intervalMs, remainingPolls - 1);
+    }, intervalMs);
   }
 }
 
@@ -123,10 +188,21 @@ async function connectStream() {
         'X-Merchant-Token': token,
         'X-Device-Id': deviceId(),
         'X-Kuota-Client': 'app',
-        'X-App-Version-Code': '32'
+        'X-App-Version-Code': String(getAppVersionCode())
       },
       signal: ac.signal
     });
+    if (res.status === 503) {
+      const body = await res.json().catch(() => null);
+      const pollMs = Math.max(3000, Math.min(15_000, Number(body?.poll_interval_ms) || 5000));
+      shouldReconnect = false;
+      setStatus('live');
+      pollTimer = window.setTimeout(() => {
+        pollTimer = null;
+        void pollSyncState(pollMs, 6);
+      }, pollMs);
+      return;
+    }
     if (res.status === 429) {
       const retryAfterSec = Math.max(30, Number(res.headers.get('retry-after') || 120));
       backoffMs = Math.min(180_000, retryAfterSec * 1000);

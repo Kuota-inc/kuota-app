@@ -391,15 +391,15 @@ export const api = {
   getProviderCategories: () => apiRequest('/catalogs/provider-categories'),
   getProviderSeniorityRanges: () => apiRequest('/catalogs/provider-seniority-ranges'),
 
-  // Onboarding (APK-055: device_id real del dispositivo y versiones 2026.2)
+  // Onboarding (APK-055: device_id real del dispositivo y versiones 2026.3)
   createSession: (role: 'MERCHANT' | 'PROVIDER' | 'BUYER') =>
     apiRequest('/onboarding/sessions', {
       method: 'POST',
       body: JSON.stringify({
         role,
         device_id: deviceId(),
-        accepted_terms_version: '2026.2',
-        accepted_privacy_version: '2026.2'
+        accepted_terms_version: '2026.3',
+        accepted_privacy_version: '2026.3'
       })
     }),
   lookupDni: (dni: string) => apiRequest<{

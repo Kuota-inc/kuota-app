@@ -332,6 +332,7 @@
   async function api(path, opts = {}) {
     const headers = { 'X-Admin-Actor': currentActor() };
     if (store.token) headers['Authorization'] = 'Bearer ' + store.token;
+    if (store.agentSessionToken) headers['X-Agent-Session'] = store.agentSessionToken;
     if (opts.body) headers['Content-Type'] = 'application/json';
     const res = await fetch(store.apiBase + '/api/v1/calling' + path, {
       method: opts.method || 'GET',
@@ -344,7 +345,7 @@
     }
     const json = await res.json().catch(() => ({}));
     if (!res.ok) {
-      if (res.status === 401 || res.status === 403) $('settings-modal').classList.remove('hidden');
+      if (res.status === 401) $('settings-modal').classList.remove('hidden');
       throw new Error(json?.error?.message || ('Error HTTP ' + res.status));
     }
     return json;
@@ -441,17 +442,15 @@
 
   function connectSse() {
     if (typeof EventSource === 'undefined') return;
-    // En Vercel sandbox sin token SSE persistente, evitar reconnect infinito
-    const isLocal = location.hostname === 'localhost' || location.hostname === '127.0.0.1' || Boolean(store.apiBase);
-    if (!isLocal) {
-      $('sse-dot').className = 'dot ok';
-      $('sse-label').textContent = 'En línea';
+    const isLocal = location.hostname === 'localhost' || location.hostname === '127.0.0.1';
+    if (!isLocal || !store.data) {
+      $('sse-dot').className = store.data ? 'dot ok' : 'dot warn';
+      $('sse-label').textContent = store.data ? 'En línea' : 'Requiere acceso';
       return;
     }
     if (store.sse) { try { store.sse.close(); } catch {} }
     try {
-      // CX-14: No exponer tokens Bearer en query strings (logs/historial); usar sesión/cookie o polling autenticado.
-      const es = new EventSource(store.apiBase + '/api/v1/calling/events');
+      const es = new EventSource(store.apiBase + '/api/v1/calling/stream');
       store.sse = es;
       es.addEventListener('connected', () => {
         store.sseConnected = true;
@@ -612,7 +611,7 @@
     const top = filtered.slice(0, 40);
     $('desk-queue-count').textContent = filtered.length + ' pendientes';
     if (!top.length) {
-      wrap.innerHTML = '<div class="muted" style="padding:10px">Sin contactos pendientes. Sube un Excel o pulsa +5 Demo.</div>';
+      wrap.innerHTML = '<div class="muted" style="padding:10px">Sin contactos pendientes. Sube un Excel o pulsa Sincronizar KYC.</div>';
       return;
     }
     const selId = store.activeContact?.id;
@@ -631,7 +630,8 @@
     const cleanP = String(phone || '').replace(/[^\d+]/g, '');
     const digits = cleanP.replace(/\D/g, '');
     $('lnk-mobile-dial').href = cleanP ? 'tel:' + cleanP : '#';
-    $('lnk-linphone-dial').href = cleanP ? 'sip:' + cleanP + '@pbx.zadarma.com' : '#';
+    const sipDomain = store.data?.stack?.webrtc_softphone?.sip_domain || 'pbx.kuota.local';
+    $('lnk-linphone-dial').href = cleanP ? 'sip:' + cleanP + '@' + sipDomain : '#';
     const msg = encodeURIComponent($('wa-message').value || 'Hola, te contactamos de Kuota Perú.');
     $('lnk-wa-direct').href = digits ? 'https://wa.me/' + digits + '?text=' + msg : '#';
     if (cleanP) {
@@ -760,6 +760,8 @@
   // ------------------------------------------------------------------ Tab Base de Leads
   function renderListsTab() {
     const lists = store.data.lists || [];
+    const curAg = getCurrentAgent();
+    const canExp = !curAg || ['SUPERVISOR', 'ADMIN'].includes(curAg.role) || Boolean(curAg.can_export);
     $('lists-tbody').innerHTML = lists.length
       ? lists.map((l) =>
           '<tr><td><strong>' + esc(l.name) + '</strong><div class="muted">' + esc(l.refresh_strategy) + '</div></td>' +
@@ -767,8 +769,8 @@
           '<td class="tnum"><strong>' + l.valid_contacts + '</strong> / ' + l.total_contacts + '</td>' +
           '<td><div class="row" style="gap:5px">' +
             '<button type="button" class="btn btn-soft btn-sm" data-select-list="' + esc(l.id) + '">Ver</button>' +
-            '<button type="button" class="btn btn-ghost btn-sm" data-exp-xlsx="' + esc(l.id) + '">.XLSX</button>' +
-            '<button type="button" class="btn btn-ghost btn-sm" data-exp-csv="' + esc(l.id) + '">.CSV</button>' +
+            (canExp ? '<button type="button" class="btn btn-ghost btn-sm" data-exp-xlsx="' + esc(l.id) + '">.XLSX</button>' +
+            '<button type="button" class="btn btn-ghost btn-sm" data-exp-csv="' + esc(l.id) + '">.CSV</button>' : '') +
           '</div></td></tr>'
         ).join('')
       : '<tr><td colspan="4" class="muted">Sin bases aún.</td></tr>';
@@ -801,7 +803,7 @@
             '<td><span class="badge ' + badgeFor(c.status) + '">' + esc(c.status) + '</span> <span class="muted">(' + c.attempts + ')</span></td>' +
             '<td><button type="button" class="btn btn-primary btn-sm" data-dial-contact="' + esc(c.id) + '">Llamar</button></td></tr>';
         }).join('')
-      : '<tr><td colspan="7" class="muted">Sin contactos. Sube un Excel o pulsa +5 Demo.</td></tr>';
+      : '<tr><td colspan="7" class="muted">Sin contactos. Sube un Excel o pulsa Sincronizar KYC.</td></tr>';
   }
 
   // ------------------------------------------------------------------ Tab Campañas
@@ -869,14 +871,14 @@
       const bw = Math.max(14, step * 0.28);
       const hTot = Math.max(3, ((s.total || 0) / maxV) * (H - 46));
       const hAns = Math.max(0, ((s.answered || 0) / maxV) * (H - 46));
-      return '<rect x="' + x + '" y="' + (H - 26 - hTot) + '" width="' + bw + '" height="' + hTot + '" rx="4" fill="#AFC5F6"/>' +
-        '<rect x="' + (x + bw + 3) + '" y="' + (H - 26 - hAns) + '" width="' + bw + '" height="' + hAns + '" rx="4" fill="#1A3BB0"/>' +
-        '<text x="' + (x + bw) + '" y="' + (H - 8) + '" text-anchor="middle" font-size="11" fill="#4A5F7E" font-family="Inter,sans-serif">' + esc(s.label) + '</text>';
+      return '<rect x="' + x + '" y="' + (H - 26 - hTot) + '" width="' + bw + '" height="' + hTot + '" rx="4" fill="var(--periwinkle)"/>' +
+        '<rect x="' + (x + bw + 3) + '" y="' + (H - 26 - hAns) + '" width="' + bw + '" height="' + hAns + '" rx="4" fill="var(--primary)"/>' +
+        '<text x="' + (x + bw) + '" y="' + (H - 8) + '" text-anchor="middle" font-size="11" fill="var(--muted)" font-family="Inter,sans-serif">' + esc(s.label) + '</text>';
     }).join('');
     $('wb-svg-chart').innerHTML =
       '<svg viewBox="0 0 ' + W + ' ' + H + '" width="100%" height="' + H + '">' +
-        '<line x1="' + pad + '" y1="' + (H - 26) + '" x2="' + (W - pad) + '" y2="' + (H - 26) + '" stroke="#D8E2FA"/>' +
-        (bars || '<text x="260" y="82" text-anchor="middle" font-size="12" fill="#4A5F7E">Sin llamadas registradas aún</text>') +
+        '<line x1="' + pad + '" y1="' + (H - 26) + '" x2="' + (W - pad) + '" y2="' + (H - 26) + '" stroke="var(--line)"/>' +
+        (bars || '<text x="260" y="82" text-anchor="middle" font-size="12" fill="var(--muted)">Sin llamadas registradas aún</text>') +
       '</svg>' +
       '<div class="row" style="margin-top:4px;font-size:11.5px;color:var(--muted)"><span>■ Total</span><span style="color:var(--primary)">■ Contestadas</span></div>';
 
@@ -953,7 +955,7 @@
     if (!isSup && store.activeTab === 'infra') switchTab('desk');
     const expCdr = $('btn-export-cdr-csv');
     if (expCdr) expCdr.classList.toggle('hidden', !canExp);
-    document.querySelectorAll('[data-exp-list]').forEach((el) => el.classList.toggle('hidden', !canExp));
+    document.querySelectorAll('[data-exp-xlsx],[data-exp-csv]').forEach((el) => el.classList.toggle('hidden', !canExp));
     if (!isSup && $('cdr-filter-agent')) {
       $('cdr-filter-agent').value = ag.id;
       syncKuotaSelect($('cdr-filter-agent'));
@@ -1048,7 +1050,7 @@
     $('infra-stack-list').innerHTML = Object.entries(svcs).map(([k, v]) => {
       const st = v.status || 'ok';
       return '<div class="between" style="padding:8px 0;border-bottom:1px solid var(--line)">' +
-        '<div><strong>' + esc(k.replace(/_/g, ' ')) + '</strong><div class="muted">' + esc(v.url || v.repo || '') + '</div></div>' +
+        '<div><strong>' + esc(k.replace(/_/g, ' ')) + '</strong><div class="muted">' + esc(v.url || (st === 'not_configured' ? 'No configurado' : (v.repo || ''))) + '</div></div>' +
         '<span class="badge ' + badgeFor(st === 'ok' ? 'OK' : st === 'not_configured' ? 'PAUSED' : 'FAILED') + '">' + esc(st.toUpperCase()) + '</span></div>';
     }).join('');
 
@@ -1337,11 +1339,11 @@
   $('btn-pull-dial').addEventListener('click', () => pullNext(true));
   $('btn-seed-demo').addEventListener('click', async () => {
     const listId = store.data?.lists?.[0]?.id;
-    if (!listId) return;
+    if (!listId) return toast('Crea primero una base de leads en la pestaña Base de Leads.', true);
     try {
       const r = await api('/lists/' + encodeURIComponent(listId) + '/sync-kuota', { method: 'POST', body: { source: 'KUOTA_KYC_PENDING', strategy: 'UPSERT_PHONE' } });
       await refreshBootstrap();
-      toast('Demo cargado: ' + r.rows_inserted + ' nuevos.');
+      toast('KYC sincronizado: ' + r.rows_inserted + ' nuevos.');
     } catch (err) { toast(err.message, true); }
   });
 
@@ -1547,11 +1549,13 @@
 
   $('create-list-form').addEventListener('submit', async (e) => {
     e.preventDefault();
-    const created = await api('/lists', { method: 'POST', body: { name: $('lst-name').value, source_type: $('lst-source').value, refresh_strategy: $('lst-strategy').value } });
-    $('lst-name').value = '';
-    await refreshBootstrap();
-    $('imp-list-select').value = created.id;
-    toast('Base creada: ' + created.name);
+    try {
+      const created = await api('/lists', { method: 'POST', body: { name: $('lst-name').value, source_type: $('lst-source').value, refresh_strategy: $('lst-strategy').value } });
+      $('lst-name').value = '';
+      await refreshBootstrap();
+      $('imp-list-select').value = created.id;
+      toast('Base creada: ' + created.name);
+    } catch (err) { toast(err.message, true); }
   });
 
   $('lists-tbody').addEventListener('click', (e) => {
@@ -1598,21 +1602,25 @@
     if (!listId || !store.pendingImportFile) return;
     const mapping = {};
     document.querySelectorAll('select[data-map-key]').forEach((s) => { if (s.value) mapping[s.dataset.mapKey] = s.value; });
-    const r = await api('/lists/' + encodeURIComponent(listId) + '/import', {
-      method: 'POST',
-      body: { file_name: store.pendingImportFile.name, file_base64: store.pendingImportFile.base64, strategy: $('imp-strategy').value, column_mapping: mapping }
-    });
-    $('excel-preview-panel').classList.add('hidden');
-    await refreshBootstrap();
-    toast('Importados: ' + r.rows_inserted + ' nuevos, ' + r.rows_updated + ' actualizados.');
+    try {
+      const r = await api('/lists/' + encodeURIComponent(listId) + '/import', {
+        method: 'POST',
+        body: { file_name: store.pendingImportFile.name, file_base64: store.pendingImportFile.base64, strategy: $('imp-strategy').value, column_mapping: mapping }
+      });
+      $('excel-preview-panel').classList.add('hidden');
+      await refreshBootstrap();
+      toast('Importados: ' + r.rows_inserted + ' nuevos, ' + r.rows_updated + ' actualizados.');
+    } catch (err) { toast(err.message, true); }
   });
 
   $('btn-sync-kuota').addEventListener('click', async () => {
     const listId = $('imp-list-select').value;
     if (!listId) return;
-    const r = await api('/lists/' + encodeURIComponent(listId) + '/sync-kuota', { method: 'POST', body: { source: $('sync-kuota-source').value, strategy: $('imp-strategy').value } });
-    await refreshBootstrap();
-    toast('Sincronizados: ' + r.rows_inserted + ' nuevos.');
+    try {
+      const r = await api('/lists/' + encodeURIComponent(listId) + '/sync-kuota', { method: 'POST', body: { source: $('sync-kuota-source').value, strategy: $('imp-strategy').value } });
+      await refreshBootstrap();
+      toast('Sincronizados: ' + r.rows_inserted + ' nuevos.');
+    } catch (err) { toast(err.message, true); }
   });
 
   $('btn-search-contacts').addEventListener('click', loadContacts);
@@ -1625,24 +1633,28 @@
   // Campañas, Métricas, Historial, Configuración
   $('create-campaign-form').addEventListener('submit', async (e) => {
     e.preventDefault();
-    await api('/campaigns', {
-      method: 'POST',
-      body: {
-        name: $('cmp-name').value, use_case: $('cmp-usecase').value, dialing_mode: $('cmp-mode').value,
-        list_id: $('cmp-list').value, queue_id: $('cmp-queue').value, script_id: $('cmp-script').value,
-        pacing_ratio: Number($('cmp-ratio').value), target_abandon_pct: Number($('cmp-abandon').value),
-        amd_enabled: $('cmp-amd').checked, respect_calling_hours: $('cmp-hours').checked, auto_whatsapp_on_no_answer: $('cmp-autowa').checked
-      }
-    });
-    $('cmp-name').value = '';
-    await refreshBootstrap();
-    toast('Campaña creada.');
+    try {
+      await api('/campaigns', {
+        method: 'POST',
+        body: {
+          name: $('cmp-name').value, use_case: $('cmp-usecase').value, dialing_mode: $('cmp-mode').value,
+          list_id: $('cmp-list').value, queue_id: $('cmp-queue').value, script_id: $('cmp-script').value,
+          pacing_ratio: Number($('cmp-ratio').value), target_abandon_pct: Number($('cmp-abandon').value),
+          amd_enabled: $('cmp-amd').checked, respect_calling_hours: $('cmp-hours').checked, auto_whatsapp_on_no_answer: $('cmp-autowa').checked
+        }
+      });
+      $('cmp-name').value = '';
+      await refreshBootstrap();
+      toast('Campaña creada.');
+    } catch (err) { toast(err.message, true); }
   });
 
   $('campaigns-tbody').addEventListener('click', async (e) => {
-    const s = e.target.closest('[data-cmp-start]'); if (s) { await api('/campaigns/' + s.dataset.cmpStart + '/start', { method: 'POST', body: { bypass_calling_hours: true } }); refreshBootstrap(); return; }
-    const p = e.target.closest('[data-cmp-pause]'); if (p) { await api('/campaigns/' + p.dataset.cmpPause + '/pause', { method: 'POST' }); refreshBootstrap(); return; }
-    const t = e.target.closest('[data-cmp-tick]'); if (t) { const r = await api('/campaigns/' + t.dataset.cmpTick + '/tick', { method: 'POST', body: { bypass_calling_hours: true } }); refreshBootstrap(); toast('Ciclo ejecutado: ' + r.launched + ' llamada(s).'); }
+    try {
+      const s = e.target.closest('[data-cmp-start]'); if (s) { await api('/campaigns/' + encodeURIComponent(s.dataset.cmpStart) + '/start', { method: 'POST', body: { bypass_calling_hours: true } }); refreshBootstrap(); return; }
+      const p = e.target.closest('[data-cmp-pause]'); if (p) { await api('/campaigns/' + encodeURIComponent(p.dataset.cmpPause) + '/pause', { method: 'POST' }); refreshBootstrap(); return; }
+      const t = e.target.closest('[data-cmp-tick]'); if (t) { const r = await api('/campaigns/' + encodeURIComponent(t.dataset.cmpTick) + '/tick', { method: 'POST', body: { bypass_calling_hours: true } }); refreshBootstrap(); toast('Ciclo ejecutado: ' + r.launched + ' llamada(s).'); }
+    } catch (err) { toast(err.message, true); }
   });
 
   $('wb-routing-tbody').addEventListener('click', (e) => {
@@ -1675,61 +1687,77 @@
   ['cdr-filter-status', 'cdr-filter-agent', 'cdr-filter-media', 'cdr-filter-days'].forEach((id) => {
     $(id)?.addEventListener('change', loadCdr);
   });
-  $('btn-close-cdr-detail').addEventListener('click', () => $('cdr-detail-card').classList.add('hidden'));
+  let lastCdrAudioUrl = null;
+  $('btn-close-cdr-detail').addEventListener('click', () => {
+    if (lastCdrAudioUrl) { URL.revokeObjectURL(lastCdrAudioUrl); lastCdrAudioUrl = null; }
+    $('cdr-detail-card').classList.add('hidden');
+  });
   $('cdr-tbody').addEventListener('click', async (e) => {
     const b = e.target.closest('[data-view-cdr]');
     if (!b) return;
-    const d = await api('/calls/' + encodeURIComponent(b.dataset.viewCdr));
-    const c = d.call, segs = JSON.parse(c.transcript_segments_json || '[]');
-    $('cdr-detail-title').textContent = (c.to_number || '') + ' · ' + c.id;
-    let recHtml = '';
-    if (c.recording_url && c.recording_url.endsWith('/recording')) {
-      try {
-        const blob = await api('/calls/' + encodeURIComponent(c.id) + '/recording', { raw: true });
-        const objUrl = URL.createObjectURL(blob);
-        recHtml = '<div style="margin-bottom:12px"><div class="between"><span class="ficha-k">Grabación de llamada</span><a href="' + objUrl + '" download="llamada_' + esc(c.id) + '.webm" class="btn btn-ghost btn-sm">Descargar audio</a></div><audio class="rec-player" controls src="' + objUrl + '"></audio></div>';
-      } catch {}
-    }
-    const objs = (() => { try { return JSON.parse(c.ai_objections_json || '[]'); } catch { return []; } })();
-    const objHtml = objs.length ? '<div style="margin-bottom:8px">' + objs.map((o) => '<span class="obj-pill">' + esc(o) + '</span>').join('') + '</div>' : '';
-    const amdHtml = c.amd_reason ? '<div style="margin-bottom:8px"><span class="badge b-warn">AMD: ' + esc(c.amd_reason) + '</span></div>' : '';
-    $('cdr-detail-body').innerHTML =
-      recHtml +
-      amdHtml +
-      (c.ai_summary ? '<div class="script-greeting">' + esc(c.ai_summary) + '</div>' : '') +
-      objHtml +
-      (c.ai_next_action ? '<div class="muted" style="margin-bottom:10px;font-size:12.5px"><strong>Siguiente paso IA:</strong> ' + esc(c.ai_next_action) + '</div>' : '') +
-      '<div class="grid-2"><div><h4 style="margin:0 0 8px">Transcripción</h4>' +
-      (segs.length ? segs.map((s) => '<div class="tx-turn ' + esc(s.speaker) + '"><strong>' + (s.speaker === 'AGENT' ? 'Asesor' : 'Cliente') + ':</strong> ' + esc(s.text) + '</div>').join('') : '<span class="muted">Sin transcripción.</span>') +
-      '</div><div><h4 style="margin:0 0 8px">Eventos</h4>' +
-      (d.events || []).map((ev) => '<div style="padding:5px 0;border-bottom:1px solid var(--line);font-size:12px"><strong>' + esc(ev.event_type) + '</strong> · <span class="muted">' + esc(ev.actor) + '</span></div>').join('') +
-      '</div></div>';
-    $('cdr-detail-card').classList.remove('hidden');
+    try {
+      const d = await api('/calls/' + encodeURIComponent(b.dataset.viewCdr));
+      const c = d.call, segs = JSON.parse(c.transcript_segments_json || '[]');
+      $('cdr-detail-title').textContent = (c.to_number || '') + ' · ' + c.id;
+      let recHtml = '';
+      if (lastCdrAudioUrl) { URL.revokeObjectURL(lastCdrAudioUrl); lastCdrAudioUrl = null; }
+      if (c.recording_url && c.recording_url.endsWith('/recording')) {
+        try {
+          const blob = await api('/calls/' + encodeURIComponent(c.id) + '/recording', { raw: true });
+          const objUrl = URL.createObjectURL(blob);
+          lastCdrAudioUrl = objUrl;
+          recHtml = '<div style="margin-bottom:12px"><div class="between"><span class="ficha-k">Grabación de llamada</span><a href="' + objUrl + '" download="llamada_' + esc(c.id) + '.webm" class="btn btn-ghost btn-sm">Descargar audio</a></div><audio class="rec-player" controls src="' + objUrl + '"></audio></div>';
+        } catch {}
+      }
+      const objs = (() => { try { return JSON.parse(c.ai_objections_json || '[]'); } catch { return []; } })();
+      const objHtml = objs.length ? '<div style="margin-bottom:8px">' + objs.map((o) => '<span class="obj-pill">' + esc(o) + '</span>').join('') + '</div>' : '';
+      const amdHtml = c.amd_reason ? '<div style="margin-bottom:8px"><span class="badge b-warn">AMD: ' + esc(c.amd_reason) + '</span></div>' : '';
+      $('cdr-detail-body').innerHTML =
+        recHtml +
+        amdHtml +
+        (c.ai_summary ? '<div class="script-greeting">' + esc(c.ai_summary) + '</div>' : '') +
+        objHtml +
+        (c.ai_next_action ? '<div class="muted" style="margin-bottom:10px;font-size:12.5px"><strong>Siguiente paso IA:</strong> ' + esc(c.ai_next_action) + '</div>' : '') +
+        '<div class="grid-2"><div><h4 style="margin:0 0 8px">Transcripción</h4>' +
+        (segs.length ? segs.map((s) => '<div class="tx-turn ' + esc(s.speaker) + '"><strong>' + (s.speaker === 'AGENT' ? 'Asesor' : 'Cliente') + ':</strong> ' + esc(s.text) + '</div>').join('') : '<span class="muted">Sin transcripción.</span>') +
+        '</div><div><h4 style="margin:0 0 8px">Eventos</h4>' +
+        (d.events || []).map((ev) => '<div style="padding:5px 0;border-bottom:1px solid var(--line);font-size:12px"><strong>' + esc(ev.event_type) + '</strong> · <span class="muted">' + esc(ev.actor) + '</span></div>').join('') +
+        '</div></div>';
+      $('cdr-detail-card').classList.remove('hidden');
+    } catch (err) { toast(err.message, true); }
   });
 
   $('dnc-form').addEventListener('submit', async (e) => {
     e.preventDefault();
-    await api('/dnc', { method: 'POST', body: { phone: $('dnc-phone').value, reason: $('dnc-reason').value } });
-    $('dnc-phone').value = ''; $('dnc-reason').value = '';
-    refreshBootstrap(); toast('Número agregado a Lista Negra.');
+    try {
+      await api('/dnc', { method: 'POST', body: { phone: $('dnc-phone').value, reason: $('dnc-reason').value } });
+      $('dnc-phone').value = ''; $('dnc-reason').value = '';
+      refreshBootstrap(); toast('Número agregado a Lista Negra.');
+    } catch (err) { toast(err.message, true); }
   });
   $('dnc-tbody').addEventListener('click', async (e) => {
     const b = e.target.closest('[data-del-dnc]');
     if (!b) return;
-    await api('/dnc/' + encodeURIComponent(b.dataset.delDnc), { method: 'DELETE' });
-    refreshBootstrap();
+    try {
+      await api('/dnc/' + encodeURIComponent(b.dataset.delDnc), { method: 'DELETE' });
+      refreshBootstrap();
+    } catch (err) { toast(err.message, true); }
   });
   $('agent-form').addEventListener('submit', async (e) => {
     e.preventDefault();
-    await api('/agents', { method: 'POST', body: { display_name: $('new-agt-name').value, agent_code: $('new-agt-code').value, sip_extension: $('new-agt-ext').value, role: $('new-agt-role').value } });
-    $('new-agt-name').value = ''; $('new-agt-code').value = ''; $('new-agt-ext').value = '';
-    refreshBootstrap(); toast('Asesor agregado.');
+    try {
+      await api('/agents', { method: 'POST', body: { display_name: $('new-agt-name').value, agent_code: $('new-agt-code').value, sip_extension: $('new-agt-ext').value, role: $('new-agt-role').value } });
+      $('new-agt-name').value = ''; $('new-agt-code').value = ''; $('new-agt-ext').value = '';
+      refreshBootstrap(); toast('Asesor agregado.');
+    } catch (err) { toast(err.message, true); }
   });
   $('script-form').addEventListener('submit', async (e) => {
     e.preventDefault();
-    await api('/scripts', { method: 'POST', body: { name: $('new-scr-name').value, category: $('new-scr-cat').value, greeting: $('new-scr-greeting').value, body_markdown: $('new-scr-body').value, whatsapp_template: $('new-scr-wa').value } });
-    $('new-scr-name').value = ''; $('new-scr-greeting').value = ''; $('new-scr-body').value = ''; $('new-scr-wa').value = '';
-    refreshBootstrap(); toast('Guion guardado.');
+    try {
+      await api('/scripts', { method: 'POST', body: { name: $('new-scr-name').value, category: $('new-scr-cat').value, greeting: $('new-scr-greeting').value, body_markdown: $('new-scr-body').value, whatsapp_template: $('new-scr-wa').value } });
+      $('new-scr-name').value = ''; $('new-scr-greeting').value = ''; $('new-scr-body').value = ''; $('new-scr-wa').value = '';
+      refreshBootstrap(); toast('Guion guardado.');
+    } catch (err) { toast(err.message, true); }
   });
 
   $('team-tbody').addEventListener('click', (e) => {
@@ -1770,6 +1798,7 @@
         const res = await api('/auth/agent-login', { method: 'POST', body: { agent_id: id, pin } });
         store.verifiedAgentId = res.agent.id;
         store.activeAgentId = res.agent.id;
+        store.agentSessionToken = res.session_token || '';
         localStorage.setItem('kuota_cx_agent', store.activeAgentId);
         $('pin-modal').classList.add('hidden');
         renderSelectors();
@@ -1818,7 +1847,7 @@
   // Atajos de teclado (Ctrl+K, Esc, Alt+N, Alt+H, Alt+W, Alt+F)
   window.addEventListener('keydown', (e) => {
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); openCmdPalette(); return; }
-    if (e.key === 'Escape') { closeCmdPalette(); closeAllKuotaSelects(null); $('settings-modal').classList.add('hidden'); return; }
+    if (e.key === 'Escape') { closeCmdPalette(); closeAllKuotaSelects(null); $('settings-modal').classList.add('hidden'); $('pin-modal').classList.add('hidden'); return; }
     if (!e.altKey) return;
     const k = e.key.toLowerCase();
     if (k === 'n') { e.preventDefault(); pullNext(false); }

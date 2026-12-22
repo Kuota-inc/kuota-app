@@ -167,7 +167,7 @@ export const ProfileKycModal: React.FC<ProfileKycModalProps> = ({
         </div>
         <div className="flex flex-wrap gap-1.5 text-[10px] font-bold">
           <span className={`px-2 py-0.5 rounded-full ${caps?.reniec_live ? 'bg-emerald-100 text-emerald-800' : 'bg-white text-[#4a5f7e]'}`}>
-            RENIEC: {caps?.reniec_live ? 'Activo en vivo' : 'Listo para API Key'}
+            RENIEC: {caps?.reniec_live ? 'Activo en vivo' : 'Verificación en curso'}
           </span>
           <span className={`px-2 py-0.5 rounded-full ${caps?.ocr_live ? 'bg-emerald-100 text-emerald-800' : 'bg-white text-[#4a5f7e]'}`}>
             Escáner IA: {caps?.ocr_live ? 'Activo' : 'Guía local'}

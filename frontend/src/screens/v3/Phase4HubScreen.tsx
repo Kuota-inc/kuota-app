@@ -80,15 +80,15 @@ export const Phase4HubScreen: React.FC<Phase4HubScreenProps> = ({
   );
 
   // Formulario BNPL 0%
-  const [bnplSupplierId, setBnplSupplierId] = useState('prov_donlucho');
-  const [bnplAmountPen, setBnplAmountPen] = useState('150');
+  const [bnplSupplierId, setBnplSupplierId] = useState('');
+  const [bnplAmountPen, setBnplAmountPen] = useState('');
   const [bnplDesc, setBnplDesc] = useState('Reposición de mercadería');
   const [useCashback, setUseCashback] = useState(false);
   const [busy, setBusy] = useState(false);
 
   // Formulario Crédito
-  const [creditSupplierId, setCreditSupplierId] = useState('prov_donlucho');
-  const [creditAmountPen, setCreditAmountPen] = useState('400');
+  const [creditSupplierId, setCreditSupplierId] = useState('');
+  const [creditAmountPen, setCreditAmountPen] = useState('');
   const [creditInstallments, setCreditInstallments] = useState(3);
   const [simulation, setSimulation] = useState<any>(null);
 
@@ -171,10 +171,10 @@ export const Phase4HubScreen: React.FC<Phase4HubScreenProps> = ({
   const currentCreditLevel = Number(creditLine?.level?.level ?? 1);
   const currentLevelName = creditLine?.level?.name || 'Brote';
   const currentDownPct = Number(creditLine?.level?.down_payment_pct ?? 50);
-  const totalLimitCents = Number(creditLine?.line?.total_limit_cents ?? 140_000);
+  const totalLimitCents = Number(creditLine?.line?.total_limit_cents ?? 0);
   const usedCreditCents = Number(creditLine?.line?.used_cents ?? 0);
   const availableCreditCents = Number(creditLine?.line?.available_cents ?? Math.max(0, totalLimitCents - usedCreditCents));
-  const scoreValue = Number(creditScore?.total ?? (creditScore as any)?.score ?? 600);
+  const scoreValue = Number(creditScore?.total ?? (creditScore as any)?.score ?? 0);
   const maxPurchaseAllowedCents =
     currentDownPct < 100 ? Math.floor((availableCreditCents * 100) / (100 - currentDownPct)) : availableCreditCents;
 
@@ -1110,6 +1110,18 @@ export const Phase4HubScreen: React.FC<Phase4HubScreenProps> = ({
                           className="mt-0.5 w-full px-2.5 py-1.5 rounded-lg bg-white text-[#0b2545] text-xs font-bold"
                         />
                       </div>
+                    </div>
+                    <div>
+                      <label className="text-[10px] text-blue-200 font-bold">WhatsApp de pedidos mayoristas (9 dígitos)</label>
+                      <input
+                        type="tel"
+                        inputMode="numeric"
+                        maxLength={12}
+                        placeholder="Ej. 999888777"
+                        value={supWa}
+                        onChange={(e) => setSupWa(e.target.value.replace(/[^\d+]/g, '').slice(0, 12))}
+                        className="mt-0.5 w-full px-2.5 py-1.5 rounded-lg bg-white text-[#0b2545] text-xs font-bold"
+                      />
                     </div>
                     <div className="flex items-center justify-between pt-1">
                       <span className="text-[11px] text-emerald-200 font-bold">

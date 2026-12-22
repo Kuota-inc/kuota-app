@@ -374,8 +374,26 @@ export const v2Api = {
   getAccountProfile: () => apiRequest('/merchants/me/account-profile'),
   updateBusiness: (data: { business_name?: string; category?: string; zone?: string; address?: string; district?: string }) =>
     apiRequest('/merchants/me/business', { method: 'PUT', body: JSON.stringify(data) }),
-  updateBilling: (data: { billing_series: string; billing_email?: string; billing_enabled: boolean }) =>
-    apiRequest('/merchants/me/billing', { method: 'PUT', body: JSON.stringify(data) }),
+  getBilling: () =>
+    apiRequest<{
+      ruc_verified: boolean;
+      billing_series: string;
+      billing_email: string | null;
+      billing_enabled: boolean;
+      ose_provider: string | null;
+      ose_api_url: string | null;
+      ose_configured: boolean;
+      ose_merchant_own: boolean;
+    }>('/merchants/me/billing'),
+  updateBilling: (data: {
+    billing_series: string;
+    billing_email?: string;
+    billing_enabled: boolean;
+    ose_provider?: string;
+    ose_api_url?: string;
+    ose_api_token?: string;
+    clear_ose?: boolean;
+  }) => apiRequest('/merchants/me/billing', { method: 'PUT', body: JSON.stringify(data) }),
   updateSettlementAccount: (data: { bank: string; account_type: string; cci: string; pin: string }) =>
     apiRequest<{ pending?: boolean; effective_at?: string; message?: string; bank: string; account_type: string; account_masked: string }>('/merchants/me/settlement-account', {
       method: 'PUT',

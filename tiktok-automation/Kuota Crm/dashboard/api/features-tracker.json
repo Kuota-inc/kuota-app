@@ -1,0 +1,333 @@
+{
+  "schema_version": "1.1",
+  "product": "Kuota",
+  "version": "5.23.0",
+  "app_version_code": 49,
+  "updated_at": "2026-12-22T07:55:00Z",
+  "source_repo": "https://github.com/Kuota-inc/kuota-app",
+  "crm_url": "https://kuota-contenido.vercel.app/#features",
+  "studio_url": "https://kuota-studio.vercel.app/studio",
+  "sandbox_url": "https://kuota-studio.vercel.app/agentic/sandbox",
+  "pricing": {
+    "currency": "PEN",
+    "early_adopter_promo": {
+      "active": true,
+      "label": "Early Adopter · Diciembre 2026",
+      "monthly_subscription_cents": 0,
+      "ends_at": "2026-12-31T23:59:59-05:00"
+    },
+    "plans": [
+      {
+        "id": "FREEMIUM",
+        "name": "Gratis (Freemium)",
+        "monthly_price_pen": 0,
+        "igv_included": true,
+        "max_daily_sales": 3,
+        "max_users": 1,
+        "card_fee": "1 % + IGV (mín. S/ 4.50 + IGV)",
+        "yape_plin_fee": "0 %"
+      },
+      {
+        "id": "BASIC",
+        "name": "Básico",
+        "monthly_price_pen": 79,
+        "igv_included": false,
+        "max_tx_pen": 5000,
+        "max_users": 2,
+        "card_fee": "1 % + IGV (mín. S/ 4.50 + IGV)",
+        "yape_plin_fee": "0 %",
+        "settlement_sla": "48 h hábiles"
+      },
+      {
+        "id": "PRO",
+        "name": "Pro",
+        "monthly_price_pen": 129,
+        "igv_included": false,
+        "max_tx_pen": null,
+        "max_users": 5,
+        "multi_pos_qr": true,
+        "bulk_collections": true,
+        "card_fee": "1 % + IGV (mín. S/ 4.50 + IGV)",
+        "yape_plin_fee": "0 %",
+        "settlement_sla": "48 h hábiles"
+      }
+    ]
+  },
+  "features": [
+    {
+      "id": "FT-001",
+      "title": "Planes Kuota Pagos: Gratis, Básico y Pro + Promo Early Adopter",
+      "module": "KuotaPay",
+      "status": "Producción",
+      "release": "v5.8.0",
+      "linear_id": "JUZ-109",
+      "owner": "Producto & Tech",
+      "summary": "Plan Gratis (S/ 0, tope estricto de 3 ventas/día, 1 usuario, boleta automática), Básico (S/ 79 + IGV, tope S/ 5,000/tx, Yape/Plin unificado) y Pro (S/ 129 + IGV, sin tope, 5 usuarios, cobros masivos). Promo Early Adopter S/ 0 suscripción en diciembre 2026.",
+      "url": "https://kuota.pro/payments"
+    },
+    {
+      "id": "FT-002",
+      "title": "Multi-POS y QRs únicos por sucursal/caja (pos_label)",
+      "module": "KuotaPay",
+      "status": "Producción",
+      "release": "v5.8.0",
+      "linear_id": "JUZ-109",
+      "owner": "Producto & Tech",
+      "summary": "Cada link de cobro y venta registra pos_label (sede/caja) y expone GET /api/v1/payment-links/pos-points para auditar ventas por punto físico sin cuentas duplicadas.",
+      "url": "https://kuota-studio.vercel.app/studio"
+    },
+    {
+      "id": "FT-003",
+      "title": "Sandbox interactivo embebible Cliente ↔ Comercio",
+      "module": "Agentic Commerce",
+      "status": "Producción",
+      "release": "v5.8.0",
+      "linear_id": "JUZ-110",
+      "owner": "Producto & Tech",
+      "summary": "Simulador en vivo en /agentic/sandbox embebible por iframe en kuota.pro: flujo completo de compra Yape/Plin o 360 Pay, código de 3 dígitos, boleta SUNAT, descuento de stock y calculadora de ahorro POS.",
+      "url": "https://kuota-studio.vercel.app/agentic/sandbox"
+    },
+    {
+      "id": "FT-004",
+      "title": "Modo Simplificado en Kuota Studio (UX progresiva)",
+      "module": "Kuota Studio",
+      "status": "Producción",
+      "release": "v5.8.0",
+      "linear_id": "JUZ-110",
+      "owner": "Producto & Tech",
+      "summary": "Por defecto muestra las funciones esenciales de venta y oculta herramientas avanzadas detrás de un toggle persistente, reduciendo fricción en demos y onboarding de mypes.",
+      "url": "https://kuota-studio.vercel.app/studio"
+    },
+    {
+      "id": "FT-005",
+      "title": "Documentación y diagrama oficial de Agentic Commerce (UCP / MCP / AP2)",
+      "module": "Agentic Commerce",
+      "status": "Producción",
+      "release": "v5.8.0",
+      "linear_id": "JUZ-111",
+      "owner": "Producto & Tech",
+      "summary": "Guía técnica dedicada (docs/ARQUITECTURA_AGENTIC_COMMERCE.md) + diagrama 16:9 listo para inversionistas, Google Drive y portal técnico.",
+      "url": "https://auditoria-archify.vercel.app/"
+    },
+    {
+      "id": "FT-006",
+      "title": "Feature Tracker centralizado en CRM y Git JSON",
+      "module": "Growth & CRM",
+      "status": "Producción",
+      "release": "v5.8.0",
+      "linear_id": "JUZ-112",
+      "owner": "Producto & Tech",
+      "summary": "Fuente única de verdad (features-tracker.json) en Git + pestaña Features en kuota-contenido.vercel.app con exportación directa para el Sales CRM comercial.",
+      "url": "https://kuota-contenido.vercel.app/#features"
+    },
+    {
+      "id": "FT-007",
+      "title": "Portal técnico Archify protegido con PIN en servidor",
+      "module": "Seguridad & Infra",
+      "status": "Producción",
+      "release": "v5.8.0",
+      "linear_id": "JUZ-113",
+      "owner": "Producto & Tech",
+      "summary": "Gate server-side en Vercel con PIN de 6 dígitos (ARCHIFY_PIN), cookie HttpOnly HMAC-SHA256 y comparación en tiempo constante, manteniendo favicons y branding públicos.",
+      "url": "https://auditoria-archify.vercel.app/"
+    },
+    {
+      "id": "FT-008",
+      "title": "Validador automático Yape / Plin / Bancos en Android + Audio v3",
+      "module": "App Android",
+      "status": "Producción",
+      "release": "v5.6.0",
+      "linear_id": "JUZ-95",
+      "owner": "Producto & Tech",
+      "summary": "NotificationListenerService nativo en Kotlin que detecta abonos reales (filtra envíos salientes), anuncia con sonido dedicado v3 y widget rediseñado en pantalla de inicio.",
+      "url": "https://github.com/Kuota-inc/kuota-app/releases"
+    },
+    {
+      "id": "FT-009",
+      "title": "Agentes IA de WhatsApp personalizados por comercio (Meta Cloud API + Gemini)",
+      "module": "IA & WhatsApp",
+      "status": "Producción",
+      "release": "v5.6.0",
+      "linear_id": "JUZ-95",
+      "owner": "Producto & Tech",
+      "summary": "Atención 24/7 conectada al catálogo real, precios, stock, horarios y links de pago del comercio, con detección de comprobantes Yape/Plin y handoff a humano.",
+      "url": "https://kuota-studio.vercel.app/studio"
+    },
+    {
+      "id": "FT-010",
+      "title": "App móvil ligera enfocada en terminal de ventas y cobros",
+      "module": "App Android",
+      "status": "Producción",
+      "release": "v5.5.1",
+      "linear_id": "JUZ-10",
+      "owner": "Producto & Tech",
+      "summary": "Terminal rápida optimizada para Android y web (/app): Mostrador voz, KuotaPay, 360 Pay, Boletas SUNAT, Cierre de caja, Fiado, Red de Comercios y RUC.",
+      "url": "https://kuota-studio.vercel.app/app"
+    },
+    {
+      "id": "FT-011",
+      "title": "Infraestructura Vercel Fluid Compute + PostgreSQL Dual-Pool",
+      "module": "Seguridad & Infra",
+      "status": "Producción",
+      "release": "v5.23.0",
+      "linear_id": "JUZ-65",
+      "owner": "Producto & Tech",
+      "summary": "Backend Express 5 + TypeScript en Vercel con 345 endpoints, 64 migraciones SQL, 22 suites de pruebas automáticas, ledger contable WORM, pool de pagos aislado y 5 proyectos Vercel.",
+      "url": "https://kuota-studio.vercel.app/api/v1/health/deep"
+    },
+    {
+      "id": "FT-012",
+      "title": "Protocolo Agentic Commerce: UCP (/.well-known/ucp) + MCP por comercio",
+      "module": "Agentic Commerce",
+      "status": "Producción",
+      "release": "v5.4.0",
+      "linear_id": "JUZ-111",
+      "owner": "Producto & Tech",
+      "summary": "Cada comercio publicado en Kuota Studio expone storefront público (/t/:slug), manifiesto UCP y servidor MCP (/mcp) para que ChatGPT, Gemini y Claude coticen y generen checkout.",
+      "url": "https://kuota-studio.vercel.app/agentic"
+    },
+    {
+      "id": "FT-013",
+      "title": "Riel de cobros 360 Pay (1 % + IGV, mín. S/ 4.50 + IGV, abono 48 h)",
+      "module": "KuotaPay",
+      "status": "Producción",
+      "release": "v5.4.0",
+      "linear_id": "JUZ-47",
+      "owner": "Producto & Tech",
+      "summary": "Generación de links, QR dinámicos y códigos de pago con webhooks HMAC anti-replay, reconciliación contra CCI y ahorro de hasta 75 % frente a POS tradicionales.",
+      "url": "https://kuota-studio.vercel.app/agentic/sandbox"
+    },
+    {
+      "id": "FT-014",
+      "title": "Facturación electrónica SUNAT multi-tenant (OSE propio o Kuota)",
+      "module": "Kuota Studio",
+      "status": "Producción",
+      "release": "v5.22.0",
+      "linear_id": "JUZ-96",
+      "owner": "Producto & Tech",
+      "summary": "Emisión y registro de boletas/comprobantes vinculados a ventas validadas de Yape/Plin y 360 Pay, con credenciales OSE/SUNAT configurables por comercio (Nubefact, Facturalo, OSE propio).",
+      "url": "https://kuota-studio.vercel.app/studio"
+    },
+    {
+      "id": "FT-015",
+      "title": "Seguridad bancaria: PIN scrypt, sesión mono-dispositivo y Keystore",
+      "module": "Seguridad & Infra",
+      "status": "Producción",
+      "release": "v5.4.0",
+      "linear_id": "JUZ-94",
+      "owner": "Producto & Tech",
+      "summary": "PIN 6 dígitos (scrypt + pepper), biometría Android Keystore, refresh token rotativo, bloqueo tras 5 intentos, SSL pinning y bitácora WORM con hash chaining.",
+      "url": "https://auditoria-archify.vercel.app/"
+    },
+    {
+      "id": "FT-016",
+      "title": "Activación de credenciales productivas 360 Pay (salida de sandbox)",
+      "module": "KuotaPay",
+      "status": "En progreso",
+      "release": "v5.24.0",
+      "linear_id": "JUZ-47",
+      "owner": "Comercial & Tech",
+      "summary": "Paso a dinero real tras firma final y validación de cuentas recaudadoras con 360 Pay (conmutando KUOTA_SANDBOX=0).",
+      "url": "https://linear.app/juzaki/issue/JUZ-47"
+    },
+    {
+      "id": "FT-017",
+      "title": "Línea de crédito B2B aKuotas! (pre-lanzamiento sujeto a registro SBS/UIF)",
+      "module": "aKuotas! BNPL",
+      "status": "Planificado",
+      "release": "v6.0.0",
+      "linear_id": "JUZ-106",
+      "owner": "Producto & Tech",
+      "summary": "Compra de mercadería al crédito en cuotas entre emprendedores y proveedores mayoristas con confirmación en vivo y hoja resumen TEA/TCEA. Activación condicionada a autorización regulatoria.",
+      "url": "https://linear.app/juzaki/issue/JUZ-106"
+    },
+    {
+      "id": "FT-018",
+      "title": "GTM Ferreterías Las Malvinas: 15 fichas SDR y materiales comerciales",
+      "module": "Growth & CRM",
+      "status": "En progreso",
+      "release": "GTM Q4",
+      "linear_id": "JUZ-101",
+      "owner": "Comercial & GTM",
+      "summary": "Validación comercial en campo sobre lote 1 de 51 leads mayoristas usando guion Sandler alineado al pricing Gratis/Básico/Pro y promo Early Adopter.",
+      "url": "https://linear.app/juzaki/issue/JUZ-101"
+    },
+    {
+      "id": "FT-019",
+      "title": "Agentic Commerce Fase 1 ON · Comprador 360 Pay, límites obligatorios y Red de Comercios",
+      "module": "Agentic Commerce",
+      "status": "Producción",
+      "release": "v5.9.0",
+      "linear_id": "JUZ-111",
+      "owner": "Producto & Tech",
+      "summary": "Entrada dual limpia (Quiero comprar vs Soy comercio), bloqueo duro hasta configurar límites de gasto, idempotencia de 5 min y tope de 3 órdenes abiertas en MCP comprador, Red de Comercios y pagos 100 % vía 360 Pay.",
+      "url": "https://kuota-studio.vercel.app/agentic"
+    },
+    {
+      "id": "FT-020",
+      "title": "KYC Oficial Decolecta RENIEC/SUNAT + Didit Liveness + Play Integrity + Sentry",
+      "module": "Seguridad & Infra",
+      "status": "Producción",
+      "release": "v5.12.0",
+      "linear_id": "JUZ-114",
+      "owner": "Producto & Tech",
+      "summary": "Verificación en vivo de DNI/RUC con caché DB 30 días (Decolecta), prueba de vida Didit + App Links, Google Play Integrity y monitoreo de errores Sentry con redacción PII.",
+      "url": "https://kuota-studio.vercel.app/api/v1/onboarding/kyc-capabilities"
+    },
+    {
+      "id": "FT-021",
+      "title": "Kuota Lens IA Dual-HD: escáner visual de productos directo al catálogo",
+      "module": "IA & WhatsApp",
+      "status": "Producción",
+      "release": "v5.16.0",
+      "linear_id": "JUZ-115",
+      "owner": "Producto & Tech",
+      "summary": "Reconocimiento óptico multimodal con Gemini Vision + enriquecimiento de catálogo, SKU/GTIN automático, confirmación en un toque y sincronización inmediata con Tienda Agentic.",
+      "url": "https://kuota-studio.vercel.app/app"
+    },
+    {
+      "id": "FT-022",
+      "title": "Sistema de Diseño Unificado DESIGN.md + QA Mobile Agent Testers",
+      "module": "App Android",
+      "status": "Producción",
+      "release": "v5.21.1",
+      "linear_id": "JUZ-116",
+      "owner": "Producto & Tech",
+      "summary": "Identidad oficial Lavender/White/Persian Blue/Prussian Blue con Plus Jakarta Sans + Inter (build 49), targets táctiles >=44px, flujo de compra simplificado y batería multi-dispositivo verificada.",
+      "url": "https://kuota.pro/"
+    },
+    {
+      "id": "FT-023",
+      "title": "Hardening integral de Ciberseguridad en 7 superficies (Pentest 0 críticos)",
+      "module": "Seguridad & Infra",
+      "status": "Producción",
+      "release": "v5.22.0",
+      "linear_id": "JUZ-117",
+      "owner": "Producto & Tech",
+      "summary": "Auditoría y remediación de pentesting en App, Studio, Office, Growth, CX, Archify y CI/CD: CSP estricta, HMAC timing-safe, anti-SSRF, anti-replay, redacción de secretos y cabeceras OWASP.",
+      "url": "https://auditoria-archify.vercel.app/"
+    },
+    {
+      "id": "FT-024",
+      "title": "Arquitectura 10K Concurrencia & Go-Live 5,000 Comercios",
+      "module": "Seguridad & Infra",
+      "status": "Producción",
+      "release": "v5.23.0",
+      "linear_id": "JUZ-118",
+      "owner": "Producto & Tech",
+      "summary": "Upstash Redis distribuido (rate-limit + pub/sub + session cache), Neon PgBouncer + pool aislado kuota_payments_app, Firebase FCM push, Edge CDN SWR + ETag 304, Group-Commit Audit y SSE con fallback inteligente.",
+      "url": "https://kuota-studio.vercel.app/api/v1/health/deep"
+    },
+    {
+      "id": "FT-025",
+      "title": "Cumplimiento Perú Ley 29733 (ANPD RNPDP) y Libro de Reclamaciones INDECOPI",
+      "module": "Seguridad & Infra",
+      "status": "Producción",
+      "release": "v5.23.0",
+      "linear_id": "JUZ-119",
+      "owner": "Legal & Tech",
+      "summary": "Consentimientos versionados 2026.3, Libro de Reclamaciones Virtual con folio correlativo y correo automático (Resend), flujo de eliminación de cuenta y expedientes listos para ANPD e INDECOPI.",
+      "url": "https://kuota.pro/libro-de-reclamaciones"
+    }
+  ]
+}

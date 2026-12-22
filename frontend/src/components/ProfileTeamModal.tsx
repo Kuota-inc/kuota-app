@@ -13,6 +13,7 @@ interface ProfileTeamModalProps {
   teamData: TeamDataState | null;
   onTeamUpdated: (next: TeamDataState) => void;
   onOpenProducts?: () => void;
+  onOpenCounter?: () => void;
   onClose: () => void;
   showToast: (msg: string, type?: 'success' | 'error' | 'info') => void;
 }
@@ -24,6 +25,7 @@ export const ProfileTeamModal: React.FC<ProfileTeamModalProps> = ({
   teamData,
   onTeamUpdated,
   onOpenProducts,
+  onOpenCounter,
   onClose,
   showToast
 }) => {
@@ -34,6 +36,10 @@ export const ProfileTeamModal: React.FC<ProfileTeamModalProps> = ({
 
   const openCounterLive = () => {
     onClose();
+    if (onOpenCounter) {
+      onOpenCounter();
+      return;
+    }
     window.setTimeout(() => window.dispatchEvent(new CustomEvent('kuota:open-counter')), 80);
   };
 
@@ -65,7 +71,7 @@ export const ProfileTeamModal: React.FC<ProfileTeamModalProps> = ({
 
       {!teamData?.can_invite ? (
         <div className="p-3.5 rounded-2xl bg-amber-50 border border-amber-200 text-xs text-amber-900 space-y-2">
-          <p className="font-bold">Multiusuario completo en Plan Pro (S/ 120 + IGV/mes)</p>
+          <p className="font-bold">Multiusuario completo en Plan Pro (S/ 129 + IGV/mes)</p>
           <p>Con el Plan Pro puedes invitar hasta 5 usuarios (Administrador, Cajero o Consulta) y usar cobranza masiva CSV.</p>
           {onOpenProducts && (
             <button

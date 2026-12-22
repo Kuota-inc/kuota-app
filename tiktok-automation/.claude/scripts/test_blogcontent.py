@@ -55,7 +55,7 @@ assert len(writes) == 3
 
 # the CRM's team diagram is hand-written: every agent and skill of the repo must be in it
 repo = Path(__file__).resolve().parents[2]
-page = (repo / "Kuota Crm" / "dashboard" / "api" / "index.js").read_text(encoding="utf-8")
+page = (repo / "dashboard" / "api" / "index.js").read_text(encoding="utf-8")
 names = [f.stem for f in (repo / ".claude" / "agents").glob("*.md")] + [f.parent.name for f in (repo / ".claude" / "skills").glob("*/SKILL.md")]
 assert not [n for n in names if f'"{n}"' not in page], [n for n in names if f'"{n}"' not in page]
 

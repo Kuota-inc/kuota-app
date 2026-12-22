@@ -24,13 +24,13 @@ Todos los componentes, flujos, secuencias, ciclos de vida y políticas han sido 
 
 ## 2. Síntesis de la Arquitectura del Sistema
 
-Kuota está estructurado como un monorepo que integra aplicaciones móviles (Flutter/Dart) y web frontend (React/TypeScript) respaldadas por un backend modular desarrollado en **Node.js / Express (TypeScript)** con persistencia en **PostgreSQL / SQLite**:
+Kuota está estructurado como un monorepo que integra la aplicación móvil Android/Web (React + Vite + Capacitor + Kotlin nativo) y portales web respaldados por un backend modular desarrollado en **Node.js / Express 5 (TypeScript)** sobre **Vercel Fluid Compute** con persistencia en **Neon PostgreSQL Dual-Pool + Upstash Redis**:
 
 ```mermaid
 flowchart LR
   subgraph Clientes ["Clientes y Frontends"]
-    A1["App Móvil Flutter"]
-    A2["Portal Web React"]
+    A1["App Móvil React + Capacitor/Kotlin"]
+    A2["Kuota Studio y Portales Web"]
   end
 
   subgraph Backend ["Capa de Backend (Express + TypeScript)"]

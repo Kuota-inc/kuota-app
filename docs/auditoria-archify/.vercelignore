@@ -1,0 +1,8 @@
+*.visual-check.*
+assets/kuota-brand
+auditoria-archify.zip
+portal-auditoria-completa.html
+.env
+.env.*
+.vercel
+node_modules

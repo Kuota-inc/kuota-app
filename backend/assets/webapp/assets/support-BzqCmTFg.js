@@ -1,1 +1,0 @@
-var e=`51987654321`.replace(/\D/g,``);function t(){let t=e;return t.length===11?`+${t.slice(0,2)} ${t.slice(2,5)} ${t.slice(5,8)} ${t.slice(8)}`:`+${t}`}function n(t){return`https://wa.me/${e}?text=${encodeURIComponent(t)}`}export{n,t};

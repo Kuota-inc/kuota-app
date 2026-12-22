@@ -73,7 +73,7 @@
       '<button class="btn btn-outline auth-relink" type="button" id="authRelinkBtn" hidden>Vincular este navegador de nuevo</button>' +
       '<div class="auth-links">' +
       '<a href="/agentic">Crear tienda en Kuota</a>' +
-      '<a href="mailto:contacto@kuota.pe?subject=Ayuda%20Kuota%20Studio">¿Olvidaste tu PIN o necesitas ayuda?</a>' +
+      '<a href="mailto:hola@kuota.pro?subject=Ayuda%20Kuota%20Studio">¿Olvidaste tu PIN o necesitas ayuda?</a>' +
       '</div>' +
       '</form>' +
       '<footer class="auth-foot">' +
@@ -447,12 +447,22 @@
         setHash('product_editor', null);
         render();
         const setVal = (id, v) => { const el = document.getElementById(id); if (el) el.value = v; };
+        const setChk = (id, v) => { const el = document.getElementById(id); if (el) el.checked = Boolean(v); };
         setVal('peTitle', copy.name);
         setVal('pePrice', (copy.price_cents / 100).toFixed(2));
         if (copy.compare_at_price_cents) setVal('peComparePrice', (copy.compare_at_price_cents / 100).toFixed(2));
         setVal('peSku', copy.sku || '');
         setVal('peCategory', copy.category || 'General');
         if (copy.stock !== null && copy.stock !== undefined) setVal('peStock', String(copy.stock));
+        if (Array.isArray(copy.variants) && copy.variants.length) {
+          setVal('peVariants', copy.variants.map((v) => v.name + ': ' + (v.options || []).join(', ')).join('\n'));
+        }
+        setVal('peStatus', copy.status || 'PUBLISHED');
+        setChk('peHidden', copy.hidden_from_storefront);
+        setChk('peAgentExcluded', copy.agent_excluded);
+        const isKg = copy.weight_unit === 'kg';
+        setVal('peWeightUnit', isKg ? 'kg' : 'g');
+        if (copy.weight_grams) setVal('peWeight', String(isKg ? Number(copy.weight_grams) / 1000 : Number(copy.weight_grams)));
         const rt = document.getElementById('peRichEditor');
         if (rt) rt.innerHTML = sanitizeRichClient(copy.rich_description_html || esc(copy.description || ''));
         state.dirty = true;
@@ -1073,7 +1083,7 @@
       }
     });
     document.getElementById('btnPresetKuota')?.addEventListener('click', () => {
-      const map = { thColor: '#00248b', thAccent: '#10b981', thBg: '#f9f9ff' };
+      const map = { thColor: '#1A3BB0', thAccent: '#0B2545', thBg: '#E6EDFD' };
       Object.keys(map).forEach((k) => {
         const inp = document.getElementById(k);
         const lbl = document.getElementById(k + 'Val');
@@ -1379,6 +1389,43 @@
         await api('/store/me/publish', { method: 'POST' });
         showToast('Tienda publicada en vivo');
         await loadStudioData();
+      } catch (ex) {
+        showToast(ex.message);
+      }
+    });
+    document.getElementById('btnSaveBilling')?.addEventListener('click', async () => {
+      const btn = document.getElementById('btnSaveBilling');
+      if (btn) btn.disabled = true;
+      try {
+        const body = {
+          billing_series: (document.getElementById('stBilSeries')?.value || 'B001').trim().toUpperCase(),
+          billing_email: (document.getElementById('stBilEmail')?.value || '').trim(),
+          billing_enabled: Boolean(document.getElementById('stBilEnabled')?.checked)
+        };
+        const oseUrl = (document.getElementById('stOseUrl')?.value || '').trim();
+        const oseToken = (document.getElementById('stOseToken')?.value || '').trim();
+        const oseProv = (document.getElementById('stOseProvider')?.value || 'NUBEFACT').trim();
+        if (oseUrl || oseToken) {
+          body.ose_provider = oseProv;
+          body.ose_api_url = oseUrl;
+          if (oseToken) body.ose_api_token = oseToken;
+        }
+        state.billingData = await api('/merchants/me/billing', { method: 'PUT', body: JSON.stringify(body) });
+        state.dirty = false;
+        showToast('Configuración SUNAT / OSE guardada');
+        render();
+      } catch (ex) {
+        showToast(ex.message);
+        if (btn) btn.disabled = false;
+      }
+    });
+    document.getElementById('btnClearOse')?.addEventListener('click', async () => {
+      const ok = await confirmModal('Desconectar OSE propio', '¿Quitar tu URL y token OSE propio? Seguirás usando el emisor configurado por defecto en Kuota.', 'Desconectar', true);
+      if (!ok) return;
+      try {
+        state.billingData = await api('/merchants/me/billing', { method: 'PUT', body: JSON.stringify({ clear_ose: true }) });
+        showToast('OSE propio desconectado');
+        render();
       } catch (ex) {
         showToast(ex.message);
       }

@@ -167,7 +167,7 @@ Este inventario documenta los endpoints críticos del backend de Kuota, detallan
 - **Ubicación en Código:** `backend/src/routes/internal.routes.ts:L210-L260` y `backend/src/security/reconciliation.ts:L45-L125` (Commit: `d7bac8b329d817bd6cc39f4fae0e751bda319c5d`)
 
 ### EP-PUB-01: `GET /api/v1/health`
-- **Actor / Rol:** Público / Monitor de Infraestructura (Railway)
+- **Actor / Rol:** Público / Monitor de Infraestructura (Vercel Fluid Compute)
 - **Autenticación:** Pública (exenta del gate de versión mínima de APK)
 - **Validación de Entrada:** Ninguna.
 - **Efectos Secundarios:**

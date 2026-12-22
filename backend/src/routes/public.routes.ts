@@ -11,13 +11,24 @@ import { requestOrigin } from './store.routes.js';
 
 export const publicRouter = Router();
 
-publicRouter.get('/stats', (req, res) => {
-  res.json({
-    active_businesses: 18500,
-    verified_providers: 2400,
-    average_approval_minutes: 5,
-    timestamp: new Date().toISOString()
-  });
+publicRouter.get('/stats', async (_req, res) => {
+  try {
+    const biz = (await db.prepare('SELECT COUNT(*)::int AS cnt FROM merchant_profiles').get()) as { cnt?: number } | undefined;
+    const prov = (await db.prepare('SELECT COUNT(*)::int AS cnt FROM merchant_stores WHERE active = TRUE').get()) as { cnt?: number } | undefined;
+    res.json({
+      active_businesses: Number(biz?.cnt ?? 0),
+      verified_providers: Number(prov?.cnt ?? 0),
+      average_approval_minutes: 5,
+      timestamp: new Date().toISOString()
+    });
+  } catch {
+    res.json({
+      active_businesses: 0,
+      verified_providers: 0,
+      average_approval_minutes: 5,
+      timestamp: new Date().toISOString()
+    });
+  }
 });
 
 publicRouter.get('/legal/documents', (req, res) => {
@@ -248,7 +259,7 @@ publicRouter.get('/product-media/:token', rateLimit({ name: 'public-product-medi
 // APK-066 · FAQ remota editable sin republicar APK (sin copy de crédito activo)
 publicRouter.get('/faq', (_req, res) => {
   res.json({
-    version: '2026.2',
+    version: '2026.3',
     items: [
       {
         id: 'faq_validator_privacy',
@@ -283,7 +294,7 @@ publicRouter.get('/faq', (_req, res) => {
         category: 'Productos',
         question: '¿Cómo funcionan BNPL diario 0% y Crédito por niveles?',
         answer:
-          'Ya están activos desde Inicio y Mis productos: con BNPL diario repones mercadería al 0% (1 a 7 días de gracia según pagos puntuales) y con Crédito por niveles accedes a líneas rotativas en cuotas quincenales con proveedores de la red Kuota.'
+          'Desde Inicio y Mis productos puedes simular tu avance y registrar interés en el piloto cerrado de BNPL diario 0% y Crédito por niveles (sujetos a evaluación y normativa aplicable en Perú).'
       }
     ]
   });

@@ -64,7 +64,7 @@ function escapeHtml(s: string): string {
 
 agenticLandingRouter.get('/', (req, res) => {
   const origin = requestOrigin(req);
-  const mcpUrl = `${origin}/api/v1/mcp`;
+  const mcpUrl = `${origin}/mcp`;
   const ucpUrl = `${origin}/.well-known/ucp`;
   const safeOrigin = escapeHtml(origin);
   const safeMcpUrl = escapeHtml(mcpUrl);
@@ -285,6 +285,14 @@ agenticLandingRouter.get('/', (req, res) => {
     @media (max-width: 960px) {
       .nav-links { display: none; }
       .demo-grid, .steps-4, .adapters-grid { grid-template-columns: 1fr; }
+    }
+    @media (max-width: 640px) {
+      .nav-outer { padding: 0 10px; }
+      .nav { padding: 8px 12px; gap: 8px; flex-wrap: wrap; border-radius: 22px; }
+      .brand-tag { display: none; }
+      .brand-logo { height: 24px; }
+      .nav-cta { gap: 6px; margin-left: auto; }
+      .nav-cta .btn-sm { padding: 7px 11px; font-size: 11.5px; }
     }
     @media (prefers-reduced-motion: reduce) {
       *, *::before, *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; }
@@ -904,7 +912,7 @@ agenticLandingRouter.get('/sandbox', (req, res) => {
         </div>
         <div class="prod-list" id="prodList"></div>
         <div class="pay-row">
-          <button type="button" class="pay-opt on" data-pay="YAPE"><strong>Yape / Plin</strong><span>Validación automática Kotlin</span></button>
+          <button type="button" class="pay-opt on" data-pay="YAPE"><strong>Yape / Plin</strong><span>Validación automática en tiempo real</span></button>
           <button type="button" class="pay-opt" data-pay="PAY360"><strong>Tarjeta / 360 Pay</strong><span>1 % + IGV · Sin custodia</span></button>
         </div>
         <button type="button" class="cta" id="btnSimPay">Simular compra real →</button>
@@ -916,7 +924,7 @@ agenticLandingRouter.get('/sandbox', (req, res) => {
         <div class="panel-head">
           <div>
             <div class="panel-tag">2 · Vista del Comercio (App + Studio)</div>
-            <strong style="font-size:15px">Panel en Tiempo Real (SSE)</strong>
+            <strong style="font-size:15px">Panel en Tiempo Real</strong>
           </div>
           <span class="badge" id="liveState">En vivo · 0 ventas</span>
         </div>
@@ -929,7 +937,7 @@ agenticLandingRouter.get('/sandbox', (req, res) => {
           </div>
         </div>
         <div class="feed" id="merchantFeed">
-          <div class="ev"><span>Esperando el primer cobro simulado del cliente…</span><small style="color:var(--muted)">SSE listo</small></div>
+          <div class="ev"><span>Esperando el primer cobro simulado del cliente…</span><small style="color:var(--muted)">En vivo listo</small></div>
         </div>
       </section>
     </div>
@@ -955,7 +963,7 @@ agenticLandingRouter.get('/sandbox', (req, res) => {
         </article>
         <article class="plan feat">
           <h3>Basic</h3>
-          <div class="price num"><s>S/ 80</s> S/ 0 <small style="font-size:12px;color:var(--ok-ink)">dic. Early Adopter</small></div>
+          <div class="price num"><s>S/ 79</s> S/ 0 <small style="font-size:12px;color:var(--ok-ink)">dic. Early Adopter</small></div>
           <p>Pequeños negocios que aceptan tarjetas con frecuencia mediana.</p>
           <ul>
             <li>1 usuario · Hasta S/ 5,000 por transacción</li>
@@ -965,7 +973,7 @@ agenticLandingRouter.get('/sandbox', (req, res) => {
         </article>
         <article class="plan">
           <h3>Pro</h3>
-          <div class="price num"><s>S/ 120</s> S/ 0 <small style="font-size:12px;color:var(--ok-ink)">dic. Early Adopter</small></div>
+          <div class="price num"><s>S/ 129</s> S/ 0 <small style="font-size:12px;color:var(--ok-ink)">dic. Early Adopter</small></div>
           <p>Negocios con montos altos, cobros frecuentes o varias sedes.</p>
           <ul>
             <li>Sin límite de monto por transacción (&gt; S/ 5,000)</li>
@@ -1037,7 +1045,10 @@ agenticLandingRouter.get('/sandbox', (req, res) => {
     document.getElementById('btnSimPay').addEventListener('click', () => {
       const cfg = CATALOG[rubro];
       const selected = cfg.items.filter(i => cart.has(i.id));
-      if (!selected.length) return;
+      if (!selected.length) {
+        document.getElementById('clientLog').innerHTML = '<strong>Selecciona al menos un producto</strong> arriba para simular el cobro.';
+        return;
+      }
       const amount = selected.reduce((a, b) => a + b.price, 0);
       const code = String(Math.floor(100 + Math.random() * 899));
       const fee = payMethod === 'PAY360' ? Math.max(amount * 0.01, 4.5) * 1.18 : 0;
@@ -1056,7 +1067,7 @@ agenticLandingRouter.get('/sandbox', (req, res) => {
       if (salesCount === 1) feed.innerHTML = '';
       const row = document.createElement('div');
       row.className = 'ev ok';
-      row.innerHTML = '<div><strong>' + (payMethod === 'YAPE' ? 'Yape/Plin validado (Kotlin)' : '360 Pay liquidación 48h') + ' · ' + fmt(amount) + '</strong><br/>' +
+      row.innerHTML = '<div><strong>' + (payMethod === 'YAPE' ? 'Yape/Plin validado al instante' : '360 Pay · liquidación 48h') + ' · ' + fmt(amount) + '</strong><br/>' +
         '<small style="color:var(--ok-ink)">' + labels + ' · Boleta ' + boleta + ' emitida · Stock actualizado</small></div>' +
         '<span class="pill-code">COD ' + code + '</span>';
       feed.prepend(row);

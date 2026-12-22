@@ -123,11 +123,17 @@ seoRouter.get('/apple-touch-icon.png', (_req, res) => {
 });
 
 seoRouter.get('/favicon.ico', (_req, res) => {
-  const fullPath = path.join(BRAND_DIR, 'LogoKuota_.png');
-  if (!fs.existsSync(fullPath)) return res.status(404).end();
+  const icoPath = path.join(BRAND_DIR, 'favicon.ico');
+  if (fs.existsSync(icoPath)) {
+    res.setHeader('Content-Type', 'image/x-icon');
+    res.setHeader('Cache-Control', 'public, max-age=86400');
+    return res.sendFile(icoPath, { dotfiles: 'allow' });
+  }
+  const pngPath = path.join(BRAND_DIR, 'LogoKuota_.png');
+  if (!fs.existsSync(pngPath)) return res.status(404).end();
   res.setHeader('Content-Type', 'image/png');
   res.setHeader('Cache-Control', 'public, max-age=86400');
-  res.sendFile(fullPath, { dotfiles: 'allow' });
+  res.sendFile(pngPath, { dotfiles: 'allow' });
 });
 
 function xmlEscape(v: string): string {

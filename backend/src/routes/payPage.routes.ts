@@ -439,13 +439,14 @@ h1,h2,h3,.brand,.m-name,.amount,.pay,.code .val{font-family:'Plus Jakarta Sans',
 .item-row{display:flex;justify-content:space-between;gap:10px;font-size:13px;padding:5px 0;border-bottom:1px solid rgba(175,197,246,.35)}
 .item-row:last-child{border-bottom:0}
 .item-row b{font-variant-numeric:tabular-nums;white-space:nowrap}
-.qr-grid{display:grid;grid-template-columns:126px 1fr;gap:14px;align-items:center;background:#F6F9FE;border:1.5px solid var(--line);border-radius:22px;padding:14px}
-@media(max-width:380px){.qr-grid{grid-template-columns:1fr;text-align:center}.qr-box{margin:0 auto}}
-.qr-box{width:126px;height:126px;border-radius:16px;background:#FFFEFF;border:1px solid var(--line);padding:8px;display:flex;align-items:center;justify-content:center}
+.code-card{display:flex;flex-direction:column;gap:8px;background:#F6F9FE;border:1.5px solid var(--line);border-radius:22px;padding:16px 18px}
+.code-top{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
+.code-badge{display:inline-flex;align-items:center;gap:6px;font-size:11px;font-weight:700;color:var(--brand);background:var(--bg);border:1px solid var(--line);border-radius:999px;padding:4px 10px}
+.code-row{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
 .code .lbl{font-size:11px;font-weight:700;color:var(--mut);text-transform:uppercase;letter-spacing:.05em}
-.code .val{font-size:20px;font-weight:800;color:var(--brand);letter-spacing:.03em;margin-top:4px;word-break:break-all}
-.code .exp{font-size:11.5px;color:var(--mut);margin-top:4px}
-.copy{margin-top:9px;border:1.5px solid var(--brand);background:#FFFEFF;color:var(--brand);border-radius:999px;padding:7px 14px;font:inherit;font-size:12.5px;font-weight:700;cursor:pointer;transition:.15s}
+.code .val{font-size:24px;font-weight:800;color:var(--brand);letter-spacing:.04em;font-variant-numeric:tabular-nums;word-break:break-all}
+.code .exp{font-size:11.5px;color:var(--mut)}
+.copy{border:1.5px solid var(--brand);background:#FFFEFF;color:var(--brand);border-radius:999px;padding:9px 16px;font:inherit;font-size:12.5px;font-weight:700;cursor:pointer;transition:.15s;min-height:40px}
 .copy.done{background:var(--brand);color:#FFFEFF}
 .sec-label{font-size:12.5px;font-weight:700;color:var(--ink);margin:16px 0 8px}
 .methods{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
@@ -511,32 +512,6 @@ function lima(iso){if(!iso)return "";return new Date(iso).toLocaleString("es-PE"
 function initials(n){var p=String(n||"K").trim().split(" ");return ((p[0]||"K").charAt(0)+(p[1]?p[1].charAt(0):"")).toUpperCase()}
 function setCard(h){document.getElementById("card").innerHTML=h}
 
-function renderPseudoQrSvg(seedText){
-  var s=String(seedText||"360PAY");
-  var h=2166136261;
-  for(var i=0;i<s.length;i++){h^=s.charCodeAt(i);h=Math.imul(h,16777619)}
-  var n=21,cell=5,pad=3,size=n*cell+pad*2;
-  var rects='<rect width="'+size+'" height="'+size+'" rx="8" fill="#FFFEFF"/>';
-  function finder(ox,oy){
-    rects+='<rect x="'+(pad+ox*cell)+'" y="'+(pad+oy*cell)+'" width="'+(7*cell)+'" height="'+(7*cell)+'" rx="4" fill="#0B2545"/>';
-    rects+='<rect x="'+(pad+(ox+1)*cell)+'" y="'+(pad+(oy+1)*cell)+'" width="'+(5*cell)+'" height="'+(5*cell)+'" rx="2.5" fill="#FFFEFF"/>';
-    rects+='<rect x="'+(pad+(ox+2)*cell)+'" y="'+(pad+(oy+2)*cell)+'" width="'+(3*cell)+'" height="'+(3*cell)+'" rx="1.5" fill="#1A3BB0"/>';
-  }
-  finder(0,0);finder(n-7,0);finder(0,n-7);
-  for(var y=0;y<n;y++){
-    for(var x=0;x<n;x++){
-      var inFinder=(x<8&&y<8)||(x>=n-8&&y<8)||(x<8&&y>=n-8);
-      if(inFinder)continue;
-      h^=(x*37+y*91+s.charCodeAt((x+y)%s.length));
-      h=Math.imul(h,16777619);
-      if((h>>>0)%100<46){
-        rects+='<rect x="'+(pad+x*cell)+'" y="'+(pad+y*cell)+'" width="'+cell+'" height="'+cell+'" rx="1.1" fill="#0B2545"/>';
-      }
-    }
-  }
-  return '<svg viewBox="0 0 '+size+' '+size+'" width="108" height="108" aria-label="QR 360 Pay">'+rects+'</svg>';
-}
-
 function stopPoll(){if(poll){clearInterval(poll);poll=null}}
 
 function showPaid(d){
@@ -590,10 +565,9 @@ function renderOrder(d){
     '</div>'+
     '<div class="body">'+
     '<div class="items"><div class="items-hd">Resumen de tu pedido</div>'+itemsHtml+'</div>'+
-    '<div class="qr-grid"><div class="qr-box">'+renderPseudoQrSvg(pay.qr_payload||pcode)+'</div>'+
-    '<div class="code"><div class="lbl">Código 360 Pay</div><div class="val" id="pcode">'+esc(pcode)+'</div>'+
-    (pay.expires_at?'<div class="exp">Vence: '+esc(lima(pay.expires_at))+'</div>':"")+
-    '<button type="button" class="copy" id="copy-btn">Copiar código</button></div></div>'+
+    '<div class="code-card code"><div class="code-top"><span class="lbl">Código de pago 360 Pay</span><span class="code-badge">Pago de servicios · 360pay</span></div>'+
+    '<div class="code-row"><div class="val" id="pcode">'+esc(pcode)+'</div><button type="button" class="copy" id="copy-btn">Copiar código</button></div>'+
+    (pay.expires_at?'<div class="exp">Vence: '+esc(lima(pay.expires_at))+'</div>':"")+'</div>'+
     (SANDBOX
       ? '<div class="sec-label">Confirmar pago ahora (Yape · Plin · Banco)</div>'+
         '<div class="methods" id="methods">'+
@@ -601,12 +575,12 @@ function renderOrder(d){
         '<button type="button" class="method" data-m="PLIN">Plin</button>'+
         '<button type="button" class="method" data-m="BANK">Banco / Tarjeta</button></div>'+
         '<div class="err" id="err"></div>'+
-        '<button type="button" class="pay" id="pay-btn"><span>💳 Pagar S/ '+money(d.total_cents)+' con 360 Pay</span></button>'
+        '<button type="button" class="pay" id="pay-btn"><span>Pagar S/ '+money(d.total_cents)+' con 360 Pay</span></button>'
       : '<div class="err" id="err"></div>')+
     '<ol class="steps">'+
     '<li><span>Abre <b>Yape</b> (<i>Yapear Servicios</i>), <b>Plin</b> o tu banca móvil (BCP, BBVA, Interbank, Scotiabank).</span></li>'+
     '<li><span>Elige <b>Pago de servicios → 360pay</b> e ingresa el código <b>'+esc(pcode)+'</b>.</span></li>'+
-    '<li><span>Apenas confirmes en tu banco, esta pantalla mostrará tu <b>boleta electrónica SUNAT</b> y código de entrega automáticamente.</span></li>'+
+    '<li><span>Apenas confirmes en tu banco, esta pantalla actualizará tu pago y mostrará tu <b>boleta electrónica SUNAT</b> automáticamente (tu código de entrega llega en la app Kuota y WhatsApp).</span></li>'+
     '</ol>'+
     '<div class="live"><i></i>Sincronizando estado del pago en tiempo real…</div>'+
     '</div>';

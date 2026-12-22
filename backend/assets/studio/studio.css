@@ -1075,7 +1075,7 @@ tr:last-child td { border-bottom: 0; }
   transition: width .35s var(--ease-out-expo), border-radius .35s var(--ease-out-expo), border-width .25s;
   box-shadow: 0 12px 30px rgba(0, 36, 139, .08);
 }
-.preview-frame.mobile { width: 390px; border-radius: 30px; border: 8px solid #0b2545; }
+.preview-frame.mobile { width: 390px; max-width: 100%; border-radius: 30px; border: 8px solid #0b2545; }
 .preview-empty { padding: 48px; text-align: center; color: var(--muted); }
 .color-row { display: flex; align-items: center; gap: 8px; }
 .color-row input[type="color"] {

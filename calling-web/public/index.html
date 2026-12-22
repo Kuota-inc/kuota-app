@@ -84,13 +84,20 @@
             <option value="BREAK">Descanso</option>
             <option value="OFFLINE">Desconectado</option>
           </select>
-          <button type="button" class="icon-btn" id="btn-theme" title="Tema claro / oscuro">
+          <button type="button" class="icon-btn" id="btn-theme" title="Tema claro / oscuro" aria-label="Cambiar tema claro u oscuro">
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
           </button>
-          <button type="button" class="icon-btn" id="btn-open-settings" title="Conexión">
+          <button type="button" class="icon-btn" id="btn-open-settings" title="Acceso de operador y conexión" aria-label="Configurar acceso y conexión">
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1"><circle cx="12" cy="12" r="3"/><path d="M12 1v4M12 19v4M4.22 4.22l2.83 2.83M16.95 16.95l2.83 2.83M1 12h4M19 12h4M4.22 19.78l2.83-2.83M16.95 7.05l2.83-2.83"/></svg>
           </button>
         </div>
+        <nav class="cx-eco-links" aria-label="Ecosistema Kuota">
+          <a href="https://kuota-studio.vercel.app/studio" target="_blank" rel="noopener noreferrer">Studio</a>
+          <a href="https://kuota-contenido.vercel.app/" target="_blank" rel="noopener noreferrer">Contenido</a>
+          <a href="https://kuota-growth-office.vercel.app/" target="_blank" rel="noopener noreferrer">Office</a>
+          <a href="https://auditoria-archify.vercel.app/" target="_blank" rel="noopener noreferrer">Archify</a>
+          <a href="https://kuota.pro/" target="_blank" rel="noopener noreferrer">kuota.pro</a>
+        </nav>
       </div>
     </aside>
 
@@ -149,7 +156,7 @@
                 <span class="focus-dot"></span>
                 <span id="focus-mode-label">Modo enfoque</span>
               </button>
-              <button type="button" class="btn btn-ghost btn-sm" id="btn-seed-demo">+5 Demo</button>
+              <button type="button" class="btn btn-ghost btn-sm" id="btn-seed-demo">Sincronizar KYC</button>
             </div>
           </div>
 
@@ -160,7 +167,7 @@
                 <h3 class="card-title" style="margin:0">Cola prioritaria</h3>
                 <span class="muted tnum" id="desk-queue-count">0</span>
               </div>
-              <input id="desk-queue-search" placeholder="Filtrar nombre, RUC o teléfono..." style="padding:7px 10px;margin-bottom:8px;font-size:12.5px" />
+              <input id="desk-queue-search" aria-label="Filtrar cola prioritaria por nombre, RUC o teléfono" placeholder="Filtrar nombre, RUC o teléfono..." style="padding:7px 10px;margin-bottom:8px;font-size:12.5px" />
               <div id="desk-queue-list" class="queue-list"></div>
             </div>
 
@@ -733,19 +740,19 @@
   </div>
 
   <!-- Buscador rápido Ctrl+K -->
-  <div id="cmd-modal" class="modal-backdrop hidden">
+  <div id="cmd-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="cmd-modal-title">
     <div class="modal-card">
       <div class="between" style="margin-bottom:8px">
-        <strong style="font-family:'Plus Jakarta Sans',sans-serif">Búsqueda rápida</strong>
+        <strong id="cmd-modal-title" style="font-family:'Plus Jakarta Sans',sans-serif">Búsqueda rápida</strong>
         <button type="button" class="btn btn-ghost btn-sm" id="btn-close-cmd">Esc</button>
       </div>
-      <input id="cmd-input" placeholder="Buscar lead, RUC, teléfono o acción..." autocomplete="off" />
+      <input id="cmd-input" aria-label="Buscar lead, RUC, teléfono o acción" placeholder="Buscar lead, RUC, teléfono o acción..." autocomplete="off" />
       <div id="cmd-results" class="cmd-results"></div>
     </div>
   </div>
 
   <!-- Modal PIN / Acceso por asesor -->
-  <div id="pin-modal" class="modal-backdrop hidden">
+  <div id="pin-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="pin-modal-title">
     <div class="modal-card">
       <div class="between" style="margin-bottom:10px">
         <strong style="font-family:'Plus Jakarta Sans',sans-serif" id="pin-modal-title">Acceso de asesor</strong>
@@ -754,10 +761,10 @@
       <form id="pin-form">
         <input type="hidden" id="pin-agent-id" />
         <input type="hidden" id="pin-mode" value="verify" />
-        <label id="pin-label">Ingresa el PIN (4 a 6 dígitos)</label>
+        <label id="pin-label" for="pin-input">Ingresa el PIN (4 a 6 dígitos)</label>
         <input id="pin-input" type="password" inputmode="numeric" maxlength="6" placeholder="••••" autocomplete="off" />
         <div id="pin-supervisor-fields" class="hidden" style="margin-top:10px">
-          <label>Rol</label>
+          <label for="pin-role">Rol</label>
           <select id="pin-role"><option value="AGENT">Asesor</option><option value="SUPERVISOR">Supervisor</option><option value="ADMIN">Admin</option></select>
           <div style="margin-top:10px">
             <label class="chk-pill"><input type="checkbox" id="pin-can-export" /> Permitir exportar bases/CSV</label>
@@ -771,21 +778,22 @@
     </div>
   </div>
 
-  <!-- Modal conexión opcional -->
-  <div id="settings-modal" class="modal-backdrop hidden">
+  <!-- Modal Acceso de Operador / Conexión -->
+  <div id="settings-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="settings-modal-title">
     <div class="modal-card">
       <div class="between" style="margin-bottom:10px">
-        <strong style="font-family:'Plus Jakarta Sans',sans-serif">Conexión de backend</strong>
+        <strong id="settings-modal-title" style="font-family:'Plus Jakarta Sans',sans-serif">Acceso de operador · Kuota CX</strong>
         <button type="button" class="btn btn-ghost btn-sm" id="btn-close-settings">Cerrar</button>
       </div>
+      <p class="muted" style="font-size:12.5px;margin:0 0 12px">Ingresa el token administrativo de Kuota CX para autenticar la consola de llamadas.</p>
       <form id="settings-form">
-        <label>URL del backend (vacío = actual)</label>
-        <input id="cfg-api-base" placeholder="https://..." />
-        <label>Token administrativo</label>
-        <input id="cfg-api-token" type="password" placeholder="Opcional" autocomplete="off" />
+        <label for="cfg-api-token">Token administrativo (requerido)</label>
+        <input id="cfg-api-token" type="password" placeholder="Ingresa el token administrativo" autocomplete="off" required />
+        <label for="cfg-api-base" style="margin-top:10px">URL del backend (vacío = actual)</label>
+        <input id="cfg-api-base" placeholder="https://kuota-cx.vercel.app" />
         <div class="between" style="margin-top:14px">
           <button type="button" class="btn btn-ghost btn-sm" id="btn-reset-settings">Restaurar</button>
-          <button type="submit" class="btn btn-primary btn-sm">Guardar</button>
+          <button type="submit" class="btn btn-primary btn-sm">Conectar</button>
         </div>
       </form>
     </div>
