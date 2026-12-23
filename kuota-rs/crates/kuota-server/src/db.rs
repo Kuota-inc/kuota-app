@@ -35,7 +35,8 @@ pub fn discover_migrations(dir: &Path) -> Vec<(String, String)> {
         .collect()
 }
 
-/// Aplica las migraciones pendientes en PostgreSQL y devuelve el total de migraciones registradas.
+/// Aplica las migraciones pendientes en PostgreSQL con esquema 100 % compatible con `backend/src/db/migrate.ts`
+/// (`public.schema_migrations(version, checksum, applied_at)`) y devuelve el total de migraciones registradas.
 pub async fn apply_migrations(pool: &PgPool, dir: &Path) -> Result<usize, String> {
     let discovered = discover_migrations(dir);
     if discovered.is_empty() {
@@ -45,7 +46,8 @@ pub async fn apply_migrations(pool: &PgPool, dir: &Path) -> Result<usize, String
 
     sqlx::query(
         "CREATE TABLE IF NOT EXISTS public.schema_migrations (
-            id TEXT PRIMARY KEY,
+            version TEXT PRIMARY KEY,
+            checksum TEXT NOT NULL,
             applied_at TEXT NOT NULL
         )",
     )
@@ -53,14 +55,14 @@ pub async fn apply_migrations(pool: &PgPool, dir: &Path) -> Result<usize, String
     .await
     .map_err(|e| format!("Error creando tabla schema_migrations: {e}"))?;
 
-    let rows = sqlx::query("SELECT id FROM public.schema_migrations")
+    let rows = sqlx::query("SELECT version FROM public.schema_migrations")
         .fetch_all(pool)
         .await
         .map_err(|e| format!("Error leyendo schema_migrations: {e}"))?;
 
     let mut applied: HashSet<String> = rows
         .into_iter()
-        .filter_map(|r| r.try_get::<String, _>("id").ok())
+        .filter_map(|r| r.try_get::<String, _>("version").ok())
         .collect();
 
     let mut newly_applied = 0usize;
@@ -68,6 +70,7 @@ pub async fn apply_migrations(pool: &PgPool, dir: &Path) -> Result<usize, String
         if applied.contains(filename) {
             continue;
         }
+        let checksum = kuota_crypto::sha256_hex(sql.as_bytes());
         let mut conn = pool
             .acquire()
             .await
@@ -77,9 +80,10 @@ pub async fn apply_migrations(pool: &PgPool, dir: &Path) -> Result<usize, String
             continue;
         }
         let _ = sqlx::query(
-            "INSERT INTO public.schema_migrations (id, applied_at) VALUES ($1, $2) ON CONFLICT (id) DO NOTHING",
+            "INSERT INTO public.schema_migrations (version, checksum, applied_at) VALUES ($1, $2, $3) ON CONFLICT (version) DO NOTHING",
         )
         .bind(filename)
+        .bind(&checksum)
         .bind(Utc::now().to_rfc3339())
         .execute(pool)
         .await;
