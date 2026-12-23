@@ -139,6 +139,25 @@ pub async fn persist_document<T: serde::Serialize>(
     .await;
 }
 
+/// Lee un documento JSONB específico por colección y clave desde PostgreSQL 18.
+pub async fn load_document<T: serde::de::DeserializeOwned>(
+    pool: &PgPool,
+    collection: &str,
+    doc_id: &str,
+) -> Option<T> {
+    let row = sqlx::query(
+        "SELECT payload FROM public.kuota_rust_documents WHERE collection = $1 AND doc_id = $2",
+    )
+    .bind(collection)
+    .bind(doc_id)
+    .fetch_optional(pool)
+    .await
+    .ok()
+    .flatten()?;
+    let val: serde_json::Value = row.try_get("payload").ok()?;
+    serde_json::from_value::<T>(val).ok()
+}
+
 /// Lee todos los documentos persistidos de una colección desde PostgreSQL 18.
 pub async fn load_collection<T: serde::de::DeserializeOwned>(
     pool: &PgPool,

@@ -737,3 +737,159 @@ async fn ecosystem_all_5_surfaces_in_rust_e2e() {
     assert!(body_str.contains("kuota://kyc/callback?session_id=didit_ok_01"));
     assert!(!body_str.contains("<script"));
 }
+
+#[tokio::test]
+async fn frontend_original_v2_v3_full_parity_e2e() {
+    let app = test_app().await;
+
+    // 1. Onboarding completo de frontend/src/ (R1 -> A4 OTP -> R2 -> R3 -> Complete -> PIN)
+    let (st, _, ses) = json_call(&app, Method::POST, "/api/v1/onboarding/sessions", None, Some(json!({ "role": "MERCHANT" }))).await;
+    assert_eq!(st, StatusCode::CREATED);
+    let sid = ses["session_id"].as_str().unwrap().to_string();
+
+    let (st, _, otp) = json_call(&app, Method::POST, "/api/v1/onboarding/otp/send", None, Some(json!({ "phone": "988776655", "purpose": "REGISTER_MERCHANT" }))).await;
+    assert_eq!(st, StatusCode::OK);
+    let (st, _, ver) = json_call(
+        &app,
+        Method::POST,
+        "/api/v1/onboarding/otp/verify",
+        None,
+        Some(json!({ "otp_id": otp["otp_id"], "code": otp["dev_code"] })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(ver["verified"], true);
+
+    let (st, _, _) = json_call(
+        &app,
+        Method::POST,
+        &format!("/api/v1/onboarding/sessions/{sid}/merchant-identity"),
+        None,
+        Some(json!({ "dni": "45123890", "full_name": "Rosa Mendoza", "phone": "988776655" })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+
+    let (st, _, _) = json_call(
+        &app,
+        Method::PUT,
+        &format!("/api/v1/onboarding/sessions/{sid}/merchant-activity"),
+        None,
+        Some(json!({ "category": "FOOD", "seniority_range": "1Y_3Y", "business_name": "Bodega Rosa" })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+
+    let (st, _, comp) = json_call(
+        &app,
+        Method::POST,
+        &format!("/api/v1/onboarding/sessions/{sid}/complete"),
+        None,
+        Some(json!({ "business_name": "Bodega Rosa", "phone": "988776655" })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    assert!(comp["merchant_id"].is_string());
+
+    let (st, _, _) = json_call(
+        &app,
+        Method::POST,
+        &format!("/api/v1/onboarding/sessions/{sid}/security-pin"),
+        None,
+        Some(json!({ "pin": "739184" })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+
+    // 2. Login exacto de LoginScreen.tsx (POST /auth/sessions con +51...)
+    let (st, _, login) = json_call(
+        &app,
+        Method::POST,
+        "/api/v1/auth/sessions",
+        None,
+        Some(json!({ "phone": "+51988776655", "pin": "739184", "device_id": "dev_test_01" })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    let m_tok = login["identity_token"].as_str().unwrap().to_string();
+
+    // 3. Home v2, Mis Productos v2, Ventas Array, POS Overview, Agent Overview, Store Me, Fase 4
+    let (st, _, home) = json_call(&app, Method::GET, "/api/v1/merchants/me/v2/home", Some(&m_tok), None).await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(home["business_name"], "Bodega Rosa");
+
+    let (st, _, prods) = json_call(&app, Method::GET, "/api/v1/merchants/me/v2/products", Some(&m_tok), None).await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(prods["products"].as_array().unwrap().len(), 6);
+
+    let req = Request::builder()
+        .method(Method::GET)
+        .uri("/api/v1/merchants/me/sales")
+        .header("x-merchant-token", &m_tok)
+        .header("x-kuota-client", "android-apk")
+        .body(Body::empty())
+        .unwrap();
+    let res = app.clone().oneshot(req).await.unwrap();
+    assert_eq!(res.status(), StatusCode::OK);
+    let sales_val: Value = serde_json::from_slice(&res.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    assert!(sales_val.is_array());
+
+    for path in [
+        "/api/v1/payment-links/overview",
+        "/api/v1/agent/overview",
+        "/api/v1/agent/whatsapp/status",
+        "/api/v1/store/me",
+        "/api/v1/merchants/me/account-profile",
+        "/api/v1/merchants/me/daily-close",
+        "/api/v1/merchants/me/goals",
+        "/api/v1/merchants/me/receivables",
+        "/api/v1/merchants/me/expenses",
+        "/api/v1/merchants/me/phase4/summary",
+        "/api/v1/credit/line",
+    ] {
+        let (st, _, _) = json_call(&app, Method::GET, path, Some(&m_tok), None).await;
+        assert_eq!(st, StatusCode::OK, "ruta {path} falló");
+    }
+
+    // 4. Comprador v2/v3 ("Quiero comprar")
+    let (st, _, breg) = json_call(
+        &app,
+        Method::POST,
+        "/api/v1/buyer/register",
+        None,
+        Some(json!({
+            "phone": "977665544",
+            "full_name": "Carlos Comprador",
+            "pin": "582914",
+            "whatsapp_authorized": true,
+            "preferences": { "categories": ["Ropa y moda"], "brands_or_tastes": "", "restrictions": "", "frequency": "WEEKLY" },
+            "budget": { "monthly_cents": 50000, "per_order_max_cents": 20000 }
+        })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::CREATED);
+    let b_tok = breg["buyer_token"].as_str().unwrap().to_string();
+
+    let (st, _, bme) = json_call(&app, Method::GET, "/api/v1/buyer/me", Some(&b_tok), None).await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(bme["full_name"], "Carlos Comprador");
+
+    let (st, _, bud) = json_call(&app, Method::GET, "/api/v1/buyer/budget", Some(&b_tok), None).await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(bud["monthly_cents"], 50000);
+
+    let (st, _, net) = json_call(&app, Method::GET, "/api/v1/buyer/network/stores", Some(&b_tok), None).await;
+    assert_eq!(st, StatusCode::OK);
+    assert!(!net["stores"].as_array().unwrap().is_empty());
+
+    let (st, _, chat) = json_call(
+        &app,
+        Method::POST,
+        "/api/v1/buyer/agent/messages",
+        Some(&b_tok),
+        Some(json!({ "body": "Busco polo algodón pima" })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    assert!(!chat["proposals"].as_array().unwrap().is_empty());
+}

@@ -1,26 +1,28 @@
 ﻿<#
 .SYNOPSIS
-  Compila el APK de Kuota 100% impulsado por Rust:
+  Compila el APK y AAB Release firmados de Kuota Android conservando 100 % la interfaz original pulida
+  (`frontend/`, Apple Liquid Glass / DESIGN.md) conectada al backend 100 % Rust y al motor nativo Android JNI:
   1) Compila `kuota-android-jni` (.so nativo ARM64 + ARMv7 + x86_64) vía Android NDK r27c.
-  2) Compila `kuota-web` (Leptos 0.8 WASM) con `kuota-api-base` apuntando al servidor Rust.
-  3) Empaqueta `libkuota_android_jni.so` + WASM en un APK release firmado y verificado en `releases/`.
+  2) Compila la interfaz original pulida `frontend/` (`npm run build:android` -> Vite + `cap sync android`)
+     apuntando al backend 100 % Rust en Railway (`VITE_API_BASE`).
+  3) Empaqueta `libkuota_android_jni.so` + interfaz original `frontend/dist` en APK + AAB Release firmados.
 #>
 param(
-    [string]$ApiBaseUrl = "",
+    [string]$ApiBaseUrl = "https://kuota-app-production.up.railway.app/api/v1",
     [string]$NdkPath = "C:\Users\josem\AppData\Local\Android\Sdk\ndk\27.2.12479018",
-    [string]$OutputApk = "c:\Users\josem\OneDrive\Escritorio\Kuota Android\releases\Kuota-Rust-v5.24.0.apk",
-    [string]$OutputAab = "c:\Users\josem\OneDrive\Escritorio\Kuota Android\releases\Kuota-Rust-v5.24.0.aab",
-    [switch]$SkipWasmBuild,
+    [string]$OutputApk = "c:\Users\josem\OneDrive\Escritorio\Kuota Android\releases\Kuota-v5.24.0.apk",
+    [string]$LegacyMirrorApk = "c:\Users\josem\OneDrive\Escritorio\Kuota Android\releases\Kuota-Rust-v5.24.0.apk",
+    [string]$OutputAab = "c:\Users\josem\OneDrive\Escritorio\Kuota Android\releases\Kuota-v5.24.0.aab",
+    [switch]$SkipFrontendBuild,
     [switch]$SkipAabBuild
 )
 
 $ErrorActionPreference = "Stop"
 $RepoRoot = "c:\Users\josem\OneDrive\Escritorio\Kuota Android"
 $RustDir = Join-Path $RepoRoot "kuota-rs"
-$AndroidDir = Join-Path $RepoRoot "frontend\android"
+$FrontendDir = Join-Path $RepoRoot "frontend"
+$AndroidDir = Join-Path $FrontendDir "android"
 $JniLibsDir = Join-Path $AndroidDir "app\src\main\jniLibs"
-$AssetsPublic = Join-Path $AndroidDir "app\src\main\assets\public"
-$AssetsBackup = Join-Path $env:TEMP ("kuota_assets_public_backup_" + [guid]::NewGuid().ToString("N"))
 
 $ToolchainBin = Join-Path $NdkPath "toolchains\llvm\prebuilt\windows-x86_64\bin"
 if (-not (Test-Path (Join-Path $ToolchainBin "aarch64-linux-android24-clang.cmd"))) {
@@ -54,77 +56,58 @@ try {
         $soSrc = Join-Path $RustDir "target\$($t.Rust)\release\libkuota_android_jni.so"
         Copy-Item $soSrc (Join-Path $abiDir "libkuota_android_jni.so") -Force
     }
-
-    if (-not $SkipWasmBuild) {
-        Write-Host "==> 2. Compilando kuota-web (Leptos 0.8 WASM)..." -ForegroundColor Cyan
-        & (Join-Path $RustDir "build-web.ps1")
-        if ($LASTEXITCODE -ne 0) { throw "Falló compilación WASM de kuota-web" }
-    }
 } finally {
     Pop-Location
 }
 
-Write-Host "==> 3. Empaquetando Leptos WASM + JNI .so y compilando APK Release firmado..." -ForegroundColor Cyan
-$hadBackup = $false
-if (Test-Path $AssetsPublic) {
-    Copy-Item $AssetsPublic $AssetsBackup -Recurse -Force
-    $hadBackup = $true
-}
-
-try {
-    if (Test-Path $AssetsPublic) {
-        Get-ChildItem $AssetsPublic -Force | Remove-Item -Recurse -Force
-    } else {
-        New-Item -ItemType Directory -Force -Path $AssetsPublic | Out-Null
-    }
-    Copy-Item (Join-Path $RustDir "crates\kuota-web\dist\*") $AssetsPublic -Recurse -Force
-
-    if ($ApiBaseUrl) {
-        $indexFile = Join-Path $AssetsPublic "index.html"
-        $html = Get-Content $indexFile -Raw -Encoding UTF8
-        $html = $html -replace '<meta name="kuota-api-base" content="[^"]*"\s*/?>', "<meta name=`"kuota-api-base`" content=`"$ApiBaseUrl`" />"
-        Set-Content -Path $indexFile -Value $html -Encoding UTF8
-    }
-
-    Push-Location $AndroidDir
+if (-not $SkipFrontendBuild) {
+    Write-Host "==> 2. Compilando interfaz original pulida de Kuota (`frontend/`) apuntando a Rust ($ApiBaseUrl)..." -ForegroundColor Cyan
+    Push-Location $FrontendDir
     try {
-        $env:JAVA_HOME = "C:\tools\jdk-21"
-        $env:ANDROID_HOME = "C:\Users\josem\AppData\Local\Android\Sdk"
-        if ($SkipAabBuild) {
-            .\gradlew.bat assembleRelease --no-daemon
-        } else {
-            .\gradlew.bat assembleRelease bundleRelease --no-daemon
-        }
-        if ($LASTEXITCODE -ne 0) { throw "Gradle release build falló" }
+        $env:VITE_API_BASE = $ApiBaseUrl
+        npm run build:android
+        if ($LASTEXITCODE -ne 0) { throw "Falló npm run build:android" }
     } finally {
         Pop-Location
     }
+}
 
-    $builtApk = Join-Path $AndroidDir "app\build\outputs\apk\release\app-release.apk"
-    if (-not (Test-Path $builtApk)) {
-        $builtApk = Join-Path $AndroidDir "app\build\outputs\apk\release\app-release-unsigned.apk"
+Write-Host "==> 3. Empaquetando interfaz original + JNI Rust .so en APK y AAB Release firmados..." -ForegroundColor Cyan
+Push-Location $AndroidDir
+try {
+    $env:JAVA_HOME = "C:\tools\jdk-21"
+    $env:ANDROID_HOME = "C:\Users\josem\AppData\Local\Android\Sdk"
+    if ($SkipAabBuild) {
+        .\gradlew.bat assembleRelease --no-daemon
+    } else {
+        .\gradlew.bat assembleRelease bundleRelease --no-daemon
     }
-    if (-not (Test-Path $builtApk)) { throw "No se encontró el APK generado en app/build/outputs/apk/release" }
-
-    $outDir = Split-Path $OutputApk -Parent
-    New-Item -ItemType Directory -Force -Path $outDir | Out-Null
-    Copy-Item $builtApk $OutputApk -Force
-    Write-Host "==> APK Rust generado exitosamente: $OutputApk" -ForegroundColor Green
-
-    if (-not $SkipAabBuild) {
-        $builtAab = Join-Path $AndroidDir "app\build\outputs\bundle\release\app-release.aab"
-        if (Test-Path $builtAab) {
-            $aabDir = Split-Path $OutputAab -Parent
-            New-Item -ItemType Directory -Force -Path $aabDir | Out-Null
-            Copy-Item $builtAab $OutputAab -Force
-            Write-Host "==> AAB Rust (Google Play) generado exitosamente: $OutputAab" -ForegroundColor Green
-        }
-    }
+    if ($LASTEXITCODE -ne 0) { throw "Gradle release build falló" }
 } finally {
-    # Restaurar assets/public original para no afectar compilaciones del frontend React existente
-    if ($hadBackup -and (Test-Path $AssetsBackup)) {
-        if (Test-Path $AssetsPublic) { Get-ChildItem $AssetsPublic -Force | Remove-Item -Recurse -Force }
-        Copy-Item (Join-Path $AssetsBackup "*") $AssetsPublic -Recurse -Force
-        Remove-Item $AssetsBackup -Recurse -Force -ErrorAction SilentlyContinue
+    Pop-Location
+}
+
+$builtApk = Join-Path $AndroidDir "app\build\outputs\apk\release\app-release.apk"
+if (-not (Test-Path $builtApk)) {
+    $builtApk = Join-Path $AndroidDir "app\build\outputs\apk\release\app-release-unsigned.apk"
+}
+if (-not (Test-Path $builtApk)) { throw "No se encontró el APK generado en app/build/outputs/apk/release" }
+
+$outDir = Split-Path $OutputApk -Parent
+New-Item -ItemType Directory -Force -Path $outDir | Out-Null
+Copy-Item $builtApk $OutputApk -Force
+if ($LegacyMirrorApk -and ($LegacyMirrorApk -ne $OutputApk)) {
+    Copy-Item $builtApk $LegacyMirrorApk -Force
+}
+Write-Host "==> APK generado exitosamente (UI original + Backend/JNI Rust): $OutputApk" -ForegroundColor Green
+
+if (-not $SkipAabBuild) {
+    $builtAab = Join-Path $AndroidDir "app\build\outputs\bundle\release\app-release.aab"
+    if (Test-Path $builtAab) {
+        $aabDir = Split-Path $OutputAab -Parent
+        New-Item -ItemType Directory -Force -Path $aabDir | Out-Null
+        Copy-Item $builtAab $OutputAab -Force
+        Copy-Item $builtAab (Join-Path $aabDir "Kuota-Rust-v5.24.0.aab") -Force
+        Write-Host "==> AAB (Google Play) generado exitosamente: $OutputAab" -ForegroundColor Green
     }
 }

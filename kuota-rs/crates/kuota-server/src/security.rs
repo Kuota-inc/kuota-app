@@ -104,7 +104,7 @@ pub async fn security_headers_and_rate_limit(
     headers.insert(
         header::CONTENT_SECURITY_POLICY,
         HeaderValue::from_static(
-            "default-src 'self'; script-src 'self' 'wasm-unsafe-eval' 'unsafe-inline'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' https: data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'",
+            "default-src 'self'; script-src 'self' 'wasm-unsafe-eval' 'unsafe-inline'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' data: https://fonts.gstatic.com; img-src 'self' https: data: blob:; media-src 'self' blob: data:; worker-src 'self' blob:; connect-src 'self' https://kuota-app-production.up.railway.app https://app.kuota.pro https://us.i.posthog.com https://*.posthog.com; frame-ancestors 'none'; base-uri 'self'",
         ),
     );
     res
@@ -130,34 +130,84 @@ pub fn extract_bearer(headers: &axum::http::HeaderMap) -> Option<String> {
     None
 }
 
+pub fn extract_role_token(headers: &axum::http::HeaderMap, expected_role: UserRole) -> Option<String> {
+    let preferred = match expected_role {
+        UserRole::Merchant => ["x-merchant-token", "authorization", "x-buyer-token"],
+        UserRole::Buyer => ["x-buyer-token", "authorization", "x-merchant-token"],
+    };
+    for key in preferred {
+        if let Some(raw) = headers.get(key).and_then(|v| v.to_str().ok()) {
+            let trimmed = if key == "authorization" {
+                raw.strip_prefix("Bearer ")
+                    .or_else(|| raw.strip_prefix("bearer "))
+                    .unwrap_or("")
+                    .trim()
+            } else {
+                raw.trim()
+            };
+            if !trimmed.is_empty() {
+                return Some(trimmed.to_string());
+            }
+        }
+    }
+    None
+}
+
 pub async fn require_session(
     state: &AppState,
     headers: &axum::http::HeaderMap,
     expected_role: UserRole,
 ) -> Result<String, Response> {
-    let token = extract_bearer(headers).ok_or_else(|| {
-        api_error(
-            StatusCode::UNAUTHORIZED,
-            "UNAUTHORIZED",
-            "Debes iniciar sesión para acceder a este recurso.",
-        )
-    })?;
-    let st = state.store.read().await;
-    let sess = st.sessions.get(&token).ok_or_else(|| {
-        api_error(
-            StatusCode::UNAUTHORIZED,
-            "SESSION_INVALID",
-            "Tu sesión venció o no es válida. Vuelve a iniciar sesión.",
-        )
-    })?;
-    if sess.role != expected_role {
-        return Err(api_error(
-            StatusCode::FORBIDDEN,
-            "ROLE_MISMATCH",
-            "Tu perfil actual no tiene acceso a esta operación.",
-        ));
+    let token = extract_role_token(headers, expected_role)
+        .or_else(|| extract_bearer(headers))
+        .ok_or_else(|| {
+            let code = match expected_role {
+                UserRole::Merchant => "MERCHANT_AUTH_REQUIRED",
+                UserRole::Buyer => "BUYER_AUTH_REQUIRED",
+            };
+            api_error(
+                StatusCode::UNAUTHORIZED,
+                code,
+                "Debes iniciar sesión para acceder a este recurso.",
+            )
+        })?;
+    {
+        let st = state.store.read().await;
+        if let Some(sess) = st.sessions.get(&token) {
+            if sess.role != expected_role {
+                return Err(api_error(
+                    StatusCode::FORBIDDEN,
+                    "ROLE_MISMATCH",
+                    "Tu perfil actual no tiene acceso a esta operación.",
+                ));
+            }
+            return Ok(sess.subject_id.clone());
+        }
     }
-    Ok(sess.subject_id.clone())
+    // Fallback inmediato a PostgreSQL en arranque en frío si la hidratación en segundo plano aún no terminó
+    if let Some(ref pool) = state.pg_pool
+        && let Some(sess) = crate::db::load_document::<crate::state::SessionRecord>(pool, "sessions", &token).await
+    {
+        if sess.role != expected_role {
+            return Err(api_error(
+                StatusCode::FORBIDDEN,
+                "ROLE_MISMATCH",
+                "Tu perfil actual no tiene acceso a esta operación.",
+            ));
+        }
+        let sid = sess.subject_id.clone();
+        state.store.write().await.sessions.insert(token, sess);
+        return Ok(sid);
+    }
+    let code = match expected_role {
+        UserRole::Merchant => "MERCHANT_AUTH_REQUIRED",
+        UserRole::Buyer => "BUYER_AUTH_REQUIRED",
+    };
+    Err(api_error(
+        StatusCode::UNAUTHORIZED,
+        code,
+        "Tu sesión venció o no es válida. Vuelve a iniciar sesión.",
+    ))
 }
 
 /// Envía eventos HTTP 5xx a Sentry vía Envelope API en Rust puro (sin PII) cuando `SENTRY_DSN` está configurado.

@@ -560,7 +560,7 @@ pub async fn list_conversations(
         .take(40)
         .cloned()
         .collect();
-    Json(json!({ "items": items })).into_response()
+    Json(json!({ "items": items, "data": items })).into_response()
 }
 
 #[derive(Debug, Deserialize)]

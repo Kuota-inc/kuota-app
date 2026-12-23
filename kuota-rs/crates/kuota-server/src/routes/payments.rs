@@ -25,7 +25,7 @@ pub struct ComputePricingQuery {
 #[derive(Debug, Deserialize)]
 pub struct CreateLinkRequest {
     pub amount_cents: i64,
-    pub concept: String,
+    pub concept: Option<String>,
     pub customer_name: Option<String>,
 }
 
@@ -53,7 +53,7 @@ pub async fn list_links(
         .cloned()
         .collect();
     items.sort_by(|a, b| b.created_at.cmp(&a.created_at));
-    Json(json!({ "items": items })).into_response()
+    Json(json!({ "items": items, "data": items })).into_response()
 }
 
 pub async fn create_link(
@@ -72,14 +72,13 @@ pub async fn create_link(
             "El monto debe estar entre S/ 10.00 y S/ 50,000.00.",
         );
     }
-    let concept = body.concept.trim().to_string();
-    if concept.len() < 2 {
-        return api_error(
-            StatusCode::UNPROCESSABLE_ENTITY,
-            "CONCEPT_REQUIRED",
-            "Ingresa el concepto del cobro.",
-        );
-    }
+    let concept = body
+        .concept
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| s.len() >= 2)
+        .unwrap_or("Cobro KuotaPay")
+        .to_string();
 
     let fees = compute_fees(body.amount_cents, DEFAULT_FEE_BPS);
     if fees.net_cents <= 0 {
@@ -127,7 +126,13 @@ pub async fn create_link(
         );
     }
 
-    (StatusCode::CREATED, Json(rec)).into_response()
+    state.persist_doc("payment_links", &id, &rec).await;
+    let mut val = serde_json::to_value(&rec).unwrap_or_else(|_| json!({}));
+    val["url"] = json!(rec.checkout_url);
+    val["code"] = json!(rec.id);
+    val["fee_cents"] = json!(rec.fee_total_cents);
+    val["currency"] = json!("PEN");
+    (StatusCode::CREATED, Json(val)).into_response()
 }
 
 pub async fn pay_link_sandbox(

@@ -12,7 +12,7 @@ use axum::{
 use chrono::Utc;
 use futures_util::stream::Stream;
 use kuota_core::{
-    domain::{SaleRecord, SaleSource, SaleStatus, SalesSummary, UserRole},
+    domain::{SaleRecord, SaleSource, SaleStatus, UserRole},
     format_soles,
     notification::{classify_payment_notification, NotificationChannel, PaymentDirection},
     pricing::{compute_fees, DEFAULT_FEE_BPS},
@@ -65,6 +65,9 @@ pub async fn list_sales(
         .cloned()
         .collect();
     items.sort_by(|a, b| b.occurred_at.cmp(&a.occurred_at));
+    if headers.contains_key("x-kuota-client") {
+        return Json(items).into_response();
+    }
     Json(json!({ "items": items })).into_response()
 }
 
@@ -104,16 +107,23 @@ pub async fn sales_summary(
         }
     }
 
-    Json(SalesSummary {
-        period: "today".into(),
-        total_revenue_cents: total,
-        validated_count,
-        yape_cents: yape,
-        plin_cents: plin,
-        kuota_payments_cents: kuota_pay,
-        agent_cents: agent,
-        estimated_pos_savings_cents: savings,
-    })
+    Json(json!({
+        "period": "today",
+        "total_revenue_cents": total,
+        "total_cents": total,
+        "validated_count": validated_count,
+        "count": validated_count,
+        "yape_cents": yape,
+        "plin_cents": plin,
+        "kuota_payments_cents": kuota_pay,
+        "agent_cents": agent,
+        "estimated_pos_savings_cents": savings,
+        "by_channel": {
+            "yape_plin_cents": yape + plin,
+            "pos_cents": kuota_pay,
+            "agent_cents": agent
+        }
+    }))
     .into_response()
 }
 

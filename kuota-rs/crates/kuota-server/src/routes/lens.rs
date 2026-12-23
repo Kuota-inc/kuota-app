@@ -135,7 +135,9 @@ pub async fn lookup_gtin(
 
 #[derive(Debug, Deserialize)]
 pub struct AiScanPayload {
+    #[serde(alias = "detected_barcode")]
     pub barcode: Option<String>,
+    #[serde(alias = "hint")]
     pub hint_text: Option<String>,
     pub image_base64: Option<String>,
     pub mime_type: Option<String>,
@@ -334,7 +336,46 @@ pub async fn ai_scan_product(
             .map(|p| p.product_id.clone());
     }
 
-    Json(result).into_response()
+    let catalog_count = state
+        .store
+        .read()
+        .await
+        .products
+        .values()
+        .filter(|p| p.merchant_id == merchant_id && p.active)
+        .count();
+
+    let mut out = serde_json::to_value(&result).unwrap_or_else(|_| json!({}));
+    out["catalog_count"] = json!(catalog_count);
+    out["scan"] = json!({
+        "recognized": result.confidence >= 40,
+        "provider": if result.engine.contains("GEMINI") { "GEMINI_VISION" } else if result.gtin.is_some() { "KUOTA_GTIN_GRAPH" } else { "LOCAL_SMART" },
+        "confidence": (result.confidence as f64) / 100.0,
+        "name": result.suggested_name,
+        "brand": result.brand,
+        "category": result.category,
+        "description": result.description,
+        "suggested_price_cents": result.suggested_price_cents,
+        "unit": "unidad",
+        "sku": result.gtin.clone().unwrap_or_else(|| "KUOTA-LENS".into()),
+        "barcode": result.gtin,
+        "tags": [],
+        "attributes": {
+            "color": Value::Null,
+            "presentation": result.presentation,
+            "material": Value::Null
+        },
+        "visual_summary": result.description,
+        "image_meta": {
+            "mime_type": payload.mime_type.as_deref().unwrap_or("image/jpeg"),
+            "bytes": payload.image_base64.as_ref().map(|s| s.len()).unwrap_or(0),
+            "width": Value::Null,
+            "height": Value::Null,
+            "sha256": kuota_crypto::sha256_hex(payload.image_base64.as_deref().unwrap_or("").as_bytes())
+        },
+        "duplicate_match": Value::Null
+    });
+    Json(out).into_response()
 }
 
 #[derive(Debug, Deserialize)]
@@ -344,6 +385,7 @@ pub struct AiConfirmPayload {
     pub stock: Option<i32>,
     pub category: Option<String>,
     pub description: Option<String>,
+    #[serde(alias = "barcode")]
     pub gtin: Option<String>,
     pub brand: Option<String>,
     pub presentation: Option<String>,
@@ -460,10 +502,23 @@ pub async fn ai_confirm_product(
         )
         .await;
 
+    let catalog_count = state
+        .store
+        .read()
+        .await
+        .products
+        .values()
+        .filter(|p| p.merchant_id == merchant_id && p.active)
+        .count();
+    state.persist_doc("products", &product.product_id, &product).await;
+
     (
         StatusCode::CREATED,
         Json(json!({
             "product": product,
+            "media_url": Value::Null,
+            "catalog_count": catalog_count,
+            "updated_existing": false,
             "gtin_graph_enriched": graph_record.is_some()
         })),
     )

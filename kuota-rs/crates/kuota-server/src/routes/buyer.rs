@@ -48,7 +48,13 @@ pub async fn get_profile(
     let Some(b) = st.buyers.get(&buyer_id) else {
         return api_error(StatusCode::NOT_FOUND, "BUYER_NOT_FOUND", "Comprador no encontrado.");
     };
-    Json(b.profile.clone()).into_response()
+    let ex = st
+        .buyer_extras
+        .get(&buyer_id)
+        .cloned()
+        .unwrap_or_else(|| json!({}));
+    Json(crate::routes::compat_v3_pos_agent_buyer::format_buyer_profile_v2(&b.profile, &ex))
+        .into_response()
 }
 
 pub async fn update_limits(

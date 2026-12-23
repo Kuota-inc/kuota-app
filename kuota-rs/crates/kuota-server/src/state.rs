@@ -10,7 +10,7 @@ use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::time::Instant;
 use tokio::sync::{broadcast, RwLock};
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct MerchantEntity {
     pub summary: MerchantSummary,
     pub pin_hash: String,
@@ -19,13 +19,13 @@ pub struct MerchantEntity {
     pub ose_api_token_enc: Option<String>,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct BuyerEntity {
     pub profile: BuyerProfile,
     pub pin_hash: String,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct SessionRecord {
     pub token: String,
     pub role: UserRole,
@@ -73,6 +73,13 @@ pub struct MemoryStore {
     pub cx_calls: Vec<CxCallRecord>,
     pub archify_audits: Vec<ArchifyAuditReport>,
     pub archify_url_scans: Vec<LiveUrlScanReport>,
+    // Paridad 1:1 completa con frontend/src/ (Onboarding, OTP, ERP, POS, Agente, Comprador, Fase 4)
+    pub onboarding_sessions: HashMap<String, serde_json::Value>,
+    pub otps: HashMap<String, serde_json::Value>,
+    pub merchant_extras: HashMap<String, serde_json::Value>,
+    pub buyer_extras: HashMap<String, serde_json::Value>,
+    pub payment_link_extras: HashMap<String, serde_json::Value>,
+    pub legal_consents: Vec<serde_json::Value>,
 }
 
 pub struct AppState {
@@ -245,6 +252,15 @@ async fn run_background_migrations(
     }
 
     // Hidratar estado persistido desde public.kuota_rust_documents (migración 0065)
+    let persisted_merchants: Vec<MerchantEntity> = db::load_collection(&runtime_pool, "merchants").await;
+    let persisted_buyers: Vec<BuyerEntity> = db::load_collection(&runtime_pool, "buyers").await;
+    let persisted_sessions: Vec<SessionRecord> = db::load_collection(&runtime_pool, "sessions").await;
+    let persisted_sales: Vec<SaleRecord> = db::load_collection(&runtime_pool, "sales").await;
+    let persisted_products: Vec<ProductRecord> = db::load_collection(&runtime_pool, "products").await;
+    let persisted_links: Vec<PaymentLinkRecord> = db::load_collection(&runtime_pool, "payment_links").await;
+    let persisted_orders: Vec<StoreOrderRecord> = db::load_collection(&runtime_pool, "orders").await;
+    let persisted_m_extras: Vec<serde_json::Value> = db::load_collection(&runtime_pool, "merchant_extras").await;
+    let persisted_b_extras: Vec<serde_json::Value> = db::load_collection(&runtime_pool, "buyer_extras").await;
     let themes: Vec<StoreStudioTheme> = db::load_collection(&runtime_pool, "studio_themes").await;
     let campaigns: Vec<GrowthCampaignRecord> = db::load_collection(&runtime_pool, "growth_campaigns").await;
     let leads: Vec<GrowthLeadRecord> = db::load_collection(&runtime_pool, "growth_leads").await;
@@ -257,6 +273,50 @@ async fn run_background_migrations(
     let mut hydrated = 0usize;
     {
         let mut st = store.write().await;
+        for m in persisted_merchants {
+            st.merchants.insert(m.summary.id.clone(), m);
+            hydrated += 1;
+        }
+        for b in persisted_buyers {
+            st.buyers.insert(b.profile.id.clone(), b);
+            hydrated += 1;
+        }
+        for sess in persisted_sessions {
+            st.sessions.insert(sess.token.clone(), sess);
+            hydrated += 1;
+        }
+        for sale in persisted_sales {
+            if let Some(pos) = st.sales.iter().position(|x| x.id == sale.id) {
+                st.sales[pos] = sale;
+            } else {
+                st.sales.insert(0, sale);
+            }
+            hydrated += 1;
+        }
+        for prod in persisted_products {
+            st.products.insert(prod.product_id.clone(), prod);
+            hydrated += 1;
+        }
+        for lnk in persisted_links {
+            st.payment_links.insert(lnk.id.clone(), lnk);
+            hydrated += 1;
+        }
+        for ord in persisted_orders {
+            st.orders.insert(ord.id.clone(), ord);
+            hydrated += 1;
+        }
+        for ex in persisted_m_extras {
+            if let Some(id) = ex.get("_merchant_id").and_then(|v| v.as_str()) {
+                st.merchant_extras.insert(id.to_string(), ex);
+                hydrated += 1;
+            }
+        }
+        for ex in persisted_b_extras {
+            if let Some(id) = ex.get("_buyer_id").and_then(|v| v.as_str()) {
+                st.buyer_extras.insert(id.to_string(), ex);
+                hydrated += 1;
+            }
+        }
         for t in themes {
             st.studio_themes.insert(t.merchant_id.clone(), t);
             hydrated += 1;
