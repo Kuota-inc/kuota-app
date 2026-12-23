@@ -31,8 +31,10 @@ docker compose up --build
 ```
 
 ## Producción en vivo
-- **Servicio Railway (Rust + PostgreSQL 18):** `https://kuota-app-production.up.railway.app`
+- **Servicio Railway (Rust + PostgreSQL 18 · 64/64 migraciones SQLx + Didit KYC + LiveKit VoIP):** `https://kuota-app-production.up.railway.app`
+  - Separación bancaria de roles BD: `MIGRATE_DATABASE_URL` (DDL no-bloqueante en segundo plano) + `DATABASE_URL` (pool runtime de mínimo privilegio).
   - App SPA WASM: `/` (Comercio + Comprador + Office + Contenido + CX + Archify)
   - Landing SSR: `/landing` · Libro de Reclamaciones: `/landing/libro-de-reclamaciones`
-  - Tienda SSR: `/t/moda-gamarra` · MCP: `POST /mcp` · UCP: `/.well-known/ucp` · Salud: `/api/v1/health/deep`
-- **APK Android Rust firmado:** `releases/Kuota-Rust-v5.23.0.apk` (con `libkuota_android_jni.so` para `arm64-v8a`, `armeabi-v7a`, `x86_64` + `kuota_web_bg.wasm`).
+  - Tienda SSR: `/t/moda-gamarra` · MCP: `POST /mcp` · UCP: `/.well-known/ucp` · Salud: `/api/v1/health/deep` · Readiness: `/api/v1/office/golive-readiness`
+- **APK Android Rust firmado:** `releases/Kuota-Rust-v5.23.0.apk` (`7.55 MB`, con `libkuota_android_jni.so` para `arm64-v8a`, `armeabi-v7a`, `x86_64` + `kuota_web_bg.wasm`).
+- **CI automático en GitHub Actions:** `.github/workflows/kuota-rust-ci.yml` valida en cada PR/push todos los tests nativos, JNI, E2E y compilación `wasm32-unknown-unknown`.

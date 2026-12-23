@@ -1,0 +1,46 @@
+name: Kuota Rust CI
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'kuota-rs/**'
+      - '.github/workflows/kuota-rust-ci.yml'
+  pull_request:
+    paths:
+      - 'kuota-rs/**'
+      - '.github/workflows/kuota-rust-ci.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: kuota-rust-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  rust-workspace:
+    name: Rust Tests (Core + Crypto + JNI + Server) & WASM Check
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: kuota-rs
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Rust stable + wasm32 target
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+
+      - name: Cache Cargo dependencies
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: kuota-rs
+
+      - name: Run full Rust test suite (native + Node↔Rust interop + JNI + E2E)
+        run: cargo test -p kuota-core -p kuota-crypto -p kuota-android-jni -p kuota-server
+
+      - name: Verify Leptos 0.8 WASM compilation
+        run: cargo check -p kuota-web --target wasm32-unknown-unknown --release
