@@ -40,7 +40,7 @@ pub async fn kyc_capabilities(State(state): State<Arc<AppState>>) -> Json<KycCap
         whatsapp_live: state.config.whatsapp_live(),
         pay360_live: state.config.pay360_api_key.is_some(),
         postgres_live: state.pg_pool.is_some(),
-        migrations_applied: state.migrations_applied,
+        migrations_applied: state.migrations_applied.load(std::sync::atomic::Ordering::Relaxed),
         sandbox: state.config.sandbox,
     })
 }

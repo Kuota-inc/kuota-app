@@ -88,7 +88,7 @@ pub async fn run_audit(
             id: "ARC-04".into(),
             severity: if pg_live { "INFO" } else { "LOW" }.into(),
             category: "Persistencia".into(),
-            title: format!("Motor de datos: {} ({} migraciones SQL)", state.storage_mode, state.migrations_applied),
+            title: format!("Motor de datos: {} ({} migraciones SQL)", state.storage_mode, state.migrations_applied.load(std::sync::atomic::Ordering::Relaxed)),
             recommendation: "Conectar DATABASE_URL a PostgreSQL 16/18 gestionado para persistencia durable.".into(),
             passed: pg_live,
         },

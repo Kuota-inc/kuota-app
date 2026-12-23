@@ -23,7 +23,7 @@ fn build_readiness_checks(state: &AppState, audit_ok: bool) -> Vec<GoLiveCheck> 
             label: "Base de datos PostgreSQL + 64 migraciones".into(),
             ok: state.pg_pool.is_some(),
             provider: state.storage_mode.clone(),
-            detail: format!("{} migraciones aplicadas", state.migrations_applied),
+            detail: format!("{} migraciones aplicadas", state.migrations_applied.load(std::sync::atomic::Ordering::Relaxed)),
         },
         GoLiveCheck {
             key: "reniec".into(),

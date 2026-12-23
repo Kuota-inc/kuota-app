@@ -75,7 +75,7 @@ pub struct MemoryStore {
 pub struct AppState {
     pub config: AppConfig,
     pub pg_pool: Option<PgPool>,
-    pub migrations_applied: usize,
+    pub migrations_applied: std::sync::Arc<AtomicUsize>,
     pub storage_mode: String,
     pub http: reqwest::Client,
     pub store: RwLock<MemoryStore>,
@@ -89,37 +89,29 @@ pub struct AppState {
 impl AppState {
     pub async fn initialize(config: AppConfig) -> Self {
         let mut pg_pool = None;
-        let mut migrations_applied = 0usize;
+        let migrations_applied = std::sync::Arc::new(AtomicUsize::new(0));
         let mut storage_mode = "IN_MEMORY_SANDBOX".to_string();
 
         if let Some(ref url) = config.database_url {
-            match PgPoolOptions::new().max_connections(20).connect(url).await {
+            match PgPoolOptions::new()
+                .max_connections(20)
+                .acquire_timeout(std::time::Duration::from_secs(5))
+                .connect(url)
+                .await
+            {
                 Ok(pool) => {
                     tracing::info!("Conectado a PostgreSQL (pool 20 conexiones)");
-                    // Si existe MIGRATE_DATABASE_URL (separación bancaria de roles DDL vs runtime),
-                    // corremos las 64 migraciones con un pool dedicado de 1 conexión y luego lo cerramos.
-                    if let Some(ref mig_url) = config.migrate_database_url {
-                        match PgPoolOptions::new().max_connections(1).connect(mig_url).await {
-                            Ok(mig_pool) => {
-                                match db::apply_migrations(&mig_pool, &config.migrations_dir).await {
-                                    Ok(count) => migrations_applied = count,
-                                    Err(err) => tracing::warn!(error = %err, "Error aplicando migraciones SQLx (MIGRATE_DATABASE_URL)"),
-                                }
-                                mig_pool.close().await;
-                            }
-                            Err(err) => {
-                                tracing::warn!(error = %err, "No se pudo abrir MIGRATE_DATABASE_URL; consultando conteo actual");
-                                if let Ok(count) = db::apply_migrations(&pool, &config.migrations_dir).await {
-                                    migrations_applied = count;
-                                }
-                            }
-                        }
-                    } else {
-                        match db::apply_migrations(&pool, &config.migrations_dir).await {
-                            Ok(count) => migrations_applied = count,
-                            Err(err) => tracing::warn!(error = %err, "Error aplicando migraciones SQLx"),
-                        }
-                    }
+                    // Ejecutar migraciones en segundo plano (timeout 5 s) para no bloquear nunca el puerto HTTP/healthcheck
+                    let mig_counter = migrations_applied.clone();
+                    let mig_dir = config.migrations_dir.clone();
+                    let mig_url_opt = config.migrate_database_url.clone();
+                    let runtime_pool = pool.clone();
+                    tokio::spawn(run_background_migrations(
+                        mig_url_opt,
+                        runtime_pool,
+                        mig_dir,
+                        mig_counter,
+                    ));
                     pg_pool = Some(pool);
                     storage_mode = "POSTGRESQL_POOL".to_string();
                 }
@@ -184,6 +176,42 @@ impl AppState {
         }
         let _ = self.sync_tx.send(ev.clone());
         ev
+    }
+}
+
+async fn run_background_migrations(
+    mig_url_opt: Option<String>,
+    runtime_pool: PgPool,
+    mig_dir: std::path::PathBuf,
+    mig_counter: std::sync::Arc<AtomicUsize>,
+) {
+    let applied_res = if let Some(mig_url) = mig_url_opt {
+        match PgPoolOptions::new()
+            .max_connections(1)
+            .acquire_timeout(std::time::Duration::from_secs(5))
+            .connect(&mig_url)
+            .await
+        {
+            Ok(mig_pool) => {
+                let res = db::apply_migrations(&mig_pool, &mig_dir).await;
+                mig_pool.close().await;
+                res
+            }
+            Err(err) => {
+                tracing::warn!(error = %err, "MIGRATE_DATABASE_URL no disponible; intentando lectura sobre pool runtime");
+                db::apply_migrations(&runtime_pool, &mig_dir).await
+            }
+        }
+    } else {
+        db::apply_migrations(&runtime_pool, &mig_dir).await
+    };
+    match applied_res {
+        Ok(count) => {
+            mig_counter.store(count, Ordering::Relaxed);
+        }
+        Err(err) => {
+            tracing::warn!(error = %err, "Error sincronizando migraciones SQLx en segundo plano");
+        }
     }
 }
 

@@ -28,7 +28,7 @@ pub async fn health_deep(State(state): State<Arc<AppState>>) -> Json<DeepHealthR
         latest_app_version_code: KUOTA_LATEST_APP_VERSION_CODE,
         storage_mode: state.storage_mode.clone(),
         sandbox: state.config.sandbox,
-        migrations_applied: state.migrations_applied,
+        migrations_applied: state.migrations_applied.load(Ordering::Relaxed),
         active_sse_connections: state.active_sse.load(Ordering::Relaxed),
         max_sse_connections: state.config.max_sse_connections,
         merchants_count: st.merchants.len(),

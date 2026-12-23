@@ -44,7 +44,7 @@ pub async fn apply_migrations(pool: &PgPool, dir: &Path) -> Result<usize, String
         return Ok(0);
     }
 
-    sqlx::query(
+    if let Err(err) = sqlx::query(
         "CREATE TABLE IF NOT EXISTS public.schema_migrations (
             version TEXT PRIMARY KEY,
             checksum TEXT NOT NULL,
@@ -53,7 +53,17 @@ pub async fn apply_migrations(pool: &PgPool, dir: &Path) -> Result<usize, String
     )
     .execute(pool)
     .await
-    .map_err(|e| format!("Error creando tabla schema_migrations: {e}"))?;
+    {
+        // Si el rol runtime no tiene permiso DDL, al menos devolvemos el conteo real ya aplicado.
+        if let Ok(cnt) = count_applied_migrations(pool).await {
+            tracing::info!(
+                total_migrations = cnt,
+                "Rol runtime sin permiso DDL; usando conteo de schema_migrations existente"
+            );
+            return Ok(cnt);
+        }
+        return Err(format!("Error creando tabla schema_migrations: {err}"));
+    }
 
     let rows = sqlx::query("SELECT version FROM public.schema_migrations")
         .fetch_all(pool)
@@ -71,11 +81,7 @@ pub async fn apply_migrations(pool: &PgPool, dir: &Path) -> Result<usize, String
             continue;
         }
         let checksum = kuota_crypto::sha256_hex(sql.as_bytes());
-        let mut conn = pool
-            .acquire()
-            .await
-            .map_err(|e| format!("Error adquiriendo conexión PG para {filename}: {e}"))?;
-        if let Err(err) = sqlx::raw_sql(sql).execute(&mut *conn).await {
+        if let Err(err) = sqlx::raw_sql(sql).execute(pool).await {
             tracing::warn!(migration = %filename, error = %err, "Migración SQL omitida o ya aplicada parcialmente");
             continue;
         }
@@ -98,6 +104,15 @@ pub async fn apply_migrations(pool: &PgPool, dir: &Path) -> Result<usize, String
         "Migraciones PostgreSQL sincronizadas"
     );
     Ok(applied.len())
+}
+
+pub async fn count_applied_migrations(pool: &PgPool) -> Result<usize, String> {
+    let row = sqlx::query("SELECT COUNT(*)::BIGINT AS cnt FROM public.schema_migrations")
+        .fetch_one(pool)
+        .await
+        .map_err(|e| format!("Error contando schema_migrations: {e}"))?;
+    let cnt: i64 = row.try_get("cnt").unwrap_or(0);
+    Ok(cnt.max(0) as usize)
 }
 
 pub async fn lookup_reniec_cache(pool: &PgPool, dni: &str) -> Option<DniLookupResult> {
