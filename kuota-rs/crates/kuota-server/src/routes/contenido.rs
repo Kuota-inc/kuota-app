@@ -66,6 +66,7 @@ pub async fn create_post(
         updated_at: now_iso,
     };
     state.store.write().await.content_posts.insert(0, post.clone());
+    state.persist_doc("content_posts", &post.id, &post).await;
     (StatusCode::CREATED, Json(post)).into_response()
 }
 
@@ -87,13 +88,17 @@ pub async fn update_post_status(
             "Estado editorial inválido.",
         );
     }
-    let mut st = state.store.write().await;
-    let Some(p) = st.content_posts.iter_mut().find(|p| p.id == post_id) else {
-        return api_error(StatusCode::NOT_FOUND, "POST_NOT_FOUND", "Publicación no encontrada.");
+    let updated = {
+        let mut st = state.store.write().await;
+        let Some(p) = st.content_posts.iter_mut().find(|p| p.id == post_id) else {
+            return api_error(StatusCode::NOT_FOUND, "POST_NOT_FOUND", "Publicación no encontrada.");
+        };
+        p.status = status;
+        p.updated_at = Utc::now().to_rfc3339();
+        p.clone()
     };
-    p.status = status;
-    p.updated_at = Utc::now().to_rfc3339();
-    Json(p.clone()).into_response()
+    state.persist_doc("content_posts", &updated.id, &updated).await;
+    Json(updated).into_response()
 }
 
 #[derive(Debug, Deserialize)]

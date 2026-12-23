@@ -391,7 +391,15 @@ pub struct ComplaintRecord {
     pub complaint_type: String,
     pub detail: String,
     pub request: String,
+    #[serde(default = "default_open_status")]
+    pub status: String,
+    #[serde(default)]
+    pub resolution_note: Option<String>,
     pub created_at: String,
+}
+
+fn default_open_status() -> String {
+    "OPEN".into()
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -510,6 +518,103 @@ pub struct ArchifyAuditReport {
     pub rust_unsafe_free: bool,
     pub findings: Vec<ArchifyFinding>,
     pub created_at: String,
+}
+
+// ============================================================================
+// Kuota Studio · Kuota Growth · Kuota CX Voice AI · Kuota Arch URL Scanner
+// ============================================================================
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct StoreStudioTheme {
+    pub merchant_id: String,
+    pub slug: String,
+    pub display_name: String,
+    pub tagline: String,
+    pub primary_hex: String,
+    pub accent_hex: String,
+    pub whatsapp_number: String,
+    pub pickup_address: String,
+    pub delivery_enabled: bool,
+    pub delivery_fee_cents: i64,
+    pub auto_sunat_boleta: bool,
+    pub published: bool,
+    pub updated_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct StudioOverview {
+    pub theme: StoreStudioTheme,
+    pub public_url: String,
+    pub qr_payload: String,
+    pub active_products: usize,
+    pub total_orders: usize,
+    pub paid_orders_cents: i64,
+    pub orders: Vec<StoreOrderRecord>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct GrowthCampaignRecord {
+    pub id: String,
+    pub code: String,
+    pub name: String,
+    pub channel: String,
+    pub incentive: String,
+    pub redemptions: u32,
+    pub target_signups: u32,
+    pub active: bool,
+    pub created_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct GrowthOverview {
+    pub total_leads: usize,
+    pub new_leads: usize,
+    pub contacted_leads: usize,
+    pub demo_leads: usize,
+    pub active_leads: usize,
+    pub conversion_rate_pct: u8,
+    pub weekly_pipeline_gmv_cents: i64,
+    pub active_campaigns: usize,
+    pub total_redemptions: u32,
+    pub campaigns: Vec<GrowthCampaignRecord>,
+    pub leads: Vec<GrowthLeadRecord>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct OfficeMerchantRow {
+    pub id: String,
+    pub business_name: String,
+    pub owner_name: String,
+    pub phone: String,
+    pub district: String,
+    pub plan_id: String,
+    pub ruc: Option<String>,
+    pub kyc_status: String,
+    pub store_slug: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct VoiceTurnResponse {
+    pub call_id: String,
+    pub agent_reply: String,
+    pub intent: String,
+    pub escalate_to_human: bool,
+    pub send_whatsapp_kyc: bool,
+    pub opt_out_dnc: bool,
+    pub prompt_injection_blocked: bool,
+    pub engine: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct LiveUrlScanReport {
+    pub id: String,
+    pub url: String,
+    pub http_status: u16,
+    pub latency_ms: u64,
+    pub https_enforced: bool,
+    pub overall_score: u8,
+    pub headers_checked: Vec<ArchifyFinding>,
+    pub scanned_at: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

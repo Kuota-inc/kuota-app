@@ -18,8 +18,8 @@ pub mod pin_policy;
 pub mod pricing;
 pub mod reconciliation;
 
-pub const KUOTA_API_VERSION: &str = "5.23.0";
-pub const KUOTA_LATEST_APP_VERSION_CODE: u32 = 49;
+pub const KUOTA_API_VERSION: &str = "5.24.0";
+pub const KUOTA_LATEST_APP_VERSION_CODE: u32 = 50;
 pub const KUOTA_LEGAL_VERSION: &str = "2026.3";
 
 /// Formatea céntimos en Soles peruanos (`12550` -> `"S/ 125.50"`).

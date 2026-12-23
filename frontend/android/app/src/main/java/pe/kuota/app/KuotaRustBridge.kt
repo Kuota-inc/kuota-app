@@ -4,9 +4,9 @@ import android.util.Log
 import org.json.JSONObject
 
 /**
- * Puente nativo JNI hacia `libkuota_android_jni.so` (Rust `kuota-core`).
- * Permite ejecutar el Validador Yape/Plin, GS1 GTIN Mod-10, RUC SUNAT, tarifas KuotaPay
- * y parser de vouchers en código nativo ARM64/ARMv7/x86_64 con paridad 1:1 con `kuota-server`.
+ * Puente nativo JNI hacia `libkuota_android_jni.so` (Rust `kuota-core` + `kuota-crypto`).
+ * Ejecuta en código máquina ARM64/ARMv7/x86_64 el Validador Yape/Plin, GS1 GTIN Mod-10,
+ * RUC/DNI/CCI/PIN, calculadora KuotaPay, parser de vouchers y cifrado AES-256-GCM / HMAC-SHA256.
  */
 object KuotaRustBridge {
     private const val TAG = "KuotaRustBridge"
@@ -26,26 +26,18 @@ object KuotaRustBridge {
         }
     }
 
-    @JvmStatic
-    external fun nativeEngineVersion(): String
-
-    @JvmStatic
-    external fun nativeClassifyNotification(title: String, text: String, packageName: String): String
-
-    @JvmStatic
-    external fun nativeInspectGs1Gtin(raw: String): String
-
-    @JvmStatic
-    external fun nativeComputeFees(amountCents: Long, feeBps: Int): String
-
-    @JvmStatic
-    external fun nativeParseVoucher(raw: String): String
-
-    @JvmStatic
-    external fun nativeValidateRuc(ruc: String): Boolean
-
-    @JvmStatic
-    external fun nativeValidateDni(dni: String): Boolean
+    @JvmStatic external fun nativeEngineVersion(): String
+    @JvmStatic external fun nativeClassifyNotification(title: String, text: String, packageName: String): String
+    @JvmStatic external fun nativeInspectGs1Gtin(raw: String): String
+    @JvmStatic external fun nativeComputeFees(amountCents: Long, feeBps: Int): String
+    @JvmStatic external fun nativeParseVoucher(raw: String): String
+    @JvmStatic external fun nativeCheckCci(cci: String, bank: String): String
+    @JvmStatic external fun nativeValidatePin(pin: String, dni: String, phone: String): String
+    @JvmStatic external fun nativeEncryptSecret(keyMaterial: String, plaintext: String): String
+    @JvmStatic external fun nativeDecryptSecret(keyMaterial: String, ciphertext: String): String
+    @JvmStatic external fun nativeHmacSha256Hex(secret: String, payload: String): String
+    @JvmStatic external fun nativeValidateRuc(ruc: String): Boolean
+    @JvmStatic external fun nativeValidateDni(dni: String): Boolean
 
     fun engineVersion(): String =
         if (isNativeLoaded) {

@@ -1,7 +1,7 @@
 #![forbid(unsafe_code)]
 //! `kuota-web` — Ecosistema Kuota 100 % Rust (Leptos 0.8 + WebAssembly)
-//! Incluye Kuota App (Comercio + Comprador), Office/Growth, Contenido, CX Voice y Archify,
-//! alineado a `docs/DESIGN.md` y preparado tanto para Web como para APK Android.
+//! Incluye Kuota App (Comercio + Comprador), Kuota Studio, Kuota Office, Kuota Growth,
+//! Kuota Contenido, Kuota CX Voice y Kuota Arch (Archify), alineado a `docs/DESIGN.md`.
 
 pub mod api;
 pub mod views;
@@ -27,10 +27,12 @@ fn initial_surface_from_hash() -> String {
         .and_then(|w| w.location().hash().ok())
         .unwrap_or_default();
     match hash.trim_start_matches('#') {
+        "studio" => "studio".into(),
         "office" => "office".into(),
+        "growth" => "growth".into(),
         "contenido" => "contenido".into(),
         "cx" => "cx".into(),
-        "archify" => "archify".into(),
+        "archify" | "arch" => "archify".into(),
         _ => "app".into(),
     }
 }
@@ -45,7 +47,6 @@ pub fn App() -> impl IntoView {
         set_toast_msg.set(Some(msg));
     });
 
-    // Restaurar sesión guardada en sessionStorage si existe
     Effect::new(move |_| {
         if let Some(tok) = api::load_saved_token() {
             wasm_bindgen_futures::spawn_local(async move {
@@ -82,7 +83,9 @@ pub fn App() -> impl IntoView {
             <div class="row-between" style="flex-wrap:wrap;gap:8px;margin-bottom:12px;">
                 <div class="row" style="flex-wrap:wrap;gap:6px;">
                     <button type="button" class=move || if surface.get() == "app" { "tab active" } else { "tab" } on:click=move |_| set_surface.set("app".into())>"Kuota App"</button>
-                    <button type="button" class=move || if surface.get() == "office" { "tab active" } else { "tab" } on:click=move |_| set_surface.set("office".into())>"Office & Growth"</button>
+                    <button type="button" class=move || if surface.get() == "studio" { "tab active" } else { "tab" } on:click=move |_| set_surface.set("studio".into())>"Studio"</button>
+                    <button type="button" class=move || if surface.get() == "office" { "tab active" } else { "tab" } on:click=move |_| set_surface.set("office".into())>"Office"</button>
+                    <button type="button" class=move || if surface.get() == "growth" { "tab active" } else { "tab" } on:click=move |_| set_surface.set("growth".into())>"Growth"</button>
                     <button type="button" class=move || if surface.get() == "contenido" { "tab active" } else { "tab" } on:click=move |_| set_surface.set("contenido".into())>"Contenido"</button>
                     <button type="button" class=move || if surface.get() == "cx" { "tab active" } else { "tab" } on:click=move |_| set_surface.set("cx".into())>"CX Voice"</button>
                     <button type="button" class=move || if surface.get() == "archify" { "tab active" } else { "tab" } on:click=move |_| set_surface.set("archify".into())>"Archify"</button>
@@ -91,7 +94,9 @@ pub fn App() -> impl IntoView {
             </div>
 
             {move || match surface.get().as_str() {
+                "studio" => view! { <views::studio::StudioSuiteView on_toast=show_toast /> }.into_any(),
                 "office" => view! { <views::office::OfficeSuiteView on_toast=show_toast /> }.into_any(),
+                "growth" => view! { <views::growth::GrowthSuiteView on_toast=show_toast /> }.into_any(),
                 "contenido" => view! { <views::contenido::ContenidoSuiteView on_toast=show_toast /> }.into_any(),
                 "cx" => view! { <views::cx::CxSuiteView on_toast=show_toast /> }.into_any(),
                 "archify" => view! { <views::archify::ArchifySuiteView on_toast=show_toast /> }.into_any(),

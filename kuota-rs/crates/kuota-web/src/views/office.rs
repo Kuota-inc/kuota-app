@@ -1,67 +1,55 @@
 use crate::api;
-use kuota_core::{domain::{GrowthLeadRecord, OfficeOverview}, format_soles};
+use kuota_core::{
+    domain::{ComplaintRecord, OfficeMerchantRow, OfficeOverview},
+    format_soles,
+};
 use leptos::prelude::*;
+use serde::Deserialize;
+
+#[derive(Debug, Clone, Deserialize)]
+struct MerchantsResp {
+    items: Vec<OfficeMerchantRow>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+struct ComplaintsResp {
+    items: Vec<ComplaintRecord>,
+}
 
 #[component]
 pub fn OfficeSuiteView(on_toast: Callback<String>) -> impl IntoView {
     let (overview, set_overview) = signal::<Option<OfficeOverview>>(None);
-    let (bname, set_bname) = signal(String::new());
-    let (owner, set_owner) = signal(String::new());
-    let (phone, set_phone) = signal(String::new());
-    let (district, set_district) = signal("La Victoria · Gamarra".to_string());
+    let (merchants, set_merchants) = signal::<Vec<OfficeMerchantRow>>(vec![]);
+    let (complaints, set_complaints) = signal::<Vec<ComplaintRecord>>(vec![]);
 
     let reload = Callback::new(move |_: ()| {
         wasm_bindgen_futures::spawn_local(async move {
             if let Ok(ov) = api::get_json::<OfficeOverview>("/api/v1/office/overview", None).await {
                 set_overview.set(Some(ov));
             }
+            if let Ok(m) = api::get_json::<MerchantsResp>("/api/v1/office/merchants", None).await {
+                set_merchants.set(m.items);
+            }
+            if let Ok(c) = api::get_json::<ComplaintsResp>("/api/v1/public/complaints", None).await {
+                set_complaints.set(c.items);
+            }
         });
     });
 
     Effect::new(move |_| reload.run(()));
 
-    let add_lead = Callback::new(move |_: web_sys::MouseEvent| {
-        let bn = bname.get_untracked();
-        let ow = owner.get_untracked();
-        let ph = phone.get_untracked();
-        let dist = district.get_untracked();
-        wasm_bindgen_futures::spawn_local(async move {
-            match api::post_json::<_, GrowthLeadRecord>(
-                "/api/v1/office/leads",
-                None,
-                &serde_json::json!({
-                    "business_name": bn,
-                    "owner_name": ow,
-                    "phone": ph,
-                    "district": dist
-                }),
-            )
-            .await
-            {
-                Ok(l) => {
-                    set_bname.set(String::new());
-                    set_owner.set(String::new());
-                    set_phone.set(String::new());
-                    on_toast.run(format!("Lead registrado en Growth CRM: {}", l.business_name));
-                    reload.run(());
-                }
-                Err(e) => on_toast.run(e),
-            }
-        });
-    });
-
     view! {
         <div class="stack">
             <section class="card-hero">
                 <div class="row-between">
-                    <span class="hero-muted">"KUOTA OFFICE & GROWTH CRM · 100% RUST"</span>
+                    <span class="hero-muted">"KUOTA OFFICE · BACKOFFICE OPERATIVO & CUMPLIMIENTO EN RUST"</span>
                     <span class="badge" style="background:rgba(255,254,255,0.18);color:#FFFEFF;">
                         {move || format!("Go-Live {}%", overview.get().map(|o| o.readiness_score_pct).unwrap_or(0))}
                     </span>
                 </div>
                 <div class="grid-3" style="margin-top:14px;">
                     <div class="kpi-sub">
-                        <small>"MRR Planes"</small>
+                        <small>"MRR Suscripciones"</small>
                         <strong class="tnum">{move || format_soles(overview.get().map(|o| o.mrr_cents).unwrap_or(0))}</strong>
                     </div>
                     <div class="kpi-sub">
@@ -69,9 +57,9 @@ pub fn OfficeSuiteView(on_toast: Callback<String>) -> impl IntoView {
                         <strong class="tnum">{move || format_soles(overview.get().map(|o| o.gmv_today_cents).unwrap_or(0))}</strong>
                     </div>
                     <div class="kpi-sub">
-                        <small>"Comercios / Leads activos"</small>
+                        <small>"Comercios / Reclamos abiertos"</small>
                         <strong class="tnum">
-                            {move || overview.get().map(|o| format!("{} comercios · {} leads", o.total_merchants, o.leads_count)).unwrap_or_else(|| "—".into())}
+                            {move || overview.get().map(|o| format!("{} comercios · {} reclamos", o.total_merchants, o.open_complaints)).unwrap_or_else(|| "—".into())}
                         </strong>
                     </div>
                 </div>
@@ -88,7 +76,7 @@ pub fn OfficeSuiteView(on_toast: Callback<String>) -> impl IntoView {
                                     <div class="muted" style="font-size:12px;">{format!("{} · {}", c.provider, c.detail)}</div>
                                 </div>
                                 <span class=if c.ok { "badge b-ok" } else { "badge b-warn" }>
-                                    {if c.ok { "OK ✓" } else { "Configurar" }}
+                                    {if c.ok { "OK ✓" } else { "Pendiente" }}
                                 </span>
                             </div>
                         }).collect_view()}
@@ -97,58 +85,94 @@ pub fn OfficeSuiteView(on_toast: Callback<String>) -> impl IntoView {
 
                 <div class="stack">
                     <section class="card stack">
-                        <h2 style="margin:0;font-size:19px;">"Nuevo comercio en embudo Gamarra / Lima"</h2>
-                        <div class="grid-2">
-                            <div class="field"><label>"Negocio"</label><input class="input" placeholder="Galería Santa Lucía" prop:value=move || bname.get() on:input=move |ev| set_bname.set(event_target_value(&ev)) /></div>
-                            <div class="field"><label>"Dueño"</label><input class="input" placeholder="Nombre" prop:value=move || owner.get() on:input=move |ev| set_owner.set(event_target_value(&ev)) /></div>
-                        </div>
-                        <div class="grid-2">
-                            <div class="field"><label>"WhatsApp"</label><input class="input" placeholder="999..." prop:value=move || phone.get() on:input=move |ev| set_phone.set(event_target_value(&ev)) /></div>
-                            <div class="field"><label>"Distrito"</label><input class="input" prop:value=move || district.get() on:input=move |ev| set_district.set(event_target_value(&ev)) /></div>
-                        </div>
-                        <button type="button" class="btn btn-primary" on:click=move |ev| add_lead.run(ev)>"Agregar al CRM →"</button>
-                    </section>
-
-                    <section class="card stack">
-                        <h3 style="margin:0;font-size:17px;">"Pipeline Growth activo"</h3>
+                        <h2 style="margin:0;font-size:19px;">"Directorio de Comercios · Planes & KYC"</h2>
                         <div class="stack" style="gap:8px;">
-                            {move || overview.get().map(|o| o.leads).unwrap_or_default().into_iter().map(|l| {
-                                let lid = l.id.clone();
-                                let next_stage = match l.stage.as_str() {
-                                    "NEW" => "CONTACTED",
-                                    "CONTACTED" => "DEMO",
-                                    _ => "ACTIVE",
+                            {move || merchants.get().into_iter().map(|m| {
+                                let mid_kyc = m.id.clone();
+                                let mid_plan = m.id.clone();
+                                let next_plan = match m.plan_id.as_str() {
+                                    "FREEMIUM" => "BASIC",
+                                    "BASIC" => "PRO",
+                                    _ => "PRO",
                                 };
-                                let is_active = l.stage == "ACTIVE";
+                                let kyc_ok = m.kyc_status == "APPROVED";
                                 view! {
                                     <div class="list-item">
                                         <div>
-                                            <div style="font-weight:700;">{l.business_name}</div>
-                                            <div class="muted" style="font-size:12px;">
-                                                {format!("{} · {} · Vol/sem {}", l.owner_name, l.district, format_soles(l.weekly_volume_cents))}
-                                            </div>
+                                            <div style="font-weight:700;">{m.business_name} <span class="badge b-brand">{m.plan_id.clone()}</span></div>
+                                            <div class="muted" style="font-size:12px;">{format!("{} · {} · KYC: {}", m.owner_name, m.district, m.kyc_status)}</div>
                                         </div>
                                         <div class="row">
-                                            <span class=if is_active { "badge b-ok" } else { "badge b-brand" }>{l.stage.clone()}</span>
-                                            {(!is_active).then(|| view! {
-                                                <button type="button" class="btn btn-secondary btn-sm" on:click=move |_| {
-                                                    let id = lid.clone();
+                                            {(!kyc_ok).then(|| view! {
+                                                <button type="button" class="btn btn-ok btn-sm" on:click=move |_| {
+                                                    let id = mid_kyc.clone();
                                                     wasm_bindgen_futures::spawn_local(async move {
-                                                        if api::post_json::<_, GrowthLeadRecord>(
-                                                            &format!("/api/v1/office/leads/{id}/stage"),
-                                                            None,
-                                                            &serde_json::json!({ "stage": next_stage }),
-                                                        ).await.is_ok() {
-                                                            on_toast.run(format!("Lead movido a {next_stage}."));
+                                                        if api::post_json::<_, serde_json::Value>(&format!("/api/v1/office/merchants/{id}/kyc-approve"), None, &serde_json::json!({})).await.is_ok() {
+                                                            on_toast.run("KYC aprobado desde Kuota Office.".into());
                                                             reload.run(());
                                                         }
                                                     });
-                                                }>"Avanzar →"</button>
+                                                }>"Aprobar KYC"</button>
+                                            })}
+                                            {(m.plan_id != "PRO").then(|| view! {
+                                                <button type="button" class="btn btn-secondary btn-sm" on:click=move |_| {
+                                                    let id = mid_plan.clone();
+                                                    wasm_bindgen_futures::spawn_local(async move {
+                                                        if api::post_json::<_, serde_json::Value>(&format!("/api/v1/office/merchants/{id}/plan"), None, &serde_json::json!({ "plan_id": next_plan })).await.is_ok() {
+                                                            on_toast.run(format!("Plan actualizado a {next_plan}."));
+                                                            reload.run(());
+                                                        }
+                                                    });
+                                                }>{format!("Subir a {next_plan}")}</button>
                                             })}
                                         </div>
                                     </div>
                                 }
                             }).collect_view()}
+                        </div>
+                    </section>
+
+                    <section class="card stack">
+                        <h3 style="margin:0;font-size:17px;">"Bandeja Libro de Reclamaciones INDECOPI"</h3>
+                        <div class="stack" style="gap:8px;">
+                            {move || {
+                                let list = complaints.get();
+                                if list.is_empty() {
+                                    view! { <div class="card-soft muted" style="font-size:13px;">"Sin hojas de reclamación pendientes."</div> }.into_any()
+                                } else {
+                                    list.into_iter().map(|c| {
+                                        let sh = c.sheet_number.clone();
+                                        let resolved = c.status == "RESOLVED";
+                                        view! {
+                                            <div class="list-item">
+                                                <div>
+                                                    <div style="font-weight:700;">{format!("{} · {}", c.sheet_number, c.full_name)}</div>
+                                                    <div class="muted" style="font-size:12px;">{format!("{} — {}", c.complaint_type, c.detail)}</div>
+                                                </div>
+                                                {if resolved {
+                                                    view! { <span class="badge b-ok">"Resuelto ✓"</span> }.into_any()
+                                                } else {
+                                                    view! {
+                                                        <button type="button" class="btn btn-ok btn-sm" on:click=move |_| {
+                                                            let sheet = sh.clone();
+                                                            wasm_bindgen_futures::spawn_local(async move {
+                                                                if api::post_json::<_, ComplaintRecord>(
+                                                                    &format!("/api/v1/office/complaints/{sheet}/resolve"),
+                                                                    None,
+                                                                    &serde_json::json!({ "resolution_note": "Atendido y confirmado oficialmente por Kuota Office." }),
+                                                                ).await.is_ok() {
+                                                                    on_toast.run(format!("Reclamo {sheet} resuelto y auditado."));
+                                                                    reload.run(());
+                                                                }
+                                                            });
+                                                        }>"Resolver ✓"</button>
+                                                    }.into_any()
+                                                }}
+                                            </div>
+                                        }
+                                    }).collect_view().into_any()
+                                }
+                            }}
                         </div>
                     </section>
                 </div>

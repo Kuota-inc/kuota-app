@@ -28,6 +28,7 @@ class MainActivity : BridgeActivity() {
         registerPlugin(KuotaIntegrityPlugin::class.java)
         registerPlugin(KuotaPlayIntegrityPlugin::class.java)
         registerPlugin(KuotaFilesPlugin::class.java)
+        registerPlugin(KuotaRustPlugin::class.java)
         super.onCreate(savedInstanceState)
 
         // Crear inmediatamente los canales emergentes (IMPORTANCE_HIGH) con tonos propios de Kuota.

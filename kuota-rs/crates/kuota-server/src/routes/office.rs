@@ -1,6 +1,9 @@
-//! Superficie 2 del Ecosistema Rust: Kuota Office & Growth CRM (`kuota-growth-office`).
-//! - Métricas reales de comercios, MRR por plan, GMV diario, Go-Live Readiness 8 puntos y pipeline Gamarra/Lima.
+//! Superficie dedicada `kuota-office` 100 % Rust (Backoffice Operativo & Cumplimiento):
+//! - Directorio de comercios con gestión de planes (FREEMIUM / BASIC / PRO) y aprobación KYC manual.
+//! - Bandeja del Libro de Reclamaciones INDECOPI con resolución auditada por HMAC-SHA256.
+//! - Monitor Go-Live Readiness (8 controles productivos) y compatibilidad con rutas Growth leads.
 
+use crate::routes::growth;
 use crate::security::api_error;
 use crate::state::AppState;
 use axum::{
@@ -10,8 +13,9 @@ use axum::{
     Json,
 };
 use chrono::Utc;
-use kuota_core::domain::{GoLiveCheck, GrowthLeadRecord, OfficeOverview, SaleStatus};
-use kuota_crypto::random_id;
+use kuota_core::domain::{
+    GoLiveCheck, KycStatusRecord, OfficeMerchantRow, OfficeOverview, SaleStatus,
+};
 use serde::Deserialize;
 use serde_json::json;
 use std::sync::Arc;
@@ -20,10 +24,15 @@ fn build_readiness_checks(state: &AppState, audit_ok: bool) -> Vec<GoLiveCheck> 
     vec![
         GoLiveCheck {
             key: "postgres".into(),
-            label: "Base de datos PostgreSQL + 64 migraciones".into(),
+            label: "Base de datos PostgreSQL + 65 migraciones".into(),
             ok: state.pg_pool.is_some(),
             provider: state.storage_mode.clone(),
-            detail: format!("{} migraciones aplicadas", state.migrations_applied.load(std::sync::atomic::Ordering::Relaxed)),
+            detail: format!(
+                "{} migraciones aplicadas",
+                state
+                    .migrations_applied
+                    .load(std::sync::atomic::Ordering::Relaxed)
+            ),
         },
         GoLiveCheck {
             key: "reniec".into(),
@@ -58,7 +67,11 @@ fn build_readiness_checks(state: &AppState, audit_ok: bool) -> Vec<GoLiveCheck> 
             label: "360 Pay Producción".into(),
             ok: state.config.pay360_api_key.is_some() && !state.config.sandbox,
             provider: "360PAY".into(),
-            detail: if state.config.sandbox { "En modo SANDBOX".into() } else { "Producción activa".into() },
+            detail: if state.config.sandbox {
+                "En modo SANDBOX".into()
+            } else {
+                "Producción activa".into()
+            },
         },
         GoLiveCheck {
             key: "livekit".into(),
@@ -101,6 +114,7 @@ pub async fn get_overview(State(state): State<Arc<AppState>>) -> Json<OfficeOver
         .sum();
 
     let active_products = st.products.values().filter(|p| p.active).count();
+    let open_complaints = st.complaints.iter().filter(|c| c.status != "RESOLVED").count();
     let audit_ok = st.audit_chain.verify(&state.config.audit_secret);
     let checks = build_readiness_checks(&state, audit_ok);
     let ok_count = checks.iter().filter(|c| c.ok).count();
@@ -114,7 +128,7 @@ pub async fn get_overview(State(state): State<Arc<AppState>>) -> Json<OfficeOver
         mrr_cents,
         gmv_today_cents,
         active_products,
-        open_complaints: st.complaints.len(),
+        open_complaints,
         leads_count: st.growth_leads.len(),
         active_leads_count,
         readiness_score_pct,
@@ -136,80 +150,159 @@ pub async fn get_golive_readiness(State(state): State<Arc<AppState>>) -> Json<se
     }))
 }
 
-#[derive(Debug, Deserialize)]
-pub struct CreateLeadPayload {
-    pub business_name: String,
-    pub owner_name: String,
-    pub phone: String,
-    pub district: Option<String>,
-    pub category: Option<String>,
-    pub weekly_volume_cents: Option<i64>,
-    pub assigned_to: Option<String>,
-    pub notes: Option<String>,
+pub async fn list_merchants(State(state): State<Arc<AppState>>) -> Json<serde_json::Value> {
+    let st = state.store.read().await;
+    let items: Vec<OfficeMerchantRow> = st
+        .merchants
+        .values()
+        .map(|m| {
+            let kyc_status = st
+                .kyc_by_merchant
+                .get(&m.summary.id)
+                .map(|k| k.status.clone())
+                .unwrap_or_else(|| "NOT_STARTED".into());
+            OfficeMerchantRow {
+                id: m.summary.id.clone(),
+                business_name: m.summary.business_name.clone(),
+                owner_name: m.summary.owner_name.clone(),
+                phone: m.summary.phone.clone(),
+                district: m.summary.district.clone(),
+                plan_id: m.summary.plan_id.clone(),
+                ruc: m.summary.ruc.clone(),
+                kyc_status,
+                store_slug: m.summary.store_slug.clone(),
+            }
+        })
+        .collect();
+    Json(json!({ "items": items }))
 }
 
-pub async fn create_lead(
+#[derive(Debug, Deserialize)]
+pub struct UpdateMerchantPlanPayload {
+    pub plan_id: String,
+}
+
+pub async fn update_merchant_plan(
     State(state): State<Arc<AppState>>,
-    Json(payload): Json<CreateLeadPayload>,
+    Path(merchant_id): Path<String>,
+    Json(payload): Json<UpdateMerchantPlanPayload>,
 ) -> Response {
-    if payload.business_name.trim().len() < 2 {
+    let plan = payload.plan_id.trim().to_uppercase();
+    if !matches!(plan.as_str(), "FREEMIUM" | "BASIC" | "PRO") {
         return api_error(
             StatusCode::UNPROCESSABLE_ENTITY,
-            "LEAD_INVALID",
-            "El nombre del negocio es obligatorio.",
+            "INVALID_PLAN",
+            "Plan inválido (FREEMIUM, BASIC o PRO).",
         );
     }
     let now_iso = Utc::now().to_rfc3339();
-    let lead = GrowthLeadRecord {
-        id: random_id("lead", 5),
-        business_name: payload.business_name.trim().to_string(),
-        owner_name: payload.owner_name.trim().to_string(),
-        phone: payload.phone.trim().to_string(),
-        district: payload.district.unwrap_or_else(|| "La Victoria · Gamarra".into()),
-        category: payload.category.unwrap_or_else(|| "Comercio MYPE".into()),
-        weekly_volume_cents: payload.weekly_volume_cents.unwrap_or(1_000_000),
-        stage: "NEW".into(),
-        assigned_to: payload.assigned_to.unwrap_or_else(|| "Josué Lovatón".into()),
-        notes: payload.notes.unwrap_or_default(),
-        created_at: now_iso.clone(),
-    };
-    {
+    let updated = {
         let mut st = state.store.write().await;
-        st.growth_leads.insert(0, lead.clone());
+        let Some(m) = st.merchants.get_mut(&merchant_id) else {
+            return api_error(StatusCode::NOT_FOUND, "MERCHANT_NOT_FOUND", "Comercio no encontrado.");
+        };
+        m.summary.plan_id = plan.clone();
+        let summary = m.summary.clone();
         st.audit_chain.append(
             &state.config.audit_secret,
-            "OFFICE",
-            &lead.assigned_to,
-            "GROWTH_LEAD_CREATED",
-            &lead.id,
+            "OFFICE_OPS",
+            "admin",
+            &format!("PLAN_CHANGED_{plan}"),
+            &merchant_id,
             now_iso,
         );
-    }
-    (StatusCode::CREATED, Json(lead)).into_response()
+        summary
+    };
+    Json(updated).into_response()
+}
+
+pub async fn approve_merchant_kyc(
+    State(state): State<Arc<AppState>>,
+    Path(merchant_id): Path<String>,
+) -> Response {
+    let now_iso = Utc::now().to_rfc3339();
+    let rec = {
+        let mut st = state.store.write().await;
+        let Some(m) = st.merchants.get(&merchant_id) else {
+            return api_error(StatusCode::NOT_FOUND, "MERCHANT_NOT_FOUND", "Comercio no encontrado.");
+        };
+        let dni = m.summary.dni.clone();
+        let owner = m.summary.owner_name.clone();
+        let k = KycStatusRecord {
+            merchant_id: merchant_id.clone(),
+            status: "APPROVED".into(),
+            provider: "OFFICE_VERIFIED".into(),
+            session_id: Some(format!("office_kyc_{merchant_id}")),
+            verification_url: None,
+            decision_reason: Some("APPROVED_BY_KUOTA_OFFICE".into()),
+            verified_dni: Some(dni),
+            verified_name: Some(owner),
+            updated_at: now_iso.clone(),
+        };
+        st.kyc_by_merchant.insert(merchant_id.clone(), k.clone());
+        st.audit_chain.append(
+            &state.config.audit_secret,
+            "OFFICE_OPS",
+            "admin",
+            "KYC_APPROVED_OFFICE",
+            &merchant_id,
+            now_iso,
+        );
+        k
+    };
+    Json(rec).into_response()
 }
 
 #[derive(Debug, Deserialize)]
-pub struct UpdateLeadStagePayload {
-    pub stage: String,
+pub struct ResolveComplaintPayload {
+    pub resolution_note: String,
 }
 
-pub async fn update_lead_stage(
+pub async fn resolve_complaint(
     State(state): State<Arc<AppState>>,
-    Path(lead_id): Path<String>,
-    Json(payload): Json<UpdateLeadStagePayload>,
+    Path(sheet_number): Path<String>,
+    Json(payload): Json<ResolveComplaintPayload>,
 ) -> Response {
-    let stage = payload.stage.trim().to_uppercase();
-    if !matches!(stage.as_str(), "NEW" | "CONTACTED" | "DEMO" | "ACTIVE" | "LOST") {
+    let note = payload.resolution_note.trim();
+    if note.len() < 4 {
         return api_error(
             StatusCode::UNPROCESSABLE_ENTITY,
-            "INVALID_STAGE",
-            "Etapa inválida (usa NEW, CONTACTED, DEMO, ACTIVE o LOST).",
+            "RESOLUTION_REQUIRED",
+            "Escribe la nota de respuesta oficial al cliente.",
         );
     }
-    let mut st = state.store.write().await;
-    let Some(lead) = st.growth_leads.iter_mut().find(|l| l.id == lead_id) else {
-        return api_error(StatusCode::NOT_FOUND, "LEAD_NOT_FOUND", "Lead no encontrado.");
+    let now_iso = Utc::now().to_rfc3339();
+    let updated = {
+        let mut st = state.store.write().await;
+        let Some(c) = st
+            .complaints
+            .iter_mut()
+            .find(|c| c.sheet_number.eq_ignore_ascii_case(&sheet_number))
+        else {
+            return api_error(
+                StatusCode::NOT_FOUND,
+                "COMPLAINT_NOT_FOUND",
+                "Hoja de reclamación no encontrada.",
+            );
+        };
+        c.status = "RESOLVED".into();
+        c.resolution_note = Some(note.to_string());
+        let cloned = c.clone();
+        st.audit_chain.append(
+            &state.config.audit_secret,
+            "OFFICE_OPS",
+            "admin",
+            "COMPLAINT_RESOLVED",
+            &cloned.sheet_number,
+            now_iso,
+        );
+        cloned
     };
-    lead.stage = stage;
-    Json(lead.clone()).into_response()
+    state
+        .persist_doc("complaints", &updated.sheet_number, &updated)
+        .await;
+    Json(updated).into_response()
 }
+
+// Re-export delegados de compatibilidad para /api/v1/office/leads
+pub use growth::{create_lead, update_lead_stage};

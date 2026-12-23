@@ -3,6 +3,7 @@ pub mod auth;
 pub mod buyer;
 pub mod contenido;
 pub mod cx;
+pub mod growth;
 pub mod health;
 pub mod kyc;
 pub mod landing;
@@ -13,6 +14,7 @@ pub mod payments;
 pub mod reconciliation;
 pub mod sales;
 pub mod store;
+pub mod studio;
 pub mod whatsapp;
 
 use crate::state::AppState;
@@ -86,21 +88,38 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route("/buyer/orders", get(buyer::list_orders).post(buyer::create_order))
         // MCP alias bajo /api/v1/mcp
         .route("/mcp", post(mcp::handle_mcp_rpc))
-        // Ecosistema Kuota 100% Rust: Libro de Reclamaciones, Office/Growth, Contenido, CX y Archify
+        // Ecosistema Kuota 100% Rust: Landing, Studio, Office, Growth, Contenido, CX y Archify
         .route("/public/complaints", get(landing::list_complaints).post(landing::create_complaint))
+        .route("/studio/overview", get(studio::get_overview))
+        .route("/studio/theme", put(studio::update_theme))
+        .route("/studio/orders/{order_id}/status", post(studio::update_order_status))
         .route("/office/overview", get(office::get_overview))
         .route("/office/golive-readiness", get(office::get_golive_readiness))
+        .route("/office/merchants", get(office::list_merchants))
+        .route("/office/merchants/{merchant_id}/plan", post(office::update_merchant_plan))
+        .route("/office/merchants/{merchant_id}/kyc-approve", post(office::approve_merchant_kyc))
+        .route("/office/complaints/{sheet_number}/resolve", post(office::resolve_complaint))
         .route("/office/leads", post(office::create_lead))
         .route("/office/leads/{lead_id}/stage", post(office::update_lead_stage))
+        .route("/growth/overview", get(growth::get_overview))
+        .route("/growth/campaigns", post(growth::create_campaign))
+        .route("/growth/campaigns/{campaign_id}/redeem", post(growth::redeem_campaign))
+        .route("/growth/leads", post(growth::create_lead))
+        .route("/growth/leads/{lead_id}/stage", post(growth::update_lead_stage))
         .route("/contenido/posts", get(contenido::list_posts).post(contenido::create_post))
         .route("/contenido/posts/{post_id}/status", post(contenido::update_post_status))
         .route("/contenido/generate", post(contenido::generate_copy))
         .route("/cx/overview", get(cx::get_overview))
         .route("/cx/calls", post(cx::create_call))
         .route("/cx/calls/{call_id}/resolve", post(cx::resolve_call))
+        .route("/cx/voice/turn", post(cx::process_voice_turn))
         .route("/cx/livekit/token", post(cx::mint_livekit_token))
+        .route("/cx/livekit/webhook", post(cx::ingest_livekit_or_sip_webhook))
+        .route("/cx/sip/event", post(cx::ingest_livekit_or_sip_webhook))
         .route("/archify/audits", get(archify::list_audits))
-        .route("/archify/audits/run", post(archify::run_audit));
+        .route("/archify/audits/run", post(archify::run_audit))
+        .route("/archify/audits/{audit_id}/export", get(archify::export_audit_markdown))
+        .route("/archify/scan-url", post(archify::scan_live_url));
 
     let dist_dir = state.config.web_dist_dir.clone();
     let index_file = dist_dir.join("index.html");
@@ -111,7 +130,14 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route("/mcp", post(mcp::handle_mcp_rpc))
         .route("/.well-known/ucp", get(mcp::ucp_manifest))
         .route("/landing", get(landing::ssr_landing_home))
-        .route("/landing/libro-de-reclamaciones", get(landing::ssr_libro_reclamaciones))
+        .route("/landing/payments", get(landing::ssr_landing_payments))
+        .route("/landing/rocki", get(landing::ssr_landing_rocki))
+        .route("/landing/agentic", get(landing::ssr_landing_agentic))
+        .route("/landing/comprar-con-ia", get(landing::ssr_landing_comprar))
+        .route(
+            "/landing/libro-de-reclamaciones",
+            get(landing::ssr_libro_reclamaciones).post(landing::ssr_submit_libro_reclamaciones),
+        )
         .route("/landing/privacidad", get(landing::ssr_privacidad))
         .route("/landing/terminos", get(landing::ssr_terminos))
         .route("/t/{slug}", get(store::ssr_storefront_page))

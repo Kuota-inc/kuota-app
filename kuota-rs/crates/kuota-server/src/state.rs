@@ -64,12 +64,15 @@ pub struct MemoryStore {
     pub vouchers: Vec<VoucherRecord>,
     pub bank_entries: Vec<BankEntryRecord>,
     pub bank_dedupe_hashes: HashSet<String>,
-    // Ecosistema completo Rust: Landing (Libro Reclamaciones), Office/Growth, Contenido, CX y Archify
+    // Ecosistema completo Rust: Landing (Libro Reclamaciones), Office, Growth, Studio, Contenido, CX y Archify
     pub complaints: Vec<ComplaintRecord>,
     pub growth_leads: Vec<GrowthLeadRecord>,
+    pub growth_campaigns: Vec<GrowthCampaignRecord>,
+    pub studio_themes: HashMap<String, StoreStudioTheme>,
     pub content_posts: Vec<ContentPostRecord>,
     pub cx_calls: Vec<CxCallRecord>,
     pub archify_audits: Vec<ArchifyAuditReport>,
+    pub archify_url_scans: Vec<LiveUrlScanReport>,
 }
 
 pub struct AppState {
@@ -78,7 +81,7 @@ pub struct AppState {
     pub migrations_applied: std::sync::Arc<AtomicUsize>,
     pub storage_mode: String,
     pub http: reqwest::Client,
-    pub store: RwLock<MemoryStore>,
+    pub store: std::sync::Arc<RwLock<MemoryStore>>,
     pub sync_tx: broadcast::Sender<SyncEvent>,
     pub sync_version: AtomicU64,
     pub active_sse: AtomicUsize,
@@ -92,6 +95,11 @@ impl AppState {
         let migrations_applied = std::sync::Arc::new(AtomicUsize::new(0));
         let mut storage_mode = "IN_MEMORY_SANDBOX".to_string();
 
+        let (sync_tx, _) = broadcast::channel(4096);
+        let mut initial_store = MemoryStore::default();
+        seed_demo_data(&mut initial_store, &config);
+        let store = std::sync::Arc::new(RwLock::new(initial_store));
+
         if let Some(ref url) = config.database_url {
             match PgPoolOptions::new()
                 .max_connections(20)
@@ -101,16 +109,18 @@ impl AppState {
             {
                 Ok(pool) => {
                     tracing::info!("Conectado a PostgreSQL (pool 20 conexiones)");
-                    // Ejecutar migraciones en segundo plano (timeout 5 s) para no bloquear nunca el puerto HTTP/healthcheck
+                    // Ejecutar migraciones e hidratación durable en segundo plano (timeout 5 s) para no bloquear el puerto HTTP
                     let mig_counter = migrations_applied.clone();
                     let mig_dir = config.migrations_dir.clone();
                     let mig_url_opt = config.migrate_database_url.clone();
                     let runtime_pool = pool.clone();
+                    let store_arc = store.clone();
                     tokio::spawn(run_background_migrations(
                         mig_url_opt,
                         runtime_pool,
                         mig_dir,
                         mig_counter,
+                        store_arc,
                     ));
                     pg_pool = Some(pool);
                     storage_mode = "POSTGRESQL_POOL".to_string();
@@ -123,13 +133,9 @@ impl AppState {
 
         let http = reqwest::Client::builder()
             .timeout(std::time::Duration::from_secs(10))
-            .user_agent("KuotaRustServer/5.23.0")
+            .user_agent("KuotaRustServer/5.24.0")
             .build()
             .expect("reqwest client rustls");
-
-        let (sync_tx, _) = broadcast::channel(4096);
-        let mut store = MemoryStore::default();
-        seed_demo_data(&mut store, &config);
 
         Self {
             config,
@@ -137,12 +143,18 @@ impl AppState {
             migrations_applied,
             storage_mode,
             http,
-            store: RwLock::new(store),
+            store,
             sync_tx,
             sync_version: AtomicU64::new(1),
             active_sse: AtomicUsize::new(0),
             rate_limits: RwLock::new(HashMap::new()),
             started_at: Instant::now(),
+        }
+    }
+
+    pub async fn persist_doc<T: serde::Serialize>(&self, collection: &str, doc_id: &str, value: &T) {
+        if let Some(ref pool) = self.pg_pool {
+            db::persist_document(pool, collection, doc_id, value).await;
         }
     }
 
@@ -184,6 +196,7 @@ async fn run_background_migrations(
     runtime_pool: PgPool,
     mig_dir: std::path::PathBuf,
     mig_counter: std::sync::Arc<AtomicUsize>,
+    store: std::sync::Arc<RwLock<MemoryStore>>,
 ) {
     let applied_res = if let Some(mig_url) = mig_url_opt {
         match PgPoolOptions::new()
@@ -212,6 +225,78 @@ async fn run_background_migrations(
         Err(err) => {
             tracing::warn!(error = %err, "Error sincronizando migraciones SQLx en segundo plano");
         }
+    }
+
+    // Hidratar estado persistido desde public.kuota_rust_documents (migración 0065)
+    let themes: Vec<StoreStudioTheme> = db::load_collection(&runtime_pool, "studio_themes").await;
+    let campaigns: Vec<GrowthCampaignRecord> = db::load_collection(&runtime_pool, "growth_campaigns").await;
+    let leads: Vec<GrowthLeadRecord> = db::load_collection(&runtime_pool, "growth_leads").await;
+    let complaints: Vec<ComplaintRecord> = db::load_collection(&runtime_pool, "complaints").await;
+    let posts: Vec<ContentPostRecord> = db::load_collection(&runtime_pool, "content_posts").await;
+    let calls: Vec<CxCallRecord> = db::load_collection(&runtime_pool, "cx_calls").await;
+    let audits: Vec<ArchifyAuditReport> = db::load_collection(&runtime_pool, "archify_audits").await;
+    let url_scans: Vec<LiveUrlScanReport> = db::load_collection(&runtime_pool, "archify_url_scans").await;
+
+    let mut hydrated = 0usize;
+    {
+        let mut st = store.write().await;
+        for t in themes {
+            st.studio_themes.insert(t.merchant_id.clone(), t);
+            hydrated += 1;
+        }
+        for c in campaigns {
+            if !st.growth_campaigns.iter().any(|x| x.id == c.id) {
+                st.growth_campaigns.insert(0, c);
+                hydrated += 1;
+            }
+        }
+        for l in leads {
+            if let Some(pos) = st.growth_leads.iter().position(|x| x.id == l.id) {
+                st.growth_leads[pos] = l;
+            } else {
+                st.growth_leads.insert(0, l);
+            }
+            hydrated += 1;
+        }
+        for comp in complaints {
+            if let Some(pos) = st.complaints.iter().position(|x| x.sheet_number == comp.sheet_number) {
+                st.complaints[pos] = comp;
+            } else {
+                st.complaints.insert(0, comp);
+            }
+            hydrated += 1;
+        }
+        for p in posts {
+            if let Some(pos) = st.content_posts.iter().position(|x| x.id == p.id) {
+                st.content_posts[pos] = p;
+            } else {
+                st.content_posts.insert(0, p);
+            }
+            hydrated += 1;
+        }
+        for call in calls {
+            if let Some(pos) = st.cx_calls.iter().position(|x| x.id == call.id) {
+                st.cx_calls[pos] = call;
+            } else {
+                st.cx_calls.insert(0, call);
+            }
+            hydrated += 1;
+        }
+        for a in audits {
+            if !st.archify_audits.iter().any(|x| x.id == a.id) {
+                st.archify_audits.insert(0, a);
+                hydrated += 1;
+            }
+        }
+        for s in url_scans {
+            if !st.archify_url_scans.iter().any(|x| x.id == s.id) {
+                st.archify_url_scans.insert(0, s);
+                hydrated += 1;
+            }
+        }
+    }
+    if hydrated > 0 {
+        tracing::info!(hydrated, "Estado durable del ecosistema Rust hidratado desde PostgreSQL");
     }
 }
 
@@ -563,6 +648,51 @@ fn seed_demo_data(store: &mut MemoryStore, cfg: &AppConfig) {
         rejected_reason: None,
         created_at: (now - Duration::minutes(41)).to_rfc3339(),
     });
+
+    // Seed Kuota Studio themes & Kuota Growth campaigns
+    store.studio_themes.insert(
+        m1_id.clone(),
+        StoreStudioTheme {
+            merchant_id: m1_id.clone(),
+            slug: "moda-gamarra".into(),
+            display_name: "Moda Gamarra Studio".into(),
+            tagline: "Algodón Pima peruano directo de taller · Boleta SUNAT al instante".into(),
+            primary_hex: "#1A3BB0".into(),
+            accent_hex: "#0B2545".into(),
+            whatsapp_number: "51999111222".into(),
+            pickup_address: "Galería Guizado, Jr. Gamarra 742, La Victoria".into(),
+            delivery_enabled: true,
+            delivery_fee_cents: 1200,
+            auto_sunat_boleta: true,
+            published: true,
+            updated_at: now_iso.clone(),
+        },
+    );
+
+    store.growth_campaigns = vec![
+        GrowthCampaignRecord {
+            id: "cmp_gam_01".into(),
+            code: "GAMARRA1G".into(),
+            name: "Lanzamiento Gamarra Científica Founders".into(),
+            channel: "CAMPO_GAMARRA".into(),
+            incentive: "Primer mes Plan Basic S/ 0 + Validador Yape gratis".into(),
+            redemptions: 42,
+            target_signups: 100,
+            active: true,
+            created_at: (now - Duration::days(3)).to_rfc3339(),
+        },
+        GrowthCampaignRecord {
+            id: "cmp_ref_02".into(),
+            code: "KUOTAPAY1".into(),
+            name: "Migración desde POS 3.45% a KuotaPay 1%".into(),
+            channel: "LINKEDIN_TIKTOK".into(),
+            incentive: "Bono S/ 30 en comisiones KuotaPay al completar 5 cobros".into(),
+            redemptions: 19,
+            target_signups: 80,
+            active: true,
+            created_at: (now - Duration::days(1)).to_rfc3339(),
+        },
+    ];
 
     // Seed Ecosistema Completo Rust: Growth Leads, Contenido, CX VoIP y Archify
     store.growth_leads = vec![

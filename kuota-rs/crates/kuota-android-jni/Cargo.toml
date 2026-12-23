@@ -12,5 +12,6 @@ crate-type = ["cdylib", "rlib"]
 
 [dependencies]
 kuota-core = { path = "../kuota-core" }
+kuota-crypto = { path = "../kuota-crypto" }
 jni = "0.21"
 serde_json.workspace = true

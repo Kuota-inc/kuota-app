@@ -9,7 +9,7 @@ members = [
 ]
 
 [workspace.package]
-version = "5.23.0"
+version = "5.24.0"
 edition = "2024"
 authors = ["Kuota Peru <hola@kuota.pro>"]
 license = "Proprietary"

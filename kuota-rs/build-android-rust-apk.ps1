@@ -8,7 +8,7 @@
 param(
     [string]$ApiBaseUrl = "",
     [string]$NdkPath = "C:\Users\josem\AppData\Local\Android\Sdk\ndk\27.2.12479018",
-    [string]$OutputApk = "c:\Users\josem\OneDrive\Escritorio\Kuota Android\releases\Kuota-Rust-v5.23.0.apk",
+    [string]$OutputApk = "c:\Users\josem\OneDrive\Escritorio\Kuota Android\releases\Kuota-Rust-v5.24.0.apk",
     [switch]$SkipWasmBuild
 )
 

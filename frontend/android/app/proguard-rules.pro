@@ -28,6 +28,7 @@
 -keep class pe.kuota.app.MainActivity { *; }
 -keep class pe.kuota.app.KuotaNotificationService { *; }
 -keep class pe.kuota.app.KuotaRustBridge { *; }
+-keep class pe.kuota.app.KuotaRustPlugin { *; }
 -keep class pe.kuota.app.KuotaBootReceiver { *; }
 -keep class pe.kuota.app.KuotaWidgetProvider { *; }
 -keep class pe.kuota.app.KuotaBackgroundSyncWorker { *; }

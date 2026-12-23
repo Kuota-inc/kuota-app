@@ -115,6 +115,53 @@ pub async fn count_applied_migrations(pool: &PgPool) -> Result<usize, String> {
     Ok(cnt.max(0) as usize)
 }
 
+/// Persiste un documento JSONB del ecosistema Rust en `public.kuota_rust_documents` (migración 0065).
+pub async fn persist_document<T: serde::Serialize>(
+    pool: &PgPool,
+    collection: &str,
+    doc_id: &str,
+    value: &T,
+) {
+    let Ok(payload) = serde_json::to_value(value) else {
+        return;
+    };
+    let _ = sqlx::query(
+        "INSERT INTO public.kuota_rust_documents (collection, doc_id, payload, updated_at)
+         VALUES ($1, $2, $3, NOW())
+         ON CONFLICT (collection, doc_id) DO UPDATE SET
+           payload = EXCLUDED.payload,
+           updated_at = NOW()",
+    )
+    .bind(collection)
+    .bind(doc_id)
+    .bind(payload)
+    .execute(pool)
+    .await;
+}
+
+/// Lee todos los documentos persistidos de una colección desde PostgreSQL 18.
+pub async fn load_collection<T: serde::de::DeserializeOwned>(
+    pool: &PgPool,
+    collection: &str,
+) -> Vec<T> {
+    let Ok(rows) = sqlx::query(
+        "SELECT payload FROM public.kuota_rust_documents
+         WHERE collection = $1 ORDER BY updated_at DESC LIMIT 500",
+    )
+    .bind(collection)
+    .fetch_all(pool)
+    .await
+    else {
+        return vec![];
+    };
+    rows.into_iter()
+        .filter_map(|r| {
+            let val: serde_json::Value = r.try_get("payload").ok()?;
+            serde_json::from_value::<T>(val).ok()
+        })
+        .collect()
+}
+
 pub async fn lookup_reniec_cache(pool: &PgPool, dni: &str) -> Option<DniLookupResult> {
     let row = sqlx::query(
         "SELECT dni, nombres, apellido_paterno, apellido_materno, full_name, source, expires_at
