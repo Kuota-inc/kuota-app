@@ -1,16 +1,42 @@
 {
-  "updated_at": "2026-12-22 23:33 UTC",
+  "updated_at": "2026-12-23 00:04 UTC",
   "branch": "main",
-  "latest_sha": "4a769b73e568dba7ac5b36b9b8fa82601cef6542",
-  "latest_short_sha": "4a769b7",
+  "latest_sha": "565253213ea457d97e3ea458879de29488f5e1fe",
+  "latest_short_sha": "5652532",
   "events": [
+    {
+      "sha": "565253213ea457d97e3ea458879de29488f5e1fe",
+      "short_sha": "5652532",
+      "author": "Kuota",
+      "subject": "fix(kuota-rs): align SQLx schema_migrations table with Node.js (version, checksum, applied_at)",
+      "timestamp": 1797984222,
+      "rel_time": "Hace un momento",
+      "date": "Tue Dec 22 19:03:42 2026 -0500",
+      "is_agent": false,
+      "tag": "Fix",
+      "badge_class": "fix",
+      "url": "https://github.com/Kuota-inc/kuota-app/commit/565253213ea457d97e3ea458879de29488f5e1fe"
+    },
+    {
+      "sha": "1ee0e72b788671e68319fa56794ef7d7cf61ca81",
+      "short_sha": "1ee0e72",
+      "author": "kuota-portal-agent[bot]",
+      "subject": "chore(agent): sync portal with commit 4a769b7 [skip ci]",
+      "timestamp": 1797982412,
+      "rel_time": "Hace 30 min",
+      "date": "Tue Dec 22 23:33:32 2026 +0000",
+      "is_agent": true,
+      "tag": "Agente Kuota",
+      "badge_class": "agent",
+      "url": "https://github.com/Kuota-inc/kuota-app/commit/1ee0e72b788671e68319fa56794ef7d7cf61ca81"
+    },
     {
       "sha": "4a769b73e568dba7ac5b36b9b8fa82601cef6542",
       "short_sha": "4a769b7",
       "author": "Kuota",
       "subject": "feat(kuota-rs): full 6-surface Rust ecosystem (App, Landing, Office, Contenido, CX LiveKit, Archify), 64 SQL migrations & Android JNI bridge",
       "timestamp": 1797982377,
-      "rel_time": "Hace un momento",
+      "rel_time": "Hace 31 min",
       "date": "Tue Dec 22 18:32:57 2026 -0500",
       "is_agent": false,
       "tag": "Feature",
@@ -101,7 +127,7 @@
       "author": "kuota-portal-agent[bot]",
       "subject": "chore(agent): sync portal with commit 858d16f [skip ci]",
       "timestamp": 1797922052,
-      "rel_time": "Hace 16 h",
+      "rel_time": "Hace 17 h",
       "date": "Tue Dec 22 06:47:32 2026 +0000",
       "is_agent": true,
       "tag": "Agente Kuota",
@@ -114,7 +140,7 @@
       "author": "Kuota",
       "subject": "feat(scale-10k): v5.23.0 group-commit audit, Redis session cache, Edge/ETag catalog cache, N+1 fix, SSE anti-storm & k6 load test",
       "timestamp": 1797922002,
-      "rel_time": "Hace 16 h",
+      "rel_time": "Hace 17 h",
       "date": "Tue Dec 22 01:46:42 2026 -0500",
       "is_agent": false,
       "tag": "Fix",
@@ -237,32 +263,6 @@
       "tag": "Sync / Rebase",
       "badge_class": "sync",
       "url": "https://github.com/Kuota-inc/kuota-app/commit/da7a8e7a5848e68902d683b3d132b87d33984b77"
-    },
-    {
-      "sha": "9d27d811c8749599a3c7a12cff40971fc67e651f",
-      "short_sha": "9d27d81",
-      "author": "kuota-portal-agent[bot]",
-      "subject": "chore(agent): sync portal with commit c5f33df [skip ci]",
-      "timestamp": 1797823752,
-      "rel_time": "Hace 1 d",
-      "date": "Mon Dec 21 03:29:12 2026 +0000",
-      "is_agent": true,
-      "tag": "Agente Kuota",
-      "badge_class": "agent",
-      "url": "https://github.com/Kuota-inc/kuota-app/commit/9d27d811c8749599a3c7a12cff40971fc67e651f"
-    },
-    {
-      "sha": "c5f33dfcd45d5fa74d83dc18d24c96ca71f063fd",
-      "short_sha": "c5f33df",
-      "author": "Kuota",
-      "subject": "security(play-integrity): enforce Android signing certificate SHA-256 allowlist",
-      "timestamp": 1797823661,
-      "rel_time": "Hace 1 d",
-      "date": "Sun Dec 20 22:27:41 2026 -0500",
-      "is_agent": false,
-      "tag": "Commit",
-      "badge_class": "commit",
-      "url": "https://github.com/Kuota-inc/kuota-app/commit/c5f33dfcd45d5fa74d83dc18d24c96ca71f063fd"
     }
   ]
 }
