@@ -38,6 +38,11 @@ async fn test_app() -> axum::Router {
         livekit_url: "wss://cx.kuota.pro".into(),
         livekit_api_key: Some("devkey_test".into()),
         livekit_api_secret: Some("super_secret_livekit_key_0123456789".into()),
+        android_package: "pe.kuota.app".into(),
+        android_sha256_fingerprints: vec![
+            "A6:AC:9D:5D:ED:5A:CD:78:79:EB:08:21:A8:68:FF:17:5E:EF:E1:91:48:C3:9B:D4:15:A3:BA:E9:C8:64:5F:32".into(),
+        ],
+        sentry_dsn: None,
     };
     let state = Arc::new(AppState::initialize(cfg).await);
     build_app(state)
@@ -713,4 +718,22 @@ async fn ecosystem_all_5_surfaces_in_rust_e2e() {
             assert!(res.headers().contains_key(hdr), "falta cabecera OWASP {hdr} en {sub}");
         }
     }
+
+    // 11. Android Digital Asset Links + Didit KYC callback SSR 0-JS
+    let (st, _, links) = json_call(&app, Method::GET, "/.well-known/assetlinks.json", None, None).await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(links[0]["target"]["package_name"], "pe.kuota.app");
+    assert!(!links[0]["target"]["sha256_cert_fingerprints"].as_array().unwrap().is_empty());
+
+    let req = Request::builder()
+        .method(Method::GET)
+        .uri("/kyc/callback?status=Approved&session_id=didit_ok_01")
+        .body(Body::empty())
+        .unwrap();
+    let res = app.clone().oneshot(req).await.unwrap();
+    assert_eq!(res.status(), StatusCode::OK);
+    let body_bytes = axum::body::to_bytes(res.into_body(), 1024 * 64).await.unwrap();
+    let body_str = String::from_utf8_lossy(&body_bytes);
+    assert!(body_str.contains("kuota://kyc/callback?session_id=didit_ok_01"));
+    assert!(!body_str.contains("<script"));
 }

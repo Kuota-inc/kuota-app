@@ -4,6 +4,7 @@
 //! Kuota Contenido, Kuota CX Voice y Kuota Arch (Archify), alineado a `docs/DESIGN.md`.
 
 pub mod api;
+pub mod native_bridge;
 pub mod views;
 
 use kuota_core::domain::{AuthResponse, UserRole};
@@ -42,6 +43,13 @@ pub fn App() -> impl IntoView {
     let (surface, set_surface) = signal(initial_surface_from_hash());
     let (session, set_session) = signal::<Option<AuthResponse>>(None);
     let (toast_msg, set_toast_msg) = signal::<Option<String>>(None);
+    let (runtime_badge, set_runtime_badge) = signal(native_bridge::NativeRustRuntime::default());
+
+    Effect::new(move |_| {
+        wasm_bindgen_futures::spawn_local(async move {
+            set_runtime_badge.set(native_bridge::probe_native_runtime().await);
+        });
+    });
 
     let show_toast = Callback::new(move |msg: String| {
         set_toast_msg.set(Some(msg));
@@ -90,7 +98,12 @@ pub fn App() -> impl IntoView {
                     <button type="button" class=move || if surface.get() == "cx" { "tab active" } else { "tab" } on:click=move |_| set_surface.set("cx".into())>"CX Voice"</button>
                     <button type="button" class=move || if surface.get() == "archify" { "tab active" } else { "tab" } on:click=move |_| set_surface.set("archify".into())>"Archify"</button>
                 </div>
-                <a class="btn btn-secondary btn-sm" href=landing_href target="_blank">"Landing kuota.pro ↗"</a>
+                <div class="row" style="gap:6px;align-items:center;">
+                    <span class="pill" title="Motor de ejecución 100 % Rust">
+                        {move || runtime_badge.get().label}
+                    </span>
+                    <a class="btn btn-secondary btn-sm" href=landing_href target="_blank">"Landing kuota.pro ↗"</a>
+                </div>
             </div>
 
             {move || match surface.get().as_str() {

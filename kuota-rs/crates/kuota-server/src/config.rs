@@ -40,6 +40,23 @@ pub struct AppConfig {
     pub livekit_url: String,
     pub livekit_api_key: Option<String>,
     pub livekit_api_secret: Option<String>,
+    // Android App Links (Digital Asset Links) & Sentry Telemetry
+    pub android_package: String,
+    pub android_sha256_fingerprints: Vec<String>,
+    pub sentry_dsn: Option<String>,
+}
+
+fn normalize_sha256_fingerprint(raw: &str) -> Option<String> {
+    let hex_only: String = raw
+        .chars()
+        .filter(|c| c.is_ascii_hexdigit())
+        .map(|c| c.to_ascii_uppercase())
+        .collect();
+    if hex_only.len() != 64 {
+        return None;
+    }
+    let pairs: Vec<&str> = (0..64).step_by(2).map(|i| &hex_only[i..i + 2]).collect();
+    Some(pairs.join(":"))
 }
 
 impl AppConfig {
@@ -109,6 +126,17 @@ impl AppConfig {
             livekit_url: opt_env("LIVEKIT_URL").unwrap_or_else(|| "wss://cx.kuota.pro".into()),
             livekit_api_key: opt_env("LIVEKIT_API_KEY"),
             livekit_api_secret: opt_env("LIVEKIT_API_SECRET"),
+            android_package: opt_env("KUOTA_ANDROID_PACKAGE")
+                .unwrap_or_else(|| "pe.kuota.app".into()),
+            android_sha256_fingerprints: {
+                let raw = opt_env("KUOTA_ANDROID_SHA256_CERT_FINGERPRINTS").unwrap_or_else(|| {
+                    "a6ac9d5ded5acd7879eb0821a868ff175eefe19148c39bd415a3bae9c8645f32".into()
+                });
+                raw.split([',', ';', ' '])
+                    .filter_map(normalize_sha256_fingerprint)
+                    .collect()
+            },
+            sentry_dsn: opt_env("SENTRY_DSN"),
         }
     }
 

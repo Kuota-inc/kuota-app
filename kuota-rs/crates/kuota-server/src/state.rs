@@ -158,6 +158,23 @@ impl AppState {
         }
     }
 
+    /// Devuelve el total real de migraciones aplicadas (si el contador aún está en 0 tras
+    /// un arranque en frío en Railway, consulta `schema_migrations` directamente en <5 ms).
+    pub async fn current_migrations_applied(&self) -> usize {
+        let cached = self.migrations_applied.load(Ordering::Relaxed);
+        if cached > 0 {
+            return cached;
+        }
+        if let Some(ref pool) = self.pg_pool
+            && let Ok(cnt) = db::count_applied_migrations(pool).await
+            && cnt > 0
+        {
+            self.migrations_applied.store(cnt, Ordering::Relaxed);
+            return cnt;
+        }
+        0
+    }
+
     pub fn next_sync_version(&self) -> u64 {
         self.sync_version.fetch_add(1, Ordering::SeqCst) + 1
     }

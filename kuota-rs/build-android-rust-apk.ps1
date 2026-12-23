@@ -9,7 +9,9 @@ param(
     [string]$ApiBaseUrl = "",
     [string]$NdkPath = "C:\Users\josem\AppData\Local\Android\Sdk\ndk\27.2.12479018",
     [string]$OutputApk = "c:\Users\josem\OneDrive\Escritorio\Kuota Android\releases\Kuota-Rust-v5.24.0.apk",
-    [switch]$SkipWasmBuild
+    [string]$OutputAab = "c:\Users\josem\OneDrive\Escritorio\Kuota Android\releases\Kuota-Rust-v5.24.0.aab",
+    [switch]$SkipWasmBuild,
+    [switch]$SkipAabBuild
 )
 
 $ErrorActionPreference = "Stop"
@@ -88,8 +90,12 @@ try {
     try {
         $env:JAVA_HOME = "C:\tools\jdk-21"
         $env:ANDROID_HOME = "C:\Users\josem\AppData\Local\Android\Sdk"
-        .\gradlew.bat assembleRelease --no-daemon
-        if ($LASTEXITCODE -ne 0) { throw "Gradle assembleRelease falló" }
+        if ($SkipAabBuild) {
+            .\gradlew.bat assembleRelease --no-daemon
+        } else {
+            .\gradlew.bat assembleRelease bundleRelease --no-daemon
+        }
+        if ($LASTEXITCODE -ne 0) { throw "Gradle release build falló" }
     } finally {
         Pop-Location
     }
@@ -104,6 +110,16 @@ try {
     New-Item -ItemType Directory -Force -Path $outDir | Out-Null
     Copy-Item $builtApk $OutputApk -Force
     Write-Host "==> APK Rust generado exitosamente: $OutputApk" -ForegroundColor Green
+
+    if (-not $SkipAabBuild) {
+        $builtAab = Join-Path $AndroidDir "app\build\outputs\bundle\release\app-release.aab"
+        if (Test-Path $builtAab) {
+            $aabDir = Split-Path $OutputAab -Parent
+            New-Item -ItemType Directory -Force -Path $aabDir | Out-Null
+            Copy-Item $builtAab $OutputAab -Force
+            Write-Host "==> AAB Rust (Google Play) generado exitosamente: $OutputAab" -ForegroundColor Green
+        }
+    }
 } finally {
     # Restaurar assets/public original para no afectar compilaciones del frontend React existente
     if ($hadBackup -and (Test-Path $AssetsBackup)) {

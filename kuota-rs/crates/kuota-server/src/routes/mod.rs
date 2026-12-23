@@ -129,6 +129,8 @@ pub fn router(state: Arc<AppState>) -> Router {
         .nest("/api/v1", api_v1)
         .route("/mcp", post(mcp::handle_mcp_rpc))
         .route("/.well-known/ucp", get(mcp::ucp_manifest))
+        .route("/.well-known/assetlinks.json", get(health::android_assetlinks))
+        .route("/kyc/callback", get(health::kyc_callback_ssr))
         .route("/landing", get(landing::ssr_landing_home))
         .route("/landing/payments", get(landing::ssr_landing_payments))
         .route("/landing/rocki", get(landing::ssr_landing_rocki))

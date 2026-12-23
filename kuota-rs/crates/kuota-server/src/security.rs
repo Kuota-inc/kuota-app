@@ -65,7 +65,21 @@ pub async fn security_headers_and_rate_limit(
         }
     }
 
+    let method_str = req.method().to_string();
+    let path_str = req.uri().path().to_string();
     let mut res = next.run(req).await;
+    if res.status().is_server_error()
+        && let Some(ref dsn) = state.config.sentry_dsn
+    {
+        spawn_sentry_envelope(
+            state.http.clone(),
+            dsn.clone(),
+            req_id.clone(),
+            method_str,
+            path_str,
+            res.status().as_u16(),
+        );
+    }
     let headers = res.headers_mut();
     if let Ok(val) = HeaderValue::from_str(&req_id) {
         headers.insert(HeaderName::from_static("x-request-id"), val);
@@ -144,4 +158,63 @@ pub async fn require_session(
         ));
     }
     Ok(sess.subject_id.clone())
+}
+
+/// Envía eventos HTTP 5xx a Sentry vía Envelope API en Rust puro (sin PII) cuando `SENTRY_DSN` está configurado.
+fn spawn_sentry_envelope(
+    http: reqwest::Client,
+    dsn: String,
+    request_id: String,
+    method: String,
+    path: String,
+    status: u16,
+) {
+    tokio::spawn(async move {
+        let Ok(parsed) = reqwest::Url::parse(&dsn) else {
+            return;
+        };
+        let public_key = parsed.username();
+        let Some(host) = parsed.host_str() else {
+            return;
+        };
+        let project_id = parsed.path().trim_matches('/');
+        if public_key.is_empty() || project_id.is_empty() {
+            return;
+        }
+        let envelope_url = format!(
+            "{}://{}/api/{}/envelope/",
+            parsed.scheme(),
+            host,
+            project_id
+        );
+        let event_id = Uuid::new_v4().simple().to_string();
+        let sent_at = chrono::Utc::now().to_rfc3339();
+        let header_line = serde_json::json!({
+            "event_id": event_id,
+            "sent_at": sent_at,
+            "dsn": dsn
+        });
+        let item_header = serde_json::json!({ "type": "event" });
+        let event_body = serde_json::json!({
+            "event_id": event_id,
+            "level": "error",
+            "platform": "rust",
+            "release": format!("kuota-server@{}", kuota_core::KUOTA_API_VERSION),
+            "message": format!("HTTP {status} on {method} {path}"),
+            "tags": {
+                "engine": "kuota-rust-axum",
+                "http_status": status.to_string(),
+                "request_id": request_id
+            }
+        });
+        let payload = format!("{header_line}\n{item_header}\n{event_body}\n");
+        let auth = format!("Sentry sentry_version=7, sentry_key={public_key}, sentry_client=kuota-rust/5.24");
+        let _ = http
+            .post(&envelope_url)
+            .header("Content-Type", "application/x-sentry-envelope")
+            .header("X-Sentry-Auth", auth)
+            .body(payload)
+            .send()
+            .await;
+    });
 }

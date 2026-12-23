@@ -20,19 +20,18 @@ use serde::Deserialize;
 use serde_json::json;
 use std::sync::Arc;
 
-fn build_readiness_checks(state: &AppState, audit_ok: bool) -> Vec<GoLiveCheck> {
+fn build_readiness_checks(
+    state: &AppState,
+    audit_ok: bool,
+    migrations_count: usize,
+) -> Vec<GoLiveCheck> {
     vec![
         GoLiveCheck {
             key: "postgres".into(),
             label: "Base de datos PostgreSQL + 65 migraciones".into(),
             ok: state.pg_pool.is_some(),
             provider: state.storage_mode.clone(),
-            detail: format!(
-                "{} migraciones aplicadas",
-                state
-                    .migrations_applied
-                    .load(std::sync::atomic::Ordering::Relaxed)
-            ),
+            detail: format!("{migrations_count} migraciones aplicadas"),
         },
         GoLiveCheck {
             key: "reniec".into(),
@@ -91,6 +90,7 @@ fn build_readiness_checks(state: &AppState, audit_ok: bool) -> Vec<GoLiveCheck> 
 }
 
 pub async fn get_overview(State(state): State<Arc<AppState>>) -> Json<OfficeOverview> {
+    let migrations_count = state.current_migrations_applied().await;
     let st = state.store.read().await;
     let total_merchants = st.merchants.len();
     let verified_ruc_count = st.merchants.values().filter(|m| m.summary.ruc_verified).count();
@@ -116,7 +116,7 @@ pub async fn get_overview(State(state): State<Arc<AppState>>) -> Json<OfficeOver
     let active_products = st.products.values().filter(|p| p.active).count();
     let open_complaints = st.complaints.iter().filter(|c| c.status != "RESOLVED").count();
     let audit_ok = st.audit_chain.verify(&state.config.audit_secret);
-    let checks = build_readiness_checks(&state, audit_ok);
+    let checks = build_readiness_checks(&state, audit_ok, migrations_count);
     let ok_count = checks.iter().filter(|c| c.ok).count();
     let readiness_score_pct = ((ok_count * 100) / checks.len().max(1)) as u8;
     let active_leads_count = st.growth_leads.iter().filter(|l| l.stage == "ACTIVE").count();
@@ -138,9 +138,10 @@ pub async fn get_overview(State(state): State<Arc<AppState>>) -> Json<OfficeOver
 }
 
 pub async fn get_golive_readiness(State(state): State<Arc<AppState>>) -> Json<serde_json::Value> {
+    let migrations_count = state.current_migrations_applied().await;
     let st = state.store.read().await;
     let audit_ok = st.audit_chain.verify(&state.config.audit_secret);
-    let checks = build_readiness_checks(&state, audit_ok);
+    let checks = build_readiness_checks(&state, audit_ok, migrations_count);
     let passed = checks.iter().filter(|c| c.ok).count();
     Json(json!({
         "passed": passed,
