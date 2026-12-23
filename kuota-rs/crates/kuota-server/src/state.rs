@@ -96,9 +96,29 @@ impl AppState {
             match PgPoolOptions::new().max_connections(20).connect(url).await {
                 Ok(pool) => {
                     tracing::info!("Conectado a PostgreSQL (pool 20 conexiones)");
-                    match db::apply_migrations(&pool, &config.migrations_dir).await {
-                        Ok(count) => migrations_applied = count,
-                        Err(err) => tracing::warn!(error = %err, "Error aplicando migraciones SQLx"),
+                    // Si existe MIGRATE_DATABASE_URL (separación bancaria de roles DDL vs runtime),
+                    // corremos las 64 migraciones con un pool dedicado de 1 conexión y luego lo cerramos.
+                    if let Some(ref mig_url) = config.migrate_database_url {
+                        match PgPoolOptions::new().max_connections(1).connect(mig_url).await {
+                            Ok(mig_pool) => {
+                                match db::apply_migrations(&mig_pool, &config.migrations_dir).await {
+                                    Ok(count) => migrations_applied = count,
+                                    Err(err) => tracing::warn!(error = %err, "Error aplicando migraciones SQLx (MIGRATE_DATABASE_URL)"),
+                                }
+                                mig_pool.close().await;
+                            }
+                            Err(err) => {
+                                tracing::warn!(error = %err, "No se pudo abrir MIGRATE_DATABASE_URL; consultando conteo actual");
+                                if let Ok(count) = db::apply_migrations(&pool, &config.migrations_dir).await {
+                                    migrations_applied = count;
+                                }
+                            }
+                        }
+                    } else {
+                        match db::apply_migrations(&pool, &config.migrations_dir).await {
+                            Ok(count) => migrations_applied = count,
+                            Err(err) => tracing::warn!(error = %err, "Error aplicando migraciones SQLx"),
+                        }
                     }
                     pg_pool = Some(pool);
                     storage_mode = "POSTGRESQL_POOL".to_string();

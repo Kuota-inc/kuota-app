@@ -14,6 +14,7 @@ async fn test_app() -> axum::Router {
         port: 8080,
         public_origin: "http://127.0.0.1:8080".into(),
         database_url: None,
+        migrate_database_url: None,
         migrations_dir: "../backend/migrations".into(),
         sandbox: true,
         session_secret: "test-session-secret-0123456789abcdef".into(),

@@ -14,6 +14,7 @@ pub struct AppConfig {
     pub port: u16,
     pub public_origin: String,
     pub database_url: Option<String>,
+    pub migrate_database_url: Option<String>,
     pub migrations_dir: PathBuf,
     pub sandbox: bool,
     pub session_secret: String,
@@ -51,6 +52,7 @@ impl AppConfig {
         let public_origin = env::var("KUOTA_PUBLIC_ORIGIN")
             .unwrap_or_else(|_| format!("http://127.0.0.1:{port}"));
         let database_url = opt_env("DATABASE_URL");
+        let migrate_database_url = opt_env("MIGRATE_DATABASE_URL");
         let migrations_dir = env::var("KUOTA_MIGRATIONS_DIR")
             .map(PathBuf::from)
             .unwrap_or_else(|_| PathBuf::from("../backend/migrations"));
@@ -78,6 +80,7 @@ impl AppConfig {
             port,
             public_origin,
             database_url,
+            migrate_database_url,
             migrations_dir,
             sandbox,
             session_secret,
