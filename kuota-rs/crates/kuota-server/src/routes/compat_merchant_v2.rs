@@ -122,7 +122,7 @@ pub async fn get_v2_home(
     let active_count = 1 + usize::from(pos_active) + usize::from(agent_active) + usize::from(store_active);
 
     Json(json!({
-        "greeting_prefix": "Hola,",
+        "greeting_prefix": "Hola",
         "greeting_name": first_name,
         "business_name": m.summary.business_name,
         "avatar_url": ex["avatar_url"].as_str(),
