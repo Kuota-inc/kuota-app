@@ -697,10 +697,20 @@ async fn ecosystem_all_5_surfaces_in_rust_e2e() {
     assert_eq!(st, StatusCode::OK);
     assert_eq!(dnc["opt_out_dnc"], true);
 
-    // 10. Kuota Landing subpáginas 100% Rust sin JS
+    // 10. Kuota Landing subpáginas 100% Rust sin JS + 6/6 cabeceras OWASP (incluido HSTS)
     for sub in ["/landing/payments?monto=2000", "/landing/rocki", "/landing/agentic", "/landing/comprar-con-ia"] {
         let req = Request::builder().method(Method::GET).uri(sub).body(Body::empty()).unwrap();
         let res = app.clone().oneshot(req).await.unwrap();
         assert_eq!(res.status(), StatusCode::OK);
+        for hdr in [
+            "strict-transport-security",
+            "content-security-policy",
+            "x-frame-options",
+            "x-content-type-options",
+            "referrer-policy",
+            "permissions-policy",
+        ] {
+            assert!(res.headers().contains_key(hdr), "falta cabecera OWASP {hdr} en {sub}");
+        }
     }
 }

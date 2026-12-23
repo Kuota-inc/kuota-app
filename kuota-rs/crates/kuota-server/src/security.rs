@@ -71,6 +71,10 @@ pub async fn security_headers_and_rate_limit(
         headers.insert(HeaderName::from_static("x-request-id"), val);
     }
     headers.insert(
+        header::STRICT_TRANSPORT_SECURITY,
+        HeaderValue::from_static("max-age=31536000; includeSubDomains; preload"),
+    );
+    headers.insert(
         header::X_CONTENT_TYPE_OPTIONS,
         HeaderValue::from_static("nosniff"),
     );
