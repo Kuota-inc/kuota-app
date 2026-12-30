@@ -1414,9 +1414,18 @@ async fn option_b_face_worker_shadow_prefilter_and_fail_closed_e2e() {
     let (_, _, kyc_after) = json_call(&pre_app, Method::GET, "/api/v1/merchants/me/kyc", Some(&tok_p), None).await;
     assert_eq!(kyc_after["status"], "REJECTED");
 
-    // Telemetría agregada en Kuota Office (cero PII, cero plantillas biométricas)
-    let (st, _, metrics) = json_call(&pre_app, Method::GET, "/api/v1/office/kyc/face-metrics", None, None).await;
-    assert_eq!(st, StatusCode::OK);
+    // Telemetría agregada en Kuota Office (exige X-Admin-Token incluso con sandbox=true; cero PII ni plantillas)
+    let (st_unauth, _, _) = json_call(&pre_app, Method::GET, "/api/v1/office/kyc/face-metrics", None, None).await;
+    assert_eq!(st_unauth, StatusCode::UNAUTHORIZED);
+    let m_req = Request::builder()
+        .method(Method::GET)
+        .uri("/api/v1/office/kyc/face-metrics")
+        .header("x-admin-token", "test-admin-token-0123456789abcdef")
+        .body(Body::empty())
+        .unwrap();
+    let m_res = pre_app.clone().oneshot(m_req).await.unwrap();
+    assert_eq!(m_res.status(), StatusCode::OK);
+    let metrics: Value = serde_json::from_slice(&m_res.into_body().collect().await.unwrap().to_bytes()).unwrap();
     assert_eq!(metrics["mode"], "PREFILTER");
     assert_eq!(metrics["biometric_templates_stored"], false);
     assert_eq!(metrics["total_evaluations"], 6);
@@ -1435,8 +1444,15 @@ async fn option_b_face_worker_shadow_prefilter_and_fail_closed_e2e() {
     )
     .await;
     assert_eq!(st, StatusCode::CREATED);
-    let (st, _, metrics_after_del) = json_call(&pre_app, Method::GET, "/api/v1/office/kyc/face-metrics", None, None).await;
-    assert_eq!(st, StatusCode::OK);
+    let m_req2 = Request::builder()
+        .method(Method::GET)
+        .uri("/api/v1/office/kyc/face-metrics")
+        .header("x-admin-token", "test-admin-token-0123456789abcdef")
+        .body(Body::empty())
+        .unwrap();
+    let m_res2 = pre_app.clone().oneshot(m_req2).await.unwrap();
+    assert_eq!(m_res2.status(), StatusCode::OK);
+    let metrics_after_del: Value = serde_json::from_slice(&m_res2.into_body().collect().await.unwrap().to_bytes()).unwrap();
     assert_eq!(metrics_after_del["total_evaluations"], 0);
 
     // Paridad en onboarding: /onboarding/merchant-kyc/{id}/documents también respeta PREFILTER

@@ -210,43 +210,8 @@ pub async fn require_session(
     ))
 }
 
-/// Protege acciones administrativas de Kuota Office (ej. aprobación KYC manual y cambios de plan):
-/// - Fuera de sandbox (`KUOTA_SANDBOX=0`), exige `x-admin-token` o `Authorization: Bearer <KUOTA_ADMIN_TOKEN>`.
-/// - En sandbox, valida el token si se envía, permitiendo pruebas locales desde Kuota Web cuando se omite.
-pub fn require_admin_in_prod(
-    state: &AppState,
-    headers: &axum::http::HeaderMap,
-) -> Result<(), Response> {
-    let supplied = headers
-        .get("x-admin-token")
-        .and_then(|v| v.to_str().ok())
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(str::to_string)
-        .or_else(|| extract_bearer(headers));
-
-    match supplied {
-        Some(tok) => {
-            if kuota_crypto::safe_equal(&tok, &state.config.admin_token) {
-                Ok(())
-            } else {
-                Err(api_error(
-                    StatusCode::UNAUTHORIZED,
-                    "ADMIN_AUTH_INVALID",
-                    "Token administrativo inválido para Kuota Office.",
-                ))
-            }
-        }
-        None if !state.config.sandbox => Err(api_error(
-            StatusCode::UNAUTHORIZED,
-            "ADMIN_AUTH_REQUIRED",
-            "Se requiere X-Admin-Token válido para acciones administrativas en producción.",
-        )),
-        None => Ok(()),
-    }
-}
-
-/// Exige `X-Admin-Token` o `Authorization: Bearer <KUOTA_ADMIN_TOKEN>` en todos los entornos.
+/// Exige `X-Admin-Token` o `Authorization: Bearer <KUOTA_ADMIN_TOKEN>` en todos los entornos
+/// (incluso si `KUOTA_SANDBOX=true` en despliegues públicos de pre-lanzamiento).
 pub fn require_admin(state: &AppState, headers: &axum::http::HeaderMap) -> Result<(), Response> {
     let candidate = headers
         .get("x-admin-token")
