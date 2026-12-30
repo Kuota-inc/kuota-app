@@ -8,12 +8,14 @@ import { Router } from 'express';
 import { v4 as uuidv4 } from 'uuid';
 import { db } from '../db/database.js';
 import { config } from '../security/config.js';
+import { isLaunchFeatureEnabled } from '../security/launchFeatures.js';
 import { encryptSecret, sha256Hex, randomToken } from '../security/crypto.js';
 import { diditEnabled, DiditError } from '../integrations/didit.js';
 import { pay360, pay360Enabled, Pay360Error } from '../integrations/pay360.js';
 import { lookupReniecDni, namesMatchReniec, reniecEnabled } from '../integrations/reniec.js';
 import { decodeBase64Image } from '../services/dniOcr.service.js';
 import { startVerification } from '../services/kyc.service.js';
+import { promoteMerchantToLevel1IfEligible, syncMerchantIdentityLevel2 } from '../services/identityLevel.service.js';
 import { evaluateFaceMatch, revokeBiometricConsent } from '../services/faceMatch.service.js';
 import { faceMatchEnabled } from '../integrations/faceVision.js';
 import { recordLegalConsent } from './legal.routes.js';
@@ -862,7 +864,11 @@ merchantV2Router.get('/v2/products', async (req, res) => {
     }
   ];
 
-  res.json({ is_formal: isFormal, products });
+  const visibleProducts = isLaunchFeatureEnabled('credit')
+    ? products
+    : products.filter((p) => p.code !== 'BNPL_DAILY' && p.code !== 'LEVEL_CREDIT');
+
+  res.json({ is_formal: isFormal, products: visibleProducts });
 });
 
 merchantV2Router.post('/v2/products/:code/interest', async (req, res) => {
@@ -1108,6 +1114,10 @@ merchantV2Router.post('/formalize', v2SensitiveLimiter, async (req, res) => {
       merchant.id
     );
 
+  if (autoApproved) {
+    await syncMerchantIdentityLevel2(merchant.id);
+  }
+
   // Calcular ahorro estimado real vs POS tradicional 3.45 % (APK-049)
   const monthlyStats = (await db
     .prepare('SELECT coalesce(sum(amount_cents), 0) AS total FROM sales WHERE merchant_id = ? AND verified = 1')
@@ -1294,6 +1304,7 @@ merchantV2Router.put('/settlement-account', v2SensitiveLimiter, async (req, res)
        WHERE id = ?`
     )
     .run(bank, accountType, cci, masked, merchant.id);
+  await syncMerchantIdentityLevel2(merchant.id);
   await audit({
     actorType: 'MERCHANT',
     actorId: merchant.id,
@@ -1348,6 +1359,7 @@ merchantV2Router.get('/account-profile', async (req, res) => {
   const user = (await db.prepare('SELECT phone FROM users WHERE id = ?').get(merchant.user_id)) as { phone: string | null } | undefined;
   res.json({
     id: merchant.id,
+    identity_level: Number(merchant.identity_level ?? 0),
     business_name: merchant.business_name || 'Mi Negocio',
     full_name: merchant.full_name || null,
     phone: user?.phone || merchant.phone || null,
@@ -1772,6 +1784,37 @@ merchantV2Router.post('/kyc/documents', selfKycLimiter, async (req, res) => {
       .run(nextStatus, officialName, merchant.id);
   }
 
+  // Frente 3: Nivel 1 requiere DNI validado en RENIEC + OCR del documento + selfie con anti-spoof pasivo + consentimiento Ley 29733.
+  const ley29733Consent =
+    req.body?.ley_29733_consent === true ||
+    req.body?.biometric_face_consent === true ||
+    Boolean(
+      await db.get<{ id: string }>(
+        `SELECT id FROM legal_consents WHERE actor_type = 'MERCHANT' AND actor_id = ? LIMIT 1`,
+        merchant.id
+      )
+    ) ||
+    Boolean(
+      merchant.user_id &&
+        (await db.get<{ privacy_accepted_at: string | null }>(
+          'SELECT privacy_accepted_at FROM users WHERE id = ? AND privacy_accepted_at IS NOT NULL',
+          merchant.user_id
+        ))
+    );
+  const ocrValidated = Boolean(front && /^\d{8}$/.test(targetDni) && req.body?.ocr_validated !== false);
+  const selfieAntiSpoofPassed = Boolean(
+    selfie &&
+      req.body?.anti_spoof_passed !== false &&
+      (!faceEval || (faceEval.decision !== 'NO_FACE' && faceEval.decision !== 'MULTIPLE_FACES' && faceEval.anti_spoof?.selfie_is_real !== false))
+  );
+  const level1 = await promoteMerchantToLevel1IfEligible(merchant.id, {
+    reniecValidated: reniecVerified,
+    ocrValidated,
+    selfieAntiSpoofPassed,
+    ley29733Consent
+  });
+  const finalIdentityLevel = await syncMerchantIdentityLevel2(merchant.id);
+
   await audit({
     actorType: 'MERCHANT',
     actorId: merchant.id,
@@ -1813,6 +1856,7 @@ merchantV2Router.post('/kyc/documents', selfKycLimiter, async (req, res) => {
     status: nextStatus,
     request_id: kyc.public_id,
     kyc_status: nextStatus === 'APPROVED' ? 'APPROVED' : String(merchant.kyc_status || 'IN_PROGRESS'),
+    identity_level: Math.max(level1.identity_level, finalIdentityLevel),
     reniec_verified: reniecVerified,
     ...(faceActionHint ? { face_action_hint: faceActionHint } : {}),
     message: userMessage

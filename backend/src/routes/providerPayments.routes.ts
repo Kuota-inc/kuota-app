@@ -45,6 +45,7 @@ interface ProviderRow {
   category: string | null;
   seniority_range: string | null;
   kyc_status: string | null;
+  identity_level?: number | null;
   legal_rep_dni: string | null;
   pin_hash: string | null;
   pin_failed_attempts: number | null;
@@ -66,7 +67,7 @@ providerPaymentsRouter.post('/session', limiter, async (req, res) => {
   const providerId = headerString(req, 'x-provider-id');
   const prov = providerId
     ? await coreDb.get<ProviderRow>(
-        `SELECT id, ruc, legal_name, whatsapp, category, seniority_range, kyc_status, legal_rep_dni, pin_hash,
+        `SELECT id, ruc, legal_name, whatsapp, category, seniority_range, kyc_status, identity_level, legal_rep_dni, pin_hash,
                 pin_failed_attempts, pin_locked_until, access_token_hash, provider_token_expires_at, user_id
          FROM provider_profiles WHERE id = ?`,
         providerId
@@ -135,9 +136,9 @@ providerPaymentsRouter.post('/session', limiter, async (req, res) => {
         String(prov.legal_name ?? 'Proveedor').split(' ')[0]
       );
       await coreDb.run(
-        `INSERT INTO merchant_profiles (id, user_id, dni, full_name, phone, ruc, business_name, category, seniority_range, kyc_status,
+        `INSERT INTO merchant_profiles (id, user_id, dni, full_name, phone, ruc, business_name, category, seniority_range, kyc_status, identity_level,
                                         ruc_verified, ruc_review_status, ruc_review_at, payments_active)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, FALSE)`,
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, FALSE)`,
         merchantId,
         userId,
         prov.legal_rep_dni,
@@ -148,6 +149,7 @@ providerPaymentsRouter.post('/session', limiter, async (req, res) => {
         prov.category ?? 'OTHER',
         prov.seniority_range ?? '1Y_3Y',
         approved ? 'APPROVED' : 'IN_PROGRESS',
+        Number(prov.identity_level ?? (approved ? 2 : 1)) || (approved ? 2 : 1),
         rucVerified,
         prov.ruc ? (rucVerified ? 'APPROVED' : 'PENDING') : null,
         prov.ruc ? now.toISOString() : null

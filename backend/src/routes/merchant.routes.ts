@@ -5,6 +5,7 @@ import { paymentsDb } from '../db/client.js';
 import crypto from 'node:crypto';
 import { config } from '../security/config.js';
 import { sunatService } from '../services/sunat.service.js';
+import { syncMerchantIdentityLevel2 } from '../services/identityLevel.service.js';
 import { getEarlyAdopterPromo, isValidPlanId, PLANS, planOf, withIgv } from '../security/pricing.js';
 import { RUC_IN_REVIEW, RUC_NOT_YOURS, rucOwnership } from '../security/rucOwnership.js';
 import { getMerchantProfile } from '../security/merchantContext.js';
@@ -148,6 +149,7 @@ merchantRouter.post('/ruc', async (req, res) => {
     return res.status(202).json({ ruc_verified: false, review: 'PENDING', ruc_masked: maskRuc(ruc), business_name: r.data.razon_social, message: RUC_IN_REVIEW });
   }
   await db.prepare("UPDATE merchant_profiles SET ruc = ?, ruc_verified = TRUE, ruc_review_status = 'APPROVED', business_name = ?, updated_at = utc_now_text() WHERE id = ?").run(ruc, r.data.razon_social, m.id);
+  await syncMerchantIdentityLevel2(m.id);
   res.json({ ruc_verified: true, ruc_masked: maskRuc(ruc), business_name: r.data.razon_social });
 });
 

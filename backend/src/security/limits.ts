@@ -1,6 +1,8 @@
 // Límites de cobro escalonados: por operación, por día y por número de cobros,
-// según el nivel de verificación del comercio. Siempre rige el más restrictivo
-// entre: nivel, límite propio del comercio, tope de 360pay y enfriamiento.
+// según el nivel de identidad (`identity_level`: 0, 1 o 2) del comercio. Siempre rige
+// el más restrictivo entre: nivel de identidad, límite propio del comercio, tope de 360pay y enfriamiento.
+//
+// El nivel 1 no prueba que la persona esté viva frente a la cámara. Una foto del DNI puede superarlo. Por eso el nivel 1 no puede pedir crédito ni cobrar por encima de los topes básicos.
 import { paymentsDb as db } from '../db/client.js';
 import { config } from './config.js';
 import { audit } from './audit.js';
@@ -8,15 +10,36 @@ import { alertMerchant } from './events.js';
 import type { MerchantRow } from './auth.js';
 import { formatSoles, limaDayStart, nowIso, sqlTime } from './time.js';
 
+export type IdentityLevel = 0 | 1 | 2;
+export type MerchantWithIdentity = MerchantRow & { identity_level?: number | null };
+
 export const TIERS = {
-  // DNI o RUC, teléfono verificado y cuenta de abono.
+  // Nivel 0: registro sin verificar. No cobra (límite 0) y sin crédito.
+  UNVERIFIED: { label: 'Sin verificar', perTxCents: 0, dailyCents: 0, dailyCount: 0, stepUpOverCents: 0 },
+  // Nivel 1: DNI validado en RENIEC, OCR del documento y selfie con anti-spoof pasivo + consentimiento Ley 29733.
+  // Cobra hasta S/ 1,000 por operación y S/ 3,000 al día. Sin crédito.
   BASIC: { label: 'Básico', perTxCents: 100_000, dailyCents: 300_000, dailyCount: 50, stepUpOverCents: 50_000 },
-  // Además: documento con prueba de vida, RUC validado y titularidad de la cuenta de abono.
+  // Nivel 2: Didit con prueba de vida aprobada, RUC validado y titularidad de la cuenta de abono.
+  // Cobra ampliado y habilita crédito.
   EXTENDED: { label: 'Ampliado', perTxCents: 500_000, dailyCents: 2_000_000, dailyCount: 200, stepUpOverCents: 200_000 }
 } as const;
 
 export type Tier = keyof typeof TIERS;
-export const tierOf = (m: MerchantRow): Tier => (m.kyc_status === 'APPROVED' ? 'EXTENDED' : 'BASIC');
+
+export function identityLevelOf(m: MerchantWithIdentity): IdentityLevel {
+  const raw = Number(m.identity_level ?? 0);
+  if (raw >= 2) return 2;
+  if (raw === 1) return 1;
+  return 0;
+}
+
+/** Frente 3: tierOf decide exclusivamente con `identity_level`, nunca con `kyc_status`. */
+export const tierOf = (m: MerchantWithIdentity): Tier => {
+  const lvl = identityLevelOf(m);
+  if (lvl >= 2) return 'EXTENDED';
+  if (lvl === 1) return 'BASIC';
+  return 'UNVERIFIED';
+};
 
 export interface LimitValues {
   per_tx_cents: number;
@@ -67,8 +90,9 @@ export async function cooldownUntil(merchantId: string, deviceId?: string): Prom
   return active.length ? active[active.length - 1] : null;
 }
 
-export async function effectiveLimits(m: MerchantRow, deviceId?: string) {
+export async function effectiveLimits(m: MerchantWithIdentity, deviceId?: string) {
   await applyDuePending(m.id);
+  const identityLevel = identityLevelOf(m);
   const tierName = tierOf(m);
   const tier = TIERS[tierName];
   const s = await getSettings(m.id);
@@ -78,6 +102,8 @@ export async function effectiveLimits(m: MerchantRow, deviceId?: string) {
   const daily = Math.min(tier.dailyCents, s?.daily_cents ?? Infinity, config.partnerLimits.dailyCents, reduce(tier.dailyCents));
   const count = Math.min(tier.dailyCount, s?.daily_count ?? Infinity, config.partnerLimits.dailyCount);
   return {
+    identity_level: identityLevel,
+    credit_eligible: identityLevel >= 2,
     tier: tierName,
     tier_label: tier.label,
     tier_max: { per_tx_cents: tier.perTxCents, daily_cents: tier.dailyCents, daily_count: tier.dailyCount },
@@ -109,12 +135,17 @@ export async function usageToday(merchantId: string) {
   return { count: row.n, amount_cents: row.amount };
 }
 
-export async function checkLinkLimits(m: MerchantRow, deviceId: string, amountCents: number) {
+export async function checkLinkLimits(m: MerchantWithIdentity, deviceId: string, amountCents: number) {
   const limits = await effectiveLimits(m, deviceId);
   const usage = await usageToday(m.id);
   const cooldownNote = limits.cooldown_until ? ' Tus límites están reducidos temporalmente por un cambio de seguridad reciente.' : '';
   let problem: { code: string; message: string } | null = null;
-  if (amountCents > limits.per_tx_cents) {
+  if (limits.identity_level < 1) {
+    problem = {
+      code: 'IDENTITY_LEVEL_REQUIRED',
+      message: 'Tu cuenta aún no está verificada (Nivel 0). Completa la verificación de identidad Nivel 1 para cobrar con links.'
+    };
+  } else if (amountCents > limits.per_tx_cents) {
     problem = { code: 'LIMIT_PER_TX', message: `El monto supera tu límite por cobro de ${formatSoles(limits.per_tx_cents)}.${cooldownNote}` };
   } else if (usage.amount_cents + amountCents > limits.daily_cents) {
     const left = Math.max(0, limits.daily_cents - usage.amount_cents);

@@ -8,6 +8,7 @@ import { db } from '../db/database.js';
 import { didit, diditEnabled, type DiditCheck, type DiditDecision } from '../integrations/didit.js';
 import { checkAndLogDiditSession } from '../security/diditGuard.js';
 import { applySecondOpinionToKycOutcome, getLatestFaceVerificationForKyc } from './faceMatch.service.js';
+import { syncMerchantIdentityLevel2, syncProviderIdentityLevel } from './identityLevel.service.js';
 
 export type KycOutcome = 'APPROVED' | 'REJECTED' | 'IN_REVIEW' | 'IN_PROGRESS';
 
@@ -50,6 +51,7 @@ export async function startVerification(publicId: string) {
     vendor_data: publicId,
     callback: process.env.DIDIT_CALLBACK_URL || undefined,
     language: 'es',
+    merchantId: merchant?.id ?? rep?.id ?? null,
     // Didit compara lo leído del documento con lo declarado.
     expected_details: { id_country: 'PER', ...(expectedNumber ? { identification_number: expectedNumber } : {}) }
   });
@@ -150,6 +152,10 @@ export async function applyDecision(sessionId: string, status: string, decision:
     if (merchant) await db.run('UPDATE merchant_profiles SET kyc_status = ?, updated_at = utc_now_text() WHERE id = ?', outcome, merchant.id);
     if (provider) await db.run('UPDATE provider_profiles SET kyc_status = ?, updated_at = utc_now_text() WHERE id = ?', outcome, provider.id);
   });
+  if (outcome === 'APPROVED') {
+    if (merchant) await syncMerchantIdentityLevel2(merchant.id);
+    if (provider) await syncProviderIdentityLevel(provider.id);
+  }
   return { publicId: kyc.public_id, outcome, reason };
 }
 

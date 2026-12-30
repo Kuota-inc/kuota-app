@@ -200,8 +200,8 @@ export async function seedData() {
   await insertUser.run('usr_carlos', '+51987654321', 'MERCHANT', 'ACTIVE', 'Carlos', 'Mendoza');
 
   const insertMerchant = db.prepare(`
-    INSERT INTO merchant_profiles (id, user_id, business_name, ruc, ruc_verified, category, seniority_range, tier_hint, address, district, city)
-    VALUES (?, ?, ?, ?, TRUE, ?, ?, ?, ?, ?, ?)
+    INSERT INTO merchant_profiles (id, user_id, business_name, ruc, ruc_verified, kyc_status, identity_level, category, seniority_range, tier_hint, address, district, city)
+    VALUES (?, ?, ?, ?, TRUE, 'IN_PROGRESS', 1, ?, ?, ?, ?, ?, ?)
   `);
   await insertMerchant.run('mer_carlos', 'usr_carlos', 'Confecciones Carlos & Hnos.', '10458923011', 'FASHION', 'CONSOLIDATED', 'EXTENDED_ELIGIBLE', 'Jr. Gamarra 1020 Int. 302', 'La Victoria', 'Lima');
 
@@ -226,8 +226,8 @@ export async function seedData() {
   await insertProvUser.run('usr_donlucho', '+51984521893', 'PROVIDER', 'ACTIVE', 'Lucho', 'Quispe');
 
   const insertProv = db.prepare(`
-    INSERT INTO provider_profiles (id, user_id, ruc, legal_name, category, seniority_range, kyc_status, fee_bps)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+    INSERT INTO provider_profiles (id, user_id, ruc, legal_name, category, seniority_range, kyc_status, identity_level, fee_bps)
+    VALUES (?, ?, ?, ?, ?, ?, ?, 2, ?)
   `);
   await insertProv.run('prov_donlucho', 'usr_donlucho', '20519482711', 'Confecciones Don Lucho & Hnos. S.A.C.', 'TEXTILES', 'GT_3Y', 'APPROVED', 100);
   await db.prepare(`UPDATE provider_profiles SET qr_code = ? WHERE id = ?`).run('KUOTA-PROV-DONLUCHO-01', 'prov_donlucho');
