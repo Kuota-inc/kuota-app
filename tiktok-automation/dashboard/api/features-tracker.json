@@ -1,9 +1,9 @@
 {
   "schema_version": "1.1",
   "product": "Kuota",
-  "version": "5.23.0",
-  "app_version_code": 49,
-  "updated_at": "2026-12-22T07:55:00Z",
+  "version": "5.25.0",
+  "app_version_code": 51,
+  "updated_at": "2026-12-30T08:15:00Z",
   "source_repo": "https://github.com/Kuota-inc/kuota-app",
   "crm_url": "https://kuota-contenido.vercel.app/#features",
   "studio_url": "https://kuota-studio.vercel.app/studio",
@@ -166,14 +166,14 @@
     },
     {
       "id": "FT-011",
-      "title": "Infraestructura Vercel Fluid Compute + PostgreSQL Dual-Pool",
+      "title": "Infraestructura 100 % Rust en Railway + Vercel Fluid Compute + PostgreSQL",
       "module": "Seguridad & Infra",
       "status": "Producción",
-      "release": "v5.23.0",
-      "linear_id": "JUZ-65",
+      "release": "v5.25.0",
+      "linear_id": "JUZ-134",
       "owner": "Producto & Tech",
-      "summary": "Backend Express 5 + TypeScript en Vercel con 345 endpoints, 64 migraciones SQL, 22 suites de pruebas automáticas, ledger contable WORM, pool de pagos aislado y 5 proyectos Vercel.",
-      "url": "https://kuota-studio.vercel.app/api/v1/health/deep"
+      "summary": "Backend 100 % Rust (kuota-rs Axum/Tokio/SQLx en Railway, 69 migraciones PG 18, SSE 10K+) + paridad Express 5 en Vercel Fluid Compute (68 migraciones, ledger contable WORM, pool de pagos aislado y 5 proyectos Vercel).",
+      "url": "https://kuota-app-production.up.railway.app/api/v1/health/deep"
     },
     {
       "id": "FT-012",
@@ -224,7 +224,7 @@
       "title": "Activación de credenciales productivas 360 Pay (salida de sandbox)",
       "module": "KuotaPay",
       "status": "En progreso",
-      "release": "v5.24.0",
+      "release": "v5.25.0",
       "linear_id": "JUZ-47",
       "owner": "Comercial & Tech",
       "summary": "Paso a dinero real tras firma final y validación de cuentas recaudadoras con 360 Pay (conmutando KUOTA_SANDBOX=0).",
@@ -323,11 +323,55 @@
       "title": "Cumplimiento Perú Ley 29733 (ANPD RNPDP) y Libro de Reclamaciones INDECOPI",
       "module": "Seguridad & Infra",
       "status": "Producción",
-      "release": "v5.23.0",
-      "linear_id": "JUZ-119",
+      "release": "v5.25.0",
+      "linear_id": "JUZ-130",
       "owner": "Legal & Tech",
-      "summary": "Consentimientos versionados 2026.3, Libro de Reclamaciones Virtual con folio correlativo y correo automático (Resend), flujo de eliminación de cuenta y expedientes listos para ANPD e INDECOPI.",
+      "summary": "Consentimientos versionados 2026.3 con consentimiento biométrico explícito Ley 29733, Libro de Reclamaciones Virtual con folio correlativo y correo automático (Resend), flujo de eliminación de cuenta y expedientes listos para ANPD e INDECOPI.",
       "url": "https://kuota.pro/libro-de-reclamaciones"
+    },
+    {
+      "id": "FT-026",
+      "title": "Backend 100 % Rust (kuota-rs) + Motor Nativo Android JNI (3 ABIs)",
+      "module": "Seguridad & Infra",
+      "status": "Producción",
+      "release": "v5.25.0",
+      "linear_id": "JUZ-134",
+      "owner": "Producto & Tech",
+      "summary": "Workspace Rust edición 2024 (6 crates, #![forbid(unsafe_code)]) en producción en Railway con PostgreSQL 18 (69 migraciones) y libkuota_android_jni.so embebido en APK/AAB v5.25.0 (versionCode 51) preservando la UI original DESIGN.md.",
+      "url": "https://github.com/Kuota-inc/kuota-app/releases/tag/v5.25.0"
+    },
+    {
+      "id": "FT-027",
+      "title": "Pantalla «Anotar gasto» en 3 segundos (teclado propio, categoría local y borrador 24 h)",
+      "module": "App Android",
+      "status": "Producción",
+      "release": "v5.25.0",
+      "linear_id": "JUZ-135",
+      "owner": "Producto & Tech",
+      "summary": "Fila viva GastoRow, pad numérico 4x5 en céntimos enteros (BigInt), entrada mixta, categoría local <300 ms con aprendizaje 3x, regla adaptativa de las 3 veces, píldora de borrador 5 s + persistencia 24 h y paridad Rust/Express (tags, nota, fecha).",
+      "url": "https://kuota-studio.vercel.app/app"
+    },
+    {
+      "id": "FT-028",
+      "title": "KYC Didit v3 + kuota-face-worker 100 % Rust (YuNet + AuraFace/SFace) y Office X-Admin-Token",
+      "module": "Seguridad & Infra",
+      "status": "Producción",
+      "release": "v5.25.0",
+      "linear_id": "JUZ-138",
+      "owner": "Legal & Tech",
+      "summary": "Microservicio aislado en Rust (reemplaza Python face-vision/) detrás de KUOTA_LOCAL_FACE_MATCH_MODE=OFF|SHADOW|PREFILTER, CLI eval_far_frr, cero persistencia biométrica, purga de telemetría a 180 d y X-Admin-Token incondicional en Office.",
+      "url": "https://auditoria-archify.vercel.app/"
+    },
+    {
+      "id": "FT-029",
+      "title": "Seguridad Supply Chain: 0 vulnerabilidades npm audit, OWASP 100/100 y protección de main",
+      "module": "Seguridad & Infra",
+      "status": "Producción",
+      "release": "v5.25.0",
+      "linear_id": "JUZ-133",
+      "owner": "Producto & Tech",
+      "summary": "HSTS preload 100/100 OWASP, 0 vulnerabilidades en backend y frontend (npm audit), ruleset Protección de main activo en Juzakito/kuota-app y CI completo (Node + Rust + Android + iOS).",
+      "url": "https://auditoria-archify.vercel.app/"
     }
   ]
 }

@@ -2,6 +2,27 @@
 
 Formato libre por fecha, de lo más reciente a lo más antiguo. Los detalles están en `git log`.
 
+## v5.25.0 (versionCode 51) — 2026-12-30
+- **Rediseño integral pantalla «Anotar gasto» con paridad Express + Rust (`0065` / `0067`):** fila viva reutilizable `GastoRow`, teclado numérico propio 4×5 en céntimos enteros (`BigInt` racional izquierda-a-derecha, formato `es-PE`, protección división entre cero), entrada mixta (`"3"` pendiente vs `"3 cafés"` descripción), resolución local de categoría `< 300 ms` con aprendizaje 3×, regla adaptativa de las 3 veces, revelación progresiva (**Etiquetas**, **Categoría**, **Más**: Canal, Fecha, Nota), píldora de borrador 5 s + persistencia 24 h y tema claro único `DESIGN.md` verificado en 360 px (`12/12` pruebas `expenseCapture.test.ts`, `234/234` backend Express).
+- **KYC Didit v3 + microservicio `kuota-face-worker` 100 % Rust + Ley 29733 (`PR #54`, `#56`, `#57`, `#58`):** reemplazo del prototipo Python `face-vision/` por el crate aislado `kuota-face-worker` (YuNet + alineamiento Umeyama 5-point + AuraFace-v1/SFace vía `ort`, HMAC-SHA256 inter-servicio, CLI `eval_far_frr` con IC 95 % Wilson y cero persistencia biométrica); migraciones `0068`/`0069` (Express) y `0066`/`0067` (Rust) para consentimiento biométrico explícito y telemetría facial sin PII con purga automática a 180 días.
+- **Seguridad Office y cadena de suministro (`0` vulnerabilidades `npm audit`):** `X-Admin-Token` exigido incondicionalmente en Office KYC, planes y `face-metrics` (`94fcb25`); actualización de dependencias críticas (`tar 8.2.3`, `minimatch 11.0.31`, `nodemailer 10.6.7`, `@vercel/schedules 0.0.4`, `@types/react 19.3.3`); release oficial [`v5.25.0`](https://github.com/Kuota-inc/kuota-app/releases/tag/v5.25.0) con APK (`9.31 MB`) y AAB (`7.24 MB`, 3 ABIs Rust JNI) firmados.
+
+## v5.24.0 (versionCode 50) — 2026-12-23
+- **Ecosistema Backend 100 % Rust (`kuota-rs`) en producción Railway + Android JNI:** workspace Rust edición 2024 (`kuota-core`, `kuota-crypto`, `kuota-server`, `kuota-web`, `kuota-android-jni`) con `#![forbid(unsafe_code)]`, paridad 1:1 v2/v3/Phase4, PostgreSQL 18 con separación bancaria de roles (`MIGRATE_DATABASE_URL` + `DATABASE_URL`), HSTS preload (`100/100` OWASP Archify), `libkuota_android_jni.so` (ARM64/ARMv7/x86_64) y restauración de la interfaz pulida original de Kuota (`DESIGN.md`) sobre el backend Rust.
+- **Preparación Play Store y App Links:** `/.well-known/assetlinks.json`, `/kyc/callback`, Sentry en Rust y compilación firmada de APK + AAB.
+
+## v5.22.0–v5.23.0 (versionCode 48–49) — 2026-12-21 / 2026-12-22
+- **Arquitectura 10K Concurrencia & Go-Live 5,000 Comercios:** Upstash Redis distribuido (rate-limit, pub/sub, caché de sesión), PgBouncer + pool aislado `kuota_payments_app`, caché L2 RENIEC 30 días, facturación OSE/SUNAT multi-tenant, Group-Commit Audit, Edge CDN SWR + `ETag 304`, SSE anti-storm 10K+, pruebas de carga k6 y expedientes legales ANPD RNPDP + INDECOPI SOP.
+- **Hardening integral de ciberseguridad en 7 superficies:** pentesting y remediación (0 críticos) en App, Studio, Office, Growth, Contenido, CX y Archify; ruleset `Protección de main` activo en `Juzakito/kuota-app`.
+
+## v5.16.0–v5.21.1 (versionCode 43–47) — 2026-12-14 / 2026-12-19
+- **Kuota Lens IA v2 (`v5.16.0`–`v5.20.0`):** cámara inteligente con Gemini Vision, estándar global GS1 GTIN/EAN, pirámide dual-scale y constancia cromática Von Kries para registrar productos en 1 toque directo al catálogo y Tienda Agentic.
+- **Unified Agentic Commerce MCP OAuth 2.1 + Web Nativa PC (`/app`) (`v5.18.0`–`v5.21.1`):** integración MCP para Claude/ChatGPT con botón de pago, checkout en 2 pasos, hardware adaptativo y QA multi-dispositivo con `mobile-agent-testers`.
+
+## v5.12.0–v5.15.0 (versionCode 39–42) — 2026-12-13 / 2026-12-14
+- **Proveedores productivos Nivel 1 activos:** Decolecta RENIEC/SUNAT en vivo, Didit KYC v3, Gemini Vision OCR, Google Play Integrity (`warn`) y Sentry con redacción PII.
+- **Sistema de diseño unificado `docs/DESIGN.md`:** tipografía Plus Jakarta Sans + Inter, paleta oficial Lavender/White/Persian Blue/Prussian Blue, eliminación de textos simulados y mejoras de encuadre `YapePinPad`.
+
 ## v5.9.0 (versionCode 36) — 2026-12-12
 - **Agentic Commerce Fase 1 ON (100 % vía órdenes de pago 360 Pay · Modo A cero custodia, sin recarga de saldo):** el agente de compras (in-app y BYO-Agent MCP `kbm_...`) genera órdenes de pago 360 Pay dentro de topes estrictos y los mandatos AP2 operan por defecto en riel `PAY360_COUPON`.
 - **Hard-gate obligatorio de límites + barrera idempotente anti-error IA (`0060_v5_9_agentic_buyer_guardrails.sql`):** ningún comprador puede chatear, crear conectores MCP, firmar mandatos AP2 ni emitir órdenes 360 Pay hasta configurar su máximo por compra, presupuesto mensual y tope diario opcional con PIN (`412 BUYER_LIMITS_REQUIRED`); incluye conteo de órdenes pendientes (`max 3`) y deduplicación idempotente automática de 5 minutos (`order_intent_hash`) frente a reintentos o loops de IA.

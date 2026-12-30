@@ -1,39 +1,39 @@
 # Despliegue
 
-## Arquitectura de Producción Vigente (Vercel Fluid Compute + Supabase)
+## Arquitectura de Producción Vigente (Railway 100 % Rust + Vercel Fluid Compute + Supabase)
 
-La API y el portal **Kuota Studio** operan actualmente en **Vercel Fluid Compute** (`https://kuota-studio.vercel.app`, salud en `GET /api/v1/health`) respaldados por **PostgreSQL en Supabase** (Dual-Pool: `coreDb` + `paymentsDb`). El sitio comercial opera en **`https://kuota.pro`** (`Kuota-inc/Kuotaprolanding`).
+- **Backend Core 100 % Rust (Railway):** `https://kuota-app-production.up.railway.app` (`kuota-rs` vía `Dockerfile.kuota-rust` → `/usr/local/bin/kuota-server`, `v5.25.0`, salud en `GET /api/v1/health/deep`), respaldado por **PostgreSQL 18** (`69` migraciones SQLx con separación de roles `MIGRATE_DATABASE_URL` + `DATABASE_URL`).
+- **Paridad API + Kuota Studio y portales (Vercel Fluid Compute):**
+  - `https://kuota-studio.vercel.app` (Express 5 + `68` migraciones, Kuota Studio, `/app`, `/agentic/sandbox`, salud en `GET /api/v1/health`) respaldado por **Supabase PostgreSQL Dual-Pool** (`coreDb` + `paymentsDb`) + **Upstash Redis**.
+  - Portales operativos en Vercel desde `main`: `https://auditoria-archify.vercel.app` (PIN server-side), `https://kuota-contenido.vercel.app` (CRM Growth + Feature Tracker), `https://kuota-growth-office.vercel.app` (Oficina Pixel GBA) y `https://kuota-cx.vercel.app` (Kuota CX).
+- **Sitio comercial:** **`https://kuota.pro`** (`Kuota-inc/Kuotaprolanding`, Astro 7 + hardening HSTS/CSP/XFO).
 
-### Referencia legada: Backend en Railway
+### Despliegue del Backend Rust en Railway (`kuota-rs`)
 
-Se mantiene `backend/Dockerfile` (`backend/railway.json`) como respaldo/alternativa portable en el servicio legado `kuota-app` de Railway.
+Railway despliega automáticamente cada push a `main` en `Kuota-inc/kuota-app` usando `Dockerfile.kuota-rust`. También puede invocarse manualmente vía CLI:
 
 ```bash
-# desde la carpeta del repositorio, con la CLI de Railway iniciada (railway login / railway link)
 railway up --service kuota-app --ci
-curl https://<dominio>/api/v1/health
+curl https://kuota-app-production.up.railway.app/api/v1/health/deep
 ```
 
-- Las migraciones (`backend/migrations/`) se aplican al arrancar mientras `KUOTA_AUTO_MIGRATE=1`. Cada migración se registra en
-  `schema_migrations` y corre una sola vez.
-- **Antes de desplegar:** `npm run check` y `bash security-tests/run-local.sh`. **Después:**
+- Las migraciones (`kuota-rs/migrations/` en Rust y `backend/migrations/` en Express) se registran en `schema_migrations` y corren una sola vez.
+- **Antes de desplegar:** `npm run check`, `cargo test --manifest-path kuota-rs/Cargo.toml` y `bash security-tests/run-local.sh`. **Después:**
   `PENTEST_BASE=https://<dominio> node security-tests/pentest.mjs --safe` (solo pruebas no destructivas).
-- **Reversar:** en Vercel o Railway, redesplegar la versión anterior; si hubo una migración, revisar si es reversible antes de
-  volver (hasta ahora las migraciones solo agregan tablas y columnas o limpian datos de ejemplo; no borran columnas en uso).
-- Alternativa en Google Cloud (Cloud Run + Cloud SQL, con el job de migraciones): [BACKEND-GCP.md](BACKEND-GCP.md) y el
-  trabajo `deploy-staging` del CI, apagado hasta configurar sus variables del repositorio.
+- **Reversar:** en Railway o Vercel, redesplegar la versión anterior; si hubo una migración, revisar reversibilidad antes de volver (las migraciones solo agregan tablas/columnas; no eliminan columnas en uso).
+- Alternativa en Google Cloud (Cloud Run + Cloud SQL): [BACKEND-GCP.md](BACKEND-GCP.md).
 
-### Servicio independiente de visión facial (`face-vision/`, apagado por defecto)
+### Microservicio privado de verificación facial (`kuota-face-worker`, 100 % Rust, apagado por defecto)
 
-- **Topología de producción verificada (`2026-12-30`):** `kuota-app` en Railway (`courageous-bravery` · `production`) corre actualmente el servidor **100 % Rust** (`Dockerfile.kuota-rust` → `/usr/local/bin/kuota-server`) junto a `Postgres` (`postgres-ssl:18`) en la región **`iad` (US-East Virginia, EE. UU.)** con `DIDIT_API_KEY` activo. Tanto el backend Express (`backend/`) como el backend Rust (`kuota-rs/`) comparten el mismo contrato HMAC-SHA256 hacia `face-vision`.
-- **Regla de despliegue:** DeepFace/ONNX **nunca** corre en Vercel Fluid Compute. Vive en un contenedor dedicado sin estado ([`face-vision/Dockerfile`](../face-vision/Dockerfile), [`face-vision/railway.json`](../face-vision/railway.json), [`face-vision/render.yaml`](../face-vision/render.yaml)) con `1–2 vCPU` y `2 GB RAM` en CPU (pico medido `461.8 MB` RSS con `onnxruntime==1.32.0`, sin GPU).
-- **Región y transferencia internacional:** si despliegas `kuota-face-vision` dentro del mismo proyecto Railway (`iad` · red privada `http://kuota-face-vision.railway.internal:8090`), se minimiza la latencia con `kuota-app`; si migras a Sudamérica (p. ej. Cloud Run `southamerica-east1` São Paulo), **toda región fuera de Perú constituye flujo transfronterizo de datos biométricos** y está declarada en `/legal/privacidad`, `/landing/privacidad`, [ANPD_RNPDP_EXPEDIENTE_KUOTA.md](ANPD_RNPDP_EXPEDIENTE_KUOTA.md) y [LEGAL_CHECKLIST_BIOMETRIA_LEY29733.md](LEGAL_CHECKLIST_BIOMETRIA_LEY29733.md).
-- **Puertas antes de producción:**
-  1. Superar Fase 1 y Fase 2 offline ([`EVALUACION_DEEPFACE_KYC_v1.md`](EVALUACION_DEEPFACE_KYC_v1.md) y [`LICENCIAS_MODELOS.md`](LICENCIAS_MODELOS.md)).
-  2. Activar primero `FACE_MATCH_ENABLED=1` con `FACE_MATCH_MODE=shadow` durante ≥ 2 semanas o ≥ 100 verificaciones reales (sin afectar decisiones).
-  3. Solo si la telemetría de `shadow` es favorable y Operaciones garantiza revisión de zona gris en **≤ 24 horas hábiles** (dueño: Operaciones/Riesgos vía `POST /api/v1/internal/kyc/:publicId/review` o `kuota-office`, sin acceso a imágenes; de no existir SLA < 24 h, desactivar cola de zona gris con `FACE_GRAY_ZONE_REVIEW_ENABLED=0` y usar reintento guiado), pasar a `FACE_MATCH_MODE=enforce` (solo escala `APPROVED → IN_REVIEW`, nunca aprueba sola).
-- **Operación, zona gris, deriva y CI:** ver procedimiento operativo completo en [`SOP_VERIFICACION_FACIAL_ZONA_GRIS.md`](SOP_VERIFICACION_FACIAL_ZONA_GRIS.md) (monitoreo semanal vía `GET /api/v1/internal/kyc/face-metrics` y `GET /api/v1/office/kyc/face-metrics`) y pipeline automatizado en [`.github/workflows/face-vision-ci.yml`](../.github/workflows/face-vision-ci.yml) (pytest + build Docker + smoke `--read-only --network none`).
-- **Rollback:** servicio sin estado; redesplegar la etiqueta anterior de imagen Docker sin migraciones de BD. Apagado inmediato poniendo `FACE_MATCH_ENABLED=0`.
+- **Topología de producción verificada (`2026-12-30`):** `kuota-app` en Railway (`courageous-bravery` · `production`) corre el servidor **100 % Rust** (`Dockerfile.kuota-rust` → `/usr/local/bin/kuota-server`, `v5.25.0`) junto a `Postgres` (`postgres-ssl:18`, `69` migraciones) con `DIDIT_API_KEY` activo. El antiguo prototipo Python `face-vision/` fue retirado y reemplazado por el crate **`kuota-rs/crates/kuota-face-worker`** (`PR #56`–`#58`).
+- **Regla de despliegue:** la inferencia ONNX (`YuNet` MIT + alineamiento `Umeyama` 5-point + `AuraFace-v1 / SFace` Apache 2.0 vía `ort`) **nunca** corre en Vercel Fluid Compute. Vive en un contenedor privado aislado sin estado ([`Dockerfile.kuota-face-worker`](../Dockerfile.kuota-face-worker) / [`kuota-rs/crates/kuota-face-worker/Dockerfile`](../kuota-rs/crates/kuota-face-worker/Dockerfile)) detrás de `KUOTA_LOCAL_FACE_MATCH_MODE=OFF|SHADOW|PREFILTER` con firma HMAC-SHA256 inter-servicio y cero persistencia de imágenes ni embeddings (Ley 29733).
+- **Región y transferencia internacional:** desplegar `kuota-face-worker` dentro de la red privada del proyecto Railway minimiza la latencia con `kuota-app`; toda región fuera de Perú constituye flujo transfronterizo de datos biométricos y está declarada en `/legal/privacidad`, `/landing/privacidad`, [ANPD_RNPDP_EXPEDIENTE_KUOTA.md](ANPD_RNPDP_EXPEDIENTE_KUOTA.md) y [LEGAL_CHECKLIST_BIOMETRIA_LEY29733.md](LEGAL_CHECKLIST_BIOMETRIA_LEY29733.md).
+- **Calibración y puertas antes de producción:**
+  1. Ejecutar el calibrador CLI `eval_far_frr` (IC 95 % Wilson) y revisar [`KYC_FACE_WORKER_CALIBRACION_Y_DESPLIEGUE.md`](KYC_FACE_WORKER_CALIBRACION_Y_DESPLIEGUE.md), [`EVALUACION_DEEPFACE_KYC_v1.md`](EVALUACION_DEEPFACE_KYC_v1.md) y [`LICENCIAS_MODELOS.md`](LICENCIAS_MODELOS.md).
+  2. Activar primero `KUOTA_LOCAL_FACE_MATCH_MODE=SHADOW` durante ≥ 2 semanas o ≥ 100 verificaciones reales (sin afectar decisiones).
+  3. Solo si la telemetría de `SHADOW` es favorable y Operaciones garantiza revisión de zona gris en **≤ 24 horas hábiles** (vía `POST /api/v1/internal/kyc/:publicId/review` o `/api/v1/office/kyc/*` con `X-Admin-Token`, sin acceso a imágenes), habilitar `PREFILTER` (solo escala a revisión manual, nunca aprueba sola).
+- **Operación, telemetría y CI:** ver [`SOP_VERIFICACION_FACIAL_ZONA_GRIS.md`](SOP_VERIFICACION_FACIAL_ZONA_GRIS.md) (monitoreo semanal vía `GET /api/v1/office/kyc/face-metrics` con `X-Admin-Token` y purga automática a 180 días) y CI en [`.github/workflows/kuota-rust-ci.yml`](../.github/workflows/kuota-rust-ci.yml).
+- **Rollback:** servicio sin estado; desactivar de inmediato configurando `KUOTA_LOCAL_FACE_MATCH_MODE=OFF`.
 
 ## Variables de entorno
 
@@ -57,22 +57,21 @@ obligatorio en producción), los datos de la empresa (`KUOTA_COMPANY_*`, `KUOTA_
 La app (APK) usa `VITE_API_BASE`, `VITE_SUPPORT_WHATSAPP` y `VITE_FEE_PCT` al compilarse (ver
 [`frontend/.env.example`](../frontend/.env.example)).
 
-## APK de Android
+## APK y AAB de Android (`v5.25.0` · `versionCode 51`)
 
 1. **Una sola vez:** crear el almacén de claves con `keytool -genkeypair -v -keystore kuota-release.jks -alias kuota -keyalg RSA -keysize 2048 -validity 10000`,
    guardarlo **fuera del repositorio** con una copia de respaldo, y copiar `frontend/android/keystore.properties.example`
    a `keystore.properties` con su ruta y contraseñas. Sin ese archivo no se pueden publicar actualizaciones.
-2. Crear `frontend/.env.android` con `VITE_API_BASE=https://<dominio>/api/v1`.
-3. Compilar: `cd frontend && npm run apk:release` → `frontend/android/app/build/outputs/apk/release/app-release.apk`
-   (R8 activado, no depurable, tokens en el Keystore).
+2. Compilar las librerías nativas Rust JNI (`libkuota_android_jni.so` para `arm64-v8a`, `armeabi-v7a`, `x86_64`) y crear `frontend/.env.android` con `VITE_API_BASE=https://kuota-app-production.up.railway.app/api/v1`.
+3. Compilar APK y AAB firmados: `cd frontend && npm run apk:release` (y `./gradlew bundleRelease` para Play Store AAB; R8 activado, no depurable, tokens en el Keystore).
 4. Auditar: `node security-tests/apk-audit.mjs` (firma, depuración, HTTP plano, secretos, política de red, pinning).
-5. Publicar: copiar a `releases/Kuota.apk`, actualizar el SHA-256 en `releases/README.md` y subirlo al release de GitHub:
+5. Publicar: actualizar el SHA-256 en [releases/README.md](../releases/README.md) y subir los artefactos firmados al release oficial de GitHub:
 
    ```bash
-   gh release upload v0.1.0-pitch releases/Kuota.apk --clobber
+   gh release create v5.25.0 releases/Kuota-v5.25.0.apk releases/Kuota-v5.25.0.aab --title "Kuota v5.25.0"
    ```
 
-   El release `v0.1.0-pitch` es el del código QR de descarga: el nombre del archivo en el release es `kuota.apk`.
+   Para Google Play Console, subir el `.aab` y añadir el SHA-256 de App Signing a `KUOTA_ANDROID_SHA256_CERT_FINGERPRINTS`.
 
 **Fecha de vencimiento de los pines de certificado:** `frontend/android/app/src/main/res/xml/network_security_config.xml`
 fija las CA raíz del hosting con vencimiento `2027-12-31`. Antes de esa fecha hay que publicar una versión con los pines
