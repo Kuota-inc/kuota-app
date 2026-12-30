@@ -100,8 +100,8 @@ export function evaluateFramePixels(
       sharpness: Math.round(sharpness),
       glareRatio: Number(glareRatio.toFixed(3)),
       hint: mode === 'selfie'
-        ? 'Muy oscuro · busca luz frente a tu rostro'
-        : 'Muy oscuro · enciende la linterna o busca más luz'
+      ? 'Muy oscuro · busca luz frontal frente a tu rostro'
+      : 'Muy oscuro · enciende la linterna o busca más luz'
     };
   }
 
@@ -114,7 +114,7 @@ export function evaluateFramePixels(
       sharpness: Math.round(sharpness),
       glareRatio: Number(glareRatio.toFixed(3)),
       hint: mode === 'selfie'
-        ? 'Demasiado brillo atrás · evita contraluz'
+        ? 'Demasiado brillo o contraluz · gira hacia una luz suave frontal'
         : 'Reflejo en el plástico del DNI · inclínalo levemente'
     };
   }
@@ -128,7 +128,7 @@ export function evaluateFramePixels(
       sharpness: Math.round(sharpness),
       glareRatio: Number(glareRatio.toFixed(3)),
       hint: mode === 'selfie'
-        ? 'Mantén quieto el celular un instante'
+        ? 'Foto borrosa · mantén el celular quieto a la altura de tu rostro'
         : 'Borroso · acércate al DNI y mantén firme el pulso'
     };
   }
@@ -140,7 +140,7 @@ export function evaluateFramePixels(
     sharpness: Math.round(sharpness),
     glareRatio: Number(glareRatio.toFixed(3)),
     hint: mode === 'selfie'
-      ? 'Rostro claro y centrado · listo para capturar'
+      ? 'Rostro claro y centrado · sin lentes oscuros ni gorro'
       : 'Enfoque nítido · listo para capturar tu DNI'
   };
 }

@@ -1,7 +1,7 @@
 # Verificación Automática de la Auditoría contra el Código Actual
 
-> **Generado:** 2026-12-23 23:10 UTC  
-> **Versión de la app en el código:** v5.23.0 (2026-12-23)  
+> **Generado:** 2026-12-30 06:51 UTC  
+> **Versión de la app en el código:** v5.23.0 (2026-12-30)  
 > **Cómo se genera:** el agente `kuota-portal-agent` ejecuta `.github/scripts/audit-verify.py` en cada push a `main`. Lee el código y compara; no usa los informes manuales como fuente de verdad.
 
 ---
@@ -10,11 +10,11 @@
 
 | Concepto | En el código hoy | Documentado en los informes | Lectura |
 | :--- | :--- | :--- | :--- |
-| Endpoints HTTP declarados en `backend/src/routes` | **346** | 14 (críticos, inventario 02) | El inventario cubre solo los críticos; hay 332 rutas sin documentar. |
+| Endpoints HTTP declarados en `backend/src/routes` | **348** | 14 (críticos, inventario 02) | El inventario cubre solo los críticos; hay 334 rutas sin documentar. |
 | Controles de seguridad (`CTL-*`) | n/d (se catalogan a mano) | 27 | Revisar si hay controles nuevos desde v4.0. |
 | Hallazgos (`FND-*`) | 6 verificados | 6 | Ver sección 2. |
-| Migraciones SQL | **64** | n/d | Las migraciones nuevas pueden afectar controles de datos. |
-| Archivos de prueba backend / frontend | **22** / **3** | n/d | |
+| Migraciones SQL | **66** | n/d | Las migraciones nuevas pueden afectar controles de datos. |
+| Archivos de prueba backend / frontend | **23** / **4** | n/d | |
 
 ### Endpoints por archivo de rutas
 
@@ -22,7 +22,7 @@
 | :--- | ---: |
 | `buyer.routes.ts` | 43 |
 | `store.routes.ts` | 39 |
-| `internal.routes.ts` | 33 |
+| `internal.routes.ts` | 35 |
 | `merchant.routes.ts` | 26 |
 | `provider.routes.ts` | 25 |
 | `agentProtocol.routes.ts` | 20 |
@@ -225,7 +225,7 @@ Generado por el agente a partir de `backend/src/routes/*.ts`. Es un inventario d
 | `POST` | `/expenses` |
 | `DELETE` | `/expenses/:id` |
 
-### `internal.routes.ts` (33)
+### `internal.routes.ts` (35)
 
 | Método | Ruta |
 | :--- | :--- |
@@ -247,6 +247,8 @@ Generado por el agente a partir de `backend/src/routes/*.ts`. Es un inventario d
 | `POST` | `/risk/reviews/:linkId/resolve` |
 | `GET` | `/risk/metrics` |
 | `GET` | `/kyc` |
+| `GET` | `/kyc/face-metrics` |
+| `POST` | `/kyc/:publicId/review` |
 | `GET` | `/ruc-reviews` |
 | `POST` | `/ruc-reviews/:merchantId/:decision` |
 | `POST` | `/sessions/revoke` |

@@ -246,6 +246,32 @@ pub fn require_admin_in_prod(
     }
 }
 
+/// Exige `X-Admin-Token` o `Authorization: Bearer <KUOTA_ADMIN_TOKEN>` en todos los entornos.
+pub fn require_admin(state: &AppState, headers: &axum::http::HeaderMap) -> Result<(), Response> {
+    let candidate = headers
+        .get("x-admin-token")
+        .and_then(|v| v.to_str().ok())
+        .map(|s| s.trim().to_string())
+        .or_else(|| {
+            headers
+                .get(header::AUTHORIZATION)
+                .and_then(|v| v.to_str().ok())
+                .and_then(|s| s.strip_prefix("Bearer ").or_else(|| s.strip_prefix("bearer ")))
+                .map(|s| s.trim().to_string())
+        });
+    if let Some(tok) = candidate
+        && !tok.is_empty()
+        && kuota_crypto::safe_equal(&tok, &state.config.admin_token)
+    {
+        return Ok(());
+    }
+    Err(api_error(
+        StatusCode::UNAUTHORIZED,
+        "ADMIN_AUTH_REQUIRED",
+        "Se requiere token de administración válido para esta operación.",
+    ))
+}
+
 /// Envía eventos HTTP 5xx a Sentry vía Envelope API en Rust puro (sin PII) cuando `SENTRY_DSN` está configurado.
 fn spawn_sentry_envelope(
     http: reqwest::Client,

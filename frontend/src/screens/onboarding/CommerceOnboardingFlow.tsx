@@ -760,8 +760,8 @@ export const CommerceOnboardingFlow: React.FC<CommerceOnboardingFlowProps> = ({
             <div className="p-3 rounded-2xl border bg-white border-[#c5cfe8] space-y-2.5">
               <div className="flex items-center justify-between gap-2">
                 <div className="min-w-0">
-                  <p className="text-xs font-bold text-[#0b2545]">Selfie biométrica (prueba de vida)</p>
-                  <p className="text-[11px] text-[#4a5f7e]">Guía facial en vivo · Ley 29733: solo verificación, nunca se publica.</p>
+                  <p className="text-xs font-bold text-[#0b2545]">Selfie de verificación</p>
+                  <p className="text-[11px] text-[#4a5f7e]">Sin lentes oscuros ni gorra, luz frontal · Ley 29733: solo verificación, no guardamos tu foto.</p>
                 </div>
                 {selfiePreview ? (
                   <img src={selfiePreview} alt="Selfie tomada" className="w-11 h-11 rounded-full object-cover border-2 border-emerald-500 shrink-0" />

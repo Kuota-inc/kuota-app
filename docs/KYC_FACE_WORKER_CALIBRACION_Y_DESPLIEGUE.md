@@ -10,7 +10,7 @@
 - [ ] DPA firmado con **Railway Corp.** y declarado en Flujo Transfronterizo (Art. 26 D.S. 016-2024-JUS) cubriendo `kuota-app`, **Railway Postgres 18** (`iad`), bucket S3 `kuota-media` y el servicio privado `kuota-face-worker` (junto con Didit).
 - [ ] Habilitar respaldos programados y/o PITR en **Railway Postgres 18** (proyecto `courageous-bravery`, región `iad`; actualmente `backup schedules: none`, `PITR: disabled`).
 - [ ] Oficial de Datos Personales (ODP) designado y EIPD aprobada para cotejo facial efímero en RAM.
-- [ ] Migraciones `0066` y `0067` aplicadas en PostgreSQL (`public.legal_consents.biometric_kyc_accepted`, `public.kyc_face_evaluations`).
+- [ ] Migraciones `0068` y `0069` aplicadas en PostgreSQL (`public.legal_consents.biometric_kyc_accepted`, `public.kyc_face_evaluations`).
 
 ---
 

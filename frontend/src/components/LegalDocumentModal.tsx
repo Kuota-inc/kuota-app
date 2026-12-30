@@ -21,7 +21,7 @@ const CROSS_BORDER_PROCESSORS = [
   {
     entity: 'Railway Corp.',
     country: 'Estados Unidos (US-East · iad)',
-    purpose: 'Servidor API principal 100 % Rust (kuota-server), base de datos PostgreSQL 18 cifrada AES-256 (sin fotos ni plantillas biométricas), bucket S3 kuota-media y webhooks TLS 1.3'
+    purpose: 'Servidor API principal 100 % Rust (kuota-server), base de datos PostgreSQL 18 cifrada AES-256 (sin fotos ni plantillas biométricas), bucket S3 kuota-media, servicio privado opcional kuota-face-worker (solo RAM) y webhooks TLS 1.3'
   },
   {
     entity: 'Vercel Inc.',
@@ -71,8 +71,8 @@ const RNPDP_DATA_BANKS = [
   {
     code: 'BD-KUOTA-03',
     name: 'Verificación Biométrica e Identidad (KYC)',
-    purpose: 'Prevención de suplantación, validación RENIEC/SUNAT y prueba de vida facial delegada a Didit (Kuota solo guarda estado y resumen no biométrico; cero fotos ni plantillas)',
-    retention: 'Vigencia de la relación comercial + 5 años bloqueados para auditoría antifraude'
+    purpose: 'Prevención de suplantación, validación RENIEC/SUNAT, prueba de vida 3D (Didit) y pre-filtro facial efímero 1:1 en RAM (kuota-face-worker, sin guardar fotos ni plantillas)',
+    retention: 'Imágenes: 0 s (solo RAM) · Evaluaciones técnicas: máx. 180 días · Estado KYC y auditoría antifraude: relación comercial + 5 años bloqueados'
   },
   {
     code: 'BD-KUOTA-04',
@@ -209,7 +209,10 @@ export const LegalDocumentModal: React.FC<LegalDocumentModalProps> = ({
                       <strong className="text-[#0B2545]">Transparencia en IA (Ley N.° 31814):</strong> nuestro asistente <strong>Rocki</strong> se identifica siempre como Inteligencia Artificial en el primer mensaje y nunca entrena modelos externos con tus datos personales.
                     </li>
                     <li>
-                      <strong className="text-[#0B2545]">Derechos ARCO y Portabilidad:</strong> puedes exportar tus datos, borrar lo que tu agente aprendió o solicitar la eliminación de tu cuenta desde <em>Mi cuenta</em> o en <code>/legal/eliminar-cuenta</code> (plazo máximo 10 días hábiles).
+                      <strong className="text-[#0B2545]">Verificación facial biométrica (minimización):</strong> Kuota <strong>no guarda fotos de tu DNI, selfies ni plantillas biométricas</strong>. La verificación facial requiere un consentimiento escrito separado (revocable en cualquier momento desde tu cuenta) y se procesa de forma efímera en memoria.
+                    </li>
+                    <li>
+                      <strong className="text-[#0B2545]">Derechos ARCO y Portabilidad:</strong> puedes exportar tus datos, revocar tu consentimiento biométrico, borrar lo que tu agente aprendió o solicitar la eliminación de tu cuenta desde <em>Mi cuenta</em> o en <code>/legal/eliminar-cuenta</code> (plazo máximo 10 días hábiles).
                     </li>
                   </ul>
                 </div>

@@ -5,7 +5,7 @@
 
 use crate::routes::growth;
 use crate::routes::kyc::save_kyc_record;
-use crate::security::{api_error, require_admin_in_prod};
+use crate::security::{api_error, require_admin, require_admin_in_prod};
 use crate::state::AppState;
 use axum::{
     extract::{Path, State},
@@ -29,7 +29,7 @@ fn build_readiness_checks(
     vec![
         GoLiveCheck {
             key: "postgres".into(),
-            label: "Base de datos PostgreSQL + 67 migraciones".into(),
+            label: "Base de datos PostgreSQL + 69 migraciones".into(),
             ok: state.pg_pool.is_some(),
             provider: state.storage_mode.clone(),
             detail: format!("{migrations_count} migraciones aplicadas"),
@@ -278,6 +278,111 @@ pub async fn approve_merchant_kyc(
     });
     save_kyc_record(&state, &rec, None, &summary).await;
     Json(rec).into_response()
+}
+
+#[derive(Debug, Deserialize)]
+pub struct KycManualReviewPayload {
+    pub decision: String, // "approve" | "reject"
+    pub label: String,    // "GENUINE" | "IMPOSTOR" | "QUALITY_ISSUE"
+}
+
+/// Resolución etiquetada de casos KYC en zona gris / segunda opinión (sin acceso a imágenes).
+pub async fn review_merchant_kyc(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path(merchant_id): Path<String>,
+    Json(payload): Json<KycManualReviewPayload>,
+) -> Response {
+    if let Err(res) = require_admin(&state, &headers) {
+        return res;
+    }
+    let target_status = match payload.decision.trim().to_ascii_lowercase().as_str() {
+        "approve" => "APPROVED",
+        "reject" => "REJECTED",
+        _ => {
+            return api_error(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "DECISION_INVALID",
+                "Usa decision: approve o reject.",
+            );
+        }
+    };
+    let label = payload.label.trim().to_ascii_uppercase();
+    if !matches!(label.as_str(), "GENUINE" | "IMPOSTOR" | "QUALITY_ISSUE") {
+        return api_error(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "LABEL_REQUIRED",
+            "Etiqueta obligatoria: GENUINE, IMPOSTOR o QUALITY_ISSUE.",
+        );
+    }
+
+    let now_iso = Utc::now().to_rfc3339();
+    let rec = {
+        let mut st = state.store.write().await;
+        if let Some(existing) = st.kyc_by_merchant.get(&merchant_id)
+            && existing.status == "APPROVED"
+        {
+            return api_error(
+                StatusCode::CONFLICT,
+                "KYC_ALREADY_APPROVED",
+                "Este KYC ya fue aprobado y no puede degradarse.",
+            );
+        }
+        let Some(m) = st.merchants.get(&merchant_id) else {
+            return api_error(
+                StatusCode::NOT_FOUND,
+                "MERCHANT_NOT_FOUND",
+                "Comercio no encontrado.",
+            );
+        };
+        let dni = m.summary.dni.clone();
+        let owner = m.summary.owner_name.clone();
+        let reason = if target_status == "APPROVED" {
+            "OPS_MANUAL_REVIEW_APPROVED".to_string()
+        } else {
+            format!("OPS_MANUAL_REVIEW_{label}")
+        };
+        let existing_req_id = st
+            .kyc_by_merchant
+            .get(&merchant_id)
+            .and_then(|x| x.request_id.clone())
+            .or_else(|| Some(format!("office_rev_{merchant_id}")));
+        let k = KycStatusRecord {
+            merchant_id: merchant_id.clone(),
+            request_id: existing_req_id,
+            status: target_status.into(),
+            provider: "OFFICE_REVIEW".into(),
+            session_id: st
+                .kyc_by_merchant
+                .get(&merchant_id)
+                .and_then(|x| x.session_id.clone()),
+            verification_url: None,
+            url: None,
+            decision_reason: Some(reason.clone()),
+            verified_dni: Some(dni),
+            verified_name: Some(owner),
+            updated_at: now_iso.clone(),
+        };
+        st.kyc_by_merchant.insert(merchant_id.clone(), k.clone());
+        st.audit_chain.append(
+            &state.config.audit_secret,
+            "OFFICE_OPS",
+            "admin",
+            &format!("KYC_REVIEW_{target_status}_{label}"),
+            &merchant_id,
+            now_iso.clone(),
+        );
+        k
+    };
+    let summary = json!({
+        "provider": "OFFICE_REVIEW",
+        "decision": target_status,
+        "label": label,
+        "reviewed_at": now_iso,
+        "biometric_images_stored": false
+    });
+    save_kyc_record(&state, &rec, None, &summary).await;
+    Json(json!({ "kyc": rec, "label": label })).into_response()
 }
 
 #[derive(Debug, Deserialize)]

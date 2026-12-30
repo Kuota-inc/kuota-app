@@ -28,6 +28,7 @@ import { runMaintenanceCycle } from '../services/maintenance.service.js';
 import { getMediaStorageProvider } from '../services/mediaStorage.service.js';
 import { isFcmConfigured } from '../services/pushNotification.service.js';
 import { upstashRedisEnabled } from '../integrations/upstashRedis.js';
+import { getFaceMatchMetrics } from '../services/faceMatch.service.js';
 import { dispatchDuePaymentReminders } from './paymentLink.routes.js';
 
 export const internalRouter = Router();
@@ -220,7 +221,7 @@ internalRouter.post('/risk/reviews/:linkId/resolve', async (req, res) => {
 internalRouter.get('/risk/metrics', async (_req, res) => res.json(await riskMetrics()));
 
 // ------------------------------------------------------------------- KYC
-// Cola de verificaciones de identidad (Didit) para operaciones: estado, motivo y resumen.
+// Cola de verificaciones de identidad (Didit + segunda opinión técnica sin imágenes) para operaciones.
 internalRouter.get('/kyc', async (req, res) => {
   const status = typeof req.query.status === 'string' ? req.query.status.toUpperCase() : null;
   const rows = await coreDb.all(
@@ -231,6 +232,68 @@ internalRouter.get('/kyc', async (req, res) => {
     ...(status ? [status] : [])
   );
   res.json({ data: rows.map(({ decision_summary_json, ...r }: any) => ({ ...r, summary: decision_summary_json ? JSON.parse(decision_summary_json) : null })) });
+});
+
+// Telemetría de deriva y puerta de modo shadow (sin PII ni imágenes).
+internalRouter.get('/kyc/face-metrics', async (req, res) => {
+  const days = Number(req.query.days ?? 7);
+  res.json(await getFaceMatchMetrics(Number.isFinite(days) ? days : 7));
+});
+
+// Resolución manual de casos KYC en zona gris / IN_REVIEW con etiquetado obligatorio para recalibración.
+// Operaciones nunca ve imágenes; decide sobre evidencia técnica (Didit + distancias/umbrales/modelo).
+internalRouter.post('/kyc/:publicId/review', async (req, res) => {
+  const decision = req.body?.decision === 'approve' ? 'APPROVED' : req.body?.decision === 'reject' ? 'REJECTED' : null;
+  const label = ['GENUINE', 'IMPOSTOR', 'QUALITY_ISSUE'].includes(String(req.body?.label || '').toUpperCase())
+    ? String(req.body.label).toUpperCase()
+    : null;
+  if (!decision) return fail(res, 422, 'DECISION_INVALID', 'Usa decision: approve o reject.');
+  if (!label) return fail(res, 422, 'LABEL_REQUIRED', 'Etiqueta obligatoria: GENUINE, IMPOSTOR o QUALITY_ISSUE.');
+
+  const kyc = (await coreDb.get(
+    'SELECT id, session_id, public_id, status, decision_reason FROM kyc_requests WHERE public_id = ?',
+    req.params.publicId
+  )) as { id: string; session_id: string; public_id: string; status: string; decision_reason: string | null } | undefined;
+  if (!kyc) return fail(res, 404, 'KYC_NOT_FOUND', 'Solicitud KYC no encontrada.');
+  if (kyc.status === 'APPROVED') {
+    return fail(res, 409, 'KYC_ALREADY_APPROVED', 'Este KYC ya fue aprobado y no puede degradarse.');
+  }
+
+  const reviewer = actor(req);
+  const now = nowIso();
+  const reason = decision === 'APPROVED' ? 'OPS_MANUAL_REVIEW_APPROVED' : `OPS_MANUAL_REVIEW_${label}`;
+  await coreDb.tx(async () => {
+    await coreDb.run(
+      `UPDATE kyc_requests SET status = ?, decision_reason = ?, progress_pct = 100, verified_at = ?, updated_at = utc_now_text() WHERE id = ?`,
+      decision,
+      reason,
+      now,
+      kyc.id
+    );
+    await coreDb.run(
+      'UPDATE merchant_profiles SET kyc_status = ?, updated_at = utc_now_text() WHERE session_id = ?',
+      decision,
+      kyc.session_id
+    );
+    await coreDb.run(
+      'UPDATE face_verifications SET ops_label = ?, ops_reviewed_by = ?, ops_reviewed_at = ? WHERE kyc_request_id = ? OR session_id = ?',
+      label,
+      reviewer,
+      now,
+      kyc.id,
+      kyc.session_id
+    );
+  });
+  await audit({
+    actorType: 'ADMIN',
+    actorId: reviewer,
+    action: 'KYC_MANUAL_REVIEW_RESOLVED',
+    target: kyc.public_id,
+    result: 'OK',
+    ip: clientIp(req),
+    details: { decision, label }
+  });
+  res.json({ request_id: kyc.public_id, status: decision, label, reviewed_by: reviewer, reviewed_at: now });
 });
 
 // ------------------------------------------------- titularidad del RUC (KYB manual)

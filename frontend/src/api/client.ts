@@ -182,7 +182,7 @@ export async function tryRefreshMerchantToken(): Promise<RefreshOutcome> {
   return refreshing;
 }
 
-export const CURRENT_APP_VERSION_CODE = 50;
+export const CURRENT_APP_VERSION_CODE = 51;
 
 let runtimeAppVersionCode = CURRENT_APP_VERSION_CODE;
 
@@ -354,6 +354,7 @@ export interface KycCapabilities {
   ocr_provider: 'GEMINI_VISION' | 'OPENAI_VISION' | null;
   didit_live: boolean;
   local_face_match_mode?: 'OFF' | 'SHADOW' | 'PREFILTER' | string;
+  face_match_enabled?: boolean;
   pay360_live: boolean;
   sandbox: boolean;
 }
@@ -435,8 +436,11 @@ export const api = {
     selfie?: string;
     dni_number?: string;
     full_name?: string;
+    reference?: 'DNI_CARD' | 'RENIEC_PHOTO';
     biometric_consent_accepted?: boolean;
     biometric_notice_version?: string;
+    biometric_face_consent?: boolean;
+    biometric_consent_version?: string;
   }) =>
     apiRequest<{
       status: string;
@@ -445,6 +449,7 @@ export const api = {
       reniec_verified?: boolean;
       requires_didit_liveness?: boolean;
       face_match_band?: 'PASS_MATCH' | 'GRAY_ZONE' | 'FAIL_MISMATCH' | 'RETRY_CAPTURE' | 'WORKER_ERROR' | null;
+      face_action_hint?: 'RETRY_SELFIE' | 'WAIT_REVIEW';
       message?: string;
     }>('/merchants/me/kyc/documents', {
       method: 'POST',

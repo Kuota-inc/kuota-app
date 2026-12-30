@@ -105,7 +105,7 @@ async fn full_stack_kuota_rust_e2e_flow() {
     let (st, hdrs, deep) = json_call(&app, Method::GET, "/api/v1/health/deep", None, None).await;
     assert_eq!(st, StatusCode::OK);
     assert_eq!(deep["ok"], true);
-    assert_eq!(deep["version"], "5.24.0");
+    assert_eq!(deep["version"], "5.25.0");
     assert!(hdrs.contains_key("x-request-id"));
     assert_eq!(hdrs.get(header::X_FRAME_OPTIONS).unwrap(), "DENY");
 
@@ -873,6 +873,76 @@ async fn frontend_original_v2_v3_full_parity_e2e() {
         assert_eq!(st, StatusCode::OK, "ruta {path} falló");
     }
 
+    // 3b. Gastos del día (v5.25): validación estricta + etiquetas, nota, fecha y filtro ?period
+    let (st, _, bad_exp) = json_call(
+        &app,
+        Method::POST,
+        "/api/v1/merchants/me/expenses",
+        Some(&m_tok),
+        Some(json!({ "category": "MERCADERIA", "description": "a", "amount_cents": 500, "channel": "CASH" })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(bad_exp["error"]["code"], "DESCRIPTION_REQUIRED");
+
+    let (st, _, bad_amt) = json_call(
+        &app,
+        Method::POST,
+        "/api/v1/merchants/me/expenses",
+        Some(&m_tok),
+        Some(json!({ "category": "MERCADERIA", "description": "Café pasado", "amount_cents": 9, "channel": "CASH" })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(bad_amt["error"]["code"], "AMOUNT_INVALID");
+
+    let (st, _, created_exp) = json_call(
+        &app,
+        Method::POST,
+        "/api/v1/merchants/me/expenses",
+        Some(&m_tok),
+        Some(json!({
+            "category": "MERCADERIA",
+            "description": "Café y bolsas",
+            "amount_cents": 2100,
+            "channel": "YAPE",
+            "tags": ["turno mañana", "urgente", "Turno Mañana"],
+            "note": "Boleta B001-42"
+        })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::CREATED);
+    let exp_id = created_exp["expense"]["id"].as_str().unwrap().to_string();
+    assert_eq!(created_exp["expense"]["amount_cents"], 2100);
+    assert_eq!(created_exp["expense"]["tags"], json!(["turno mañana", "urgente"]));
+    assert_eq!(created_exp["expense"]["note"], "Boleta B001-42");
+    assert!(created_exp["expense"]["occurred_at"].as_str().is_some());
+
+    let (st, _, exp_list) = json_call(
+        &app,
+        Method::GET,
+        "/api/v1/merchants/me/expenses?period=today",
+        Some(&m_tok),
+        None,
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(exp_list["period"], "today");
+    assert_eq!(exp_list["total_cents"], 2100);
+    assert_eq!(exp_list["by_category"]["MERCADERIA"], 2100);
+    assert_eq!(exp_list["items"].as_array().unwrap().len(), 1);
+
+    let (st, _, del_exp) = json_call(
+        &app,
+        Method::DELETE,
+        &format!("/api/v1/merchants/me/expenses/{exp_id}"),
+        Some(&m_tok),
+        None,
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(del_exp["deleted"], true);
+
     // 4. Comprador v2/v3 ("Quiero comprar")
     let (st, _, breg) = json_call(
         &app,
@@ -1414,4 +1484,34 @@ async fn option_b_face_worker_shadow_prefilter_and_fail_closed_e2e() {
     assert_eq!(st, StatusCode::CREATED);
     assert_eq!(r_down["status"], "IN_REVIEW");
     assert_eq!(r_down["face_match_band"], "WORKER_ERROR");
+
+    // Revocatoria ARCO directa de consentimiento biométrico + revisión Ops etiquetada (kyc-review)
+    let (st, _, rev) = json_call(
+        &down_app,
+        Method::DELETE,
+        "/api/v1/merchants/me/biometric-consent",
+        Some(&tok_d),
+        None,
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(rev["revoked"], true);
+
+    let review_req = Request::builder()
+        .method(Method::POST)
+        .uri("/api/v1/office/merchants/mer_gamarra_01/kyc-review")
+        .header("x-admin-token", "test-admin-token-0123456789abcdef")
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(Body::from(json!({ "decision": "approve", "label": "GENUINE" }).to_string()))
+        .unwrap();
+    assert_eq!(down_app.clone().oneshot(review_req).await.unwrap().status(), StatusCode::OK);
+
+    let downgrade_req = Request::builder()
+        .method(Method::POST)
+        .uri("/api/v1/office/merchants/mer_gamarra_01/kyc-review")
+        .header("x-admin-token", "test-admin-token-0123456789abcdef")
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(Body::from(json!({ "decision": "reject", "label": "IMPOSTOR" }).to_string()))
+        .unwrap();
+    assert_eq!(down_app.clone().oneshot(downgrade_req).await.unwrap().status(), StatusCode::CONFLICT);
 }

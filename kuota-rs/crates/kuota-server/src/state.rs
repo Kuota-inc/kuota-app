@@ -52,7 +52,7 @@ pub struct MemoryStore {
     pub boleta_seq: u64,
     pub audit_chain: AuditChain,
     pub last_event_by_merchant: HashMap<String, SyncEvent>,
-    // Fase 2: KYC Didit/RENIEC + WhatsApp Cloud API + Kuota Lens GTIN + Conciliación Bancaria
+    // Fase 2: KYC Didit/RENIEC + Segunda opinión facial + WhatsApp Cloud API + Kuota Lens GTIN + Conciliación
     pub kyc_by_merchant: HashMap<String, KycStatusRecord>,
     pub kyc_webhook_events: HashSet<String>,
     pub didit_sessions_log: Vec<(String, String, chrono::DateTime<Utc>)>,
@@ -144,7 +144,7 @@ impl AppState {
 
         let http = reqwest::Client::builder()
             .timeout(std::time::Duration::from_secs(10))
-            .user_agent("KuotaRustServer/5.24.0")
+            .user_agent("KuotaRustServer/5.25.0")
             .build()
             .expect("reqwest client rustls");
 

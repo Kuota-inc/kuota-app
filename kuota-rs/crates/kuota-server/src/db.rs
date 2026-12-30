@@ -627,6 +627,21 @@ pub async fn persist_account_deletion_request(
     .await;
 }
 
+/// Revoca en PostgreSQL el consentimiento biométrico de un comercio (Ley N.° 29733).
+pub async fn revoke_merchant_biometric_consent(pool: &PgPool, merchant_id: &str, revoked_at: &str) {
+    let _ = sqlx::query(
+        "UPDATE public.legal_consents
+         SET biometric_kyc_accepted = FALSE,
+             biometric_face_accepted = FALSE,
+             biometric_revoked_at = COALESCE(biometric_revoked_at, $2)
+         WHERE actor_id = $1",
+    )
+    .bind(merchant_id)
+    .bind(revoked_at)
+    .execute(pool)
+    .await;
+}
+
 pub async fn lookup_gtin_knowledge(pool: &PgPool, gtin: &str) -> Option<GtinKnowledgeRecord> {
     let row = sqlx::query(
         "SELECT gtin, gtin14, gs1_origin, canonical_name, brand, presentation, category, unit,

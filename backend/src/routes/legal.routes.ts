@@ -35,9 +35,9 @@ export const RNPDP_DATA_BANKS_MANIFEST = [
     code: 'BD-KUOTA-03',
     name: 'Verificación Biométrica e Identidad (KYC)',
     holder_categories: ['Titulares de cuentas comerciales en proceso de verificación o recuperación de PIN'],
-    data_types: ['Validación documental de DNI/CE y prueba de vida facial delegadas en Didit Identity', 'Estado y resumen no biométrico de cotejo RENIEC/SUNAT (Kuota no almacena fotos de DNI, selfies ni plantillas biométricas)'],
-    purpose: 'Verificación fehaciente de identidad con consentimiento biométrico separado (Art. 13.6 Ley 29733), prevención de suplantación y seguridad de operaciones financieras',
-    retention: 'Vigencia de la relación contractual + 5 años bloqueados para auditoría de seguridad'
+    data_types: ['Procesamiento efímero en memoria RAM de DNI/CE y selfie (cero almacenamiento de imágenes ni plantillas biométricas)', 'Validación documental y prueba de vida 3D delegadas en Didit Identity + metadatos técnicos no biométricos y cotejo RENIEC/SUNAT'],
+    purpose: 'Verificación fehaciente de identidad con consentimiento biométrico separado (Art. 13.6 Ley 29733), prevención de suplantación (Didit + pre-filtro facial efímero 1:1 en Rust cuando está activo) y seguridad de operaciones financieras',
+    retention: 'Imágenes: 0 segundos en disco/BD (solo RAM); evaluaciones técnicas faciales: máx. 180 días (purga automática y al ejercer ARCO); estado KYC y auditoría antifraude: vigencia contractual + 5 años bloqueados'
   },
   {
     code: 'BD-KUOTA-04',
@@ -60,10 +60,10 @@ export const RNPDP_DATA_BANKS_MANIFEST = [
 export const CROSS_BORDER_PROCESSORS_MANIFEST = [
   {
     recipient: 'Railway Corp.',
-    country: 'Estados Unidos',
-    role: 'Encargado de cómputo backend principal (API Rust)',
-    purpose: 'Ejecución del servidor API principal kuota-server, webhooks firmados y distribución cifrada TLS 1.3',
-    safeguards: 'Acuerdo de procesamiento de datos (DPA), SOC 2 Type II, TLS 1.3 y cero almacenamiento de imágenes KYC'
+    country: 'Estados Unidos (US-East · región iad)',
+    role: 'Encargado de infraestructura principal (API Rust, PostgreSQL 18, bucket S3 y worker facial privado)',
+    purpose: 'Ejecución del servidor API principal 100 % Rust (kuota-server), base de datos PostgreSQL 18 cifrada, almacenamiento S3 kuota-media y microservicio privado opcional kuota-face-worker (solo RAM, apagado por defecto)',
+    safeguards: 'Acuerdo de procesamiento de datos (DPA), SOC 2 Type II, TLS 1.3 + AES-256 en reposo, HMAC-SHA256 inter-servicio y cero almacenamiento de imágenes o plantillas biométricas'
   },
   {
     recipient: 'Vercel Inc.',
@@ -71,13 +71,6 @@ export const CROSS_BORDER_PROCESSORS_MANIFEST = [
     role: 'Encargado de infraestructura web y portales',
     purpose: 'Ejecución de portales web (kuota.pro, Kuota Studio) y distribución cifrada TLS 1.3',
     safeguards: 'Acuerdo de procesamiento de datos (DPA), SOC 2 Type II, ISO 27001 y cifrado en tránsito'
-  },
-  {
-    recipient: 'Supabase Inc. / Amazon Web Services (AWS)',
-    country: 'Estados Unidos (AWS US-East)',
-    role: 'Encargado de base de datos en la nube',
-    purpose: 'Almacenamiento relacional PostgreSQL, respaldos cifrados y aislamiento transaccional',
-    safeguards: 'Cifrado AES-256 en reposo, TLS 1.3 en tránsito, SOC 2 Type II y control de privilegio mínimo'
   },
   {
     recipient: 'Google LLC (Google Cloud, Gemini AI y Google Play Integrity)',
@@ -131,6 +124,10 @@ async function ensureLegalConsentsTable() {
       marketing_opt_in BOOLEAN NOT NULL DEFAULT FALSE,
       biometric_kyc_accepted BOOLEAN NOT NULL DEFAULT FALSE,
       biometric_notice_version TEXT,
+      biometric_face_accepted BOOLEAN NOT NULL DEFAULT FALSE,
+      biometric_consent_version TEXT,
+      biometric_text_sha256 TEXT,
+      biometric_revoked_at TEXT,
       source TEXT NOT NULL DEFAULT 'APP',
       ip_hash TEXT,
       created_at TEXT NOT NULL
@@ -149,6 +146,9 @@ export async function recordLegalConsent(params: {
   marketingOptIn?: boolean;
   biometricKycAccepted?: boolean;
   biometricNoticeVersion?: string | null;
+  biometricFaceAccepted?: boolean;
+  biometricConsentVersion?: string | null;
+  biometricTextSha256?: string | null;
   source?: string;
   ip?: string | null;
 }) {
@@ -156,12 +156,18 @@ export async function recordLegalConsent(params: {
   const id = randomId('cns', 10);
   const ts = nowIso();
   const cleanPhone = params.phone ? `+51${String(params.phone).replace(/\D/g, '').replace(/^51(?=\d{9}$)/, '').slice(-9)}` : null;
+  const bioAccepted = Boolean(params.biometricKycAccepted || params.biometricFaceAccepted);
+  const bioVersion = bioAccepted
+    ? params.biometricNoticeVersion || params.biometricConsentVersion || KUOTA_LEGAL_VERSION
+    : null;
   await db.run(
     `INSERT INTO public.legal_consents (
        id, actor_type, actor_id, phone, privacy_version, terms_version,
-       cross_border_accepted, marketing_opt_in, biometric_kyc_accepted,
-       biometric_notice_version, source, ip_hash, created_at
-     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+       cross_border_accepted, marketing_opt_in,
+       biometric_kyc_accepted, biometric_notice_version,
+       biometric_face_accepted, biometric_consent_version, biometric_text_sha256,
+       source, ip_hash, created_at
+     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     id,
     params.actorType,
     params.actorId ?? null,
@@ -170,8 +176,11 @@ export async function recordLegalConsent(params: {
     params.termsVersion || KUOTA_LEGAL_VERSION,
     params.crossBorderAccepted !== false,
     Boolean(params.marketingOptIn),
-    Boolean(params.biometricKycAccepted),
-    params.biometricNoticeVersion ?? (params.biometricKycAccepted ? KUOTA_LEGAL_VERSION : null),
+    bioAccepted,
+    bioVersion,
+    bioAccepted,
+    bioVersion,
+    bioAccepted ? params.biometricTextSha256 || null : null,
     (params.source || 'APP').slice(0, 40),
     params.ip ? sha256Hex(params.ip).slice(0, 32) : null,
     ts
@@ -288,7 +297,7 @@ ${renderRnpdpTableHtml()}
 <ul>
 <li><b>Identificación y validación oficial:</b> nombres y apellidos, DNI, CE o RUC validados con fuentes oficiales peruanas.</li>
 <li><b>Contacto:</b> número de celular peruano, correo electrónico y dirección o distrito comercial/de entrega.</li>
-<li><b>Verificación biométrica (KYC):</b> fotografía del documento de identidad, selfie y prueba de vida facial para prevenir suplantación de identidad.</li>
+<li><b>Verificación biométrica (KYC):</b> validación documental y prueba de vida vía Didit y, solo cuando la segunda opinión facial 1:1 esté habilitada y con tu <b>consentimiento escrito separado</b> (Ley N.° 29733 art. 13.5–6 y D.S. N.° 016-2024-JUS art. 8–9), procesamiento efímero en memoria RAM sin almacenar fotos de DNI, selfies ni plantillas biométricas.</li>
 <li><b>Operativos y transaccionales:</b> ventas, boletas electrónicas, cuentas bancarias de liquidación (CCI), límites de gasto configurados por el comprador con su PIN y órdenes de pago 360 Pay (cero custodia de saldos).</li>
 <li><b>Notificaciones de abono en Android (Validador Yape y Plin):</b> únicamente cuando el comercio otorga permiso explícito en Android, la app filtra en local notificaciones provenientes exclusivamente de apps financieras autorizadas (Yape, Plin, BCP, BBVA, Interbank, Scotiabank) para registrar monto y código de operación. <b>Jamás accedemos a chats privados, SMS personales, fotos ni contactos.</b></li>
 <li><b>Seguridad y auditoría:</b> identificador criptográfico de dispositivo, huella de integridad Android, dirección IP abreviada y bitácora de consentimientos.</li>
@@ -311,7 +320,7 @@ ${renderCrossBorderTableHtml()}
 <h2>6. Seguridad y notificación de incidentes (48 horas)</h2>
 <p>Protegemos tu información con cifrado TLS 1.3 en tránsito, AES-256 en reposo, PIN protegido con <code>scrypt + pepper</code>, sesiones atadas criptográficamente al dispositivo y redacción automática de PII en registros técnicos. Ante cualquier incidente de seguridad que afecte significativamente tus datos personales, notificaremos a la ANPDP y al Centro Nacional de Seguridad Digital dentro del plazo máximo de <b>48 horas</b> previsto en el D.S. N.° 016-2024-JUS.</p>
 <h2>7. Derechos ARCO, portabilidad y eliminación de cuenta</h2>
-<p>Puedes ejercer gratuitamente tus derechos de <b>acceso, rectificación, cancelación, oposición y portabilidad</b> desde la app (<i>Mi cuenta › Exportar datos ARCO / Eliminar mi cuenta</i>), en nuestro formulario web <a href="/legal/eliminar-cuenta">/legal/eliminar-cuenta</a> o mediante ${contactLine()}. Atenderemos las solicitudes de cancelación/eliminación en un máximo de <b>10 días hábiles</b>. De no estar conforme, puedes acudir ante la Autoridad Nacional de Protección de Datos Personales (MINJUSDH).</p>
+<p>Puedes ejercer gratuitamente tus derechos de <b>acceso, rectificación, cancelación, oposición y portabilidad</b> desde la app (<i>Mi cuenta › Exportar datos ARCO / Eliminar mi cuenta</i>), revocar tu consentimiento biométrico facial en cualquier momento (<code>DELETE /api/v1/merchants/me/biometric-consent</code>) sin perder la trazabilidad de decisiones previas, usar nuestro formulario web <a href="/legal/eliminar-cuenta">/legal/eliminar-cuenta</a> o escribir mediante ${contactLine()}. Atenderemos las solicitudes de cancelación/eliminación en un máximo de <b>10 días hábiles</b>. De no estar conforme, puedes acudir ante la Autoridad Nacional de Protección de Datos Personales (MINJUSDH).</p>
 <p class="note">Versión vigente: <b>${KUOTA_LEGAL_VERSION}</b> · Publicada en <b>kuota.pro/privacidad</b> y en la app móvil Kuota.</p>`
     )
   );
@@ -426,8 +435,20 @@ legalRouter.post('/api/v1/legal/consents', rateLimit({ name: 'legal-consents', w
     termsVersion: typeof b.terms_version === 'string' ? b.terms_version.slice(0, 20) : KUOTA_LEGAL_VERSION,
     crossBorderAccepted: b.cross_border_accepted !== false,
     marketingOptIn: Boolean(b.marketing_opt_in),
-    biometricKycAccepted: Boolean(b.biometric_kyc_accepted),
-    biometricNoticeVersion: typeof b.biometric_notice_version === 'string' ? b.biometric_notice_version.slice(0, 20) : null,
+    biometricKycAccepted: b.biometric_kyc_accepted === true || b.biometric_face_accepted === true,
+    biometricNoticeVersion:
+      typeof b.biometric_notice_version === 'string'
+        ? b.biometric_notice_version.slice(0, 20)
+        : typeof b.biometric_consent_version === 'string'
+          ? b.biometric_consent_version.slice(0, 20)
+          : KUOTA_LEGAL_VERSION,
+    biometricFaceAccepted: b.biometric_face_accepted === true || b.biometric_kyc_accepted === true,
+    biometricConsentVersion:
+      typeof b.biometric_consent_version === 'string' ? b.biometric_consent_version.slice(0, 20) : KUOTA_LEGAL_VERSION,
+    biometricTextSha256:
+      typeof b.biometric_text_sha256 === 'string' && /^[a-f0-9]{16,64}$/i.test(b.biometric_text_sha256)
+        ? b.biometric_text_sha256.toLowerCase()
+        : null,
     source: typeof b.source === 'string' ? b.source : 'APP',
     ip: clientIp(req)
   });
@@ -436,7 +457,8 @@ legalRouter.post('/api/v1/legal/consents', rateLimit({ name: 'legal-consents', w
     version: saved.version,
     cross_border_accepted: b.cross_border_accepted !== false,
     marketing_opt_in: Boolean(b.marketing_opt_in),
-    biometric_kyc_accepted: Boolean(b.biometric_kyc_accepted),
+    biometric_kyc_accepted: b.biometric_kyc_accepted === true || b.biometric_face_accepted === true,
+    biometric_face_accepted: b.biometric_face_accepted === true || b.biometric_kyc_accepted === true,
     recorded_at: saved.recorded_at
   });
 });

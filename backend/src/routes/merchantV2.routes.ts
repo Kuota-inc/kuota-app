@@ -14,6 +14,9 @@ import { pay360, pay360Enabled, Pay360Error } from '../integrations/pay360.js';
 import { lookupReniecDni, namesMatchReniec, reniecEnabled } from '../integrations/reniec.js';
 import { decodeBase64Image } from '../services/dniOcr.service.js';
 import { startVerification } from '../services/kyc.service.js';
+import { evaluateFaceMatch, revokeBiometricConsent } from '../services/faceMatch.service.js';
+import { faceMatchEnabled } from '../integrations/faceVision.js';
+import { recordLegalConsent } from './legal.routes.js';
 import { checkPin, revokeAllRefreshTokens, revokeBiometricKeys, revokeIdentityTokens, revokeSessions } from '../security/auth.js';
 import { audit } from '../security/audit.js';
 import { checkCci } from '../security/cci.js';
@@ -1415,17 +1418,25 @@ merchantV2Router.post('/account/delete', v2SensitiveLimiter, async (req, res) =>
   if (merchant.user_id) {
     await db.prepare("UPDATE users SET status = 'DELETION_REQUESTED' WHERE id = ?").run(merchant.user_id);
   }
-  // H3 / P0-09: Revocar inmediatamente todas las sesiones, tokens de identidad, refresh tokens y llaves biométricas.
+  // H3 / P0-09: Revocar inmediatamente todas las sesiones, tokens de identidad, refresh tokens, llaves y consentimiento biométrico.
   await revokeSessions(merchant.id);
   await revokeIdentityTokens(merchant.id);
   await revokeAllRefreshTokens(merchant.id);
   await revokeBiometricKeys(merchant.id);
+  await revokeBiometricConsent(merchant.id, clientIp(req));
   await audit({ actorType: 'MERCHANT', actorId: merchant.id, action: 'ACCOUNT_DELETION_REQUESTED', result: 'OK', ip: clientIp(req), details: { request_id: id } });
   res.status(201).json({
     request_id: id,
     status: 'REQUESTED',
-    retention_note: 'Los registros tributarios y financieros se conservan por el plazo legal (5 años); tus datos personales y acceso quedan desactivados.'
+    retention_note: 'Los registros tributarios y financieros se conservan por el plazo legal (5 años); tus datos personales, acceso y consentimiento biométrico quedan desactivados.'
   });
+});
+
+// Revocatoria directa de consentimiento biométrico facial (Ley 29733 art. 13.6) sin eliminar la cuenta.
+merchantV2Router.delete('/biometric-consent', v2SensitiveLimiter, async (req, res) => {
+  const merchant = (await getMerchantProfile(req)) as Record<string, any>;
+  const result = await revokeBiometricConsent(merchant.id, clientIp(req));
+  res.json({ revoked: true, ...result });
 });
 
 // ── 13. APK-025 · Multiusuario Plan Pro (hasta 5 usuarios con roles) ──────────────────────────
@@ -1657,6 +1668,57 @@ merchantV2Router.post('/kyc/documents', selfKycLimiter, async (req, res) => {
   }
 
   const kyc = await ensureMerchantKycRequest(merchant);
+
+  // Segunda opinión facial (detrás de FACE_MATCH_ENABLED, apagada por defecto).
+  let faceEval = null;
+  if (faceMatchEnabled()) {
+    const inlineConsent = req.body?.biometric_face_consent === true;
+    const priorConsent = inlineConsent
+      ? null
+      : await db.get<{ id: string }>(
+          `SELECT id FROM legal_consents
+           WHERE actor_type = 'MERCHANT' AND actor_id = ? AND biometric_face_accepted = TRUE AND biometric_revoked_at IS NULL
+           ORDER BY created_at DESC LIMIT 1`,
+          merchant.id
+        );
+    if (!inlineConsent && !priorConsent) {
+      return fail(
+        res,
+        422,
+        'BIOMETRIC_CONSENT_REQUIRED',
+        'Para comparar tu selfie con tu documento necesitamos tu consentimiento expreso de verificación facial biométrica (Ley 29733).'
+      );
+    }
+    if (inlineConsent) {
+      await recordLegalConsent({
+        actorType: 'MERCHANT',
+        actorId: merchant.id,
+        phone: merchant.phone ?? null,
+        biometricFaceAccepted: true,
+        biometricConsentVersion: typeof req.body?.biometric_consent_version === 'string' ? req.body.biometric_consent_version.slice(0, 20) : undefined,
+        source: 'KYC_MODAL',
+        ip: clientIp(req)
+      });
+    }
+    try {
+      faceEval = await evaluateFaceMatch({
+        sessionId: merchant.session_id ?? null,
+        kycRequestId: kyc.id,
+        merchantId: merchant.id,
+        merchantKey: merchant.id,
+        documentImageBase64: String(req.body.dni_front),
+        selfieImageBase64: String(req.body.selfie),
+        reference: req.body?.reference === 'RENIEC_PHOTO' ? 'RENIEC_PHOTO' : 'DNI_CARD',
+        ip: clientIp(req)
+      });
+    } catch (err: any) {
+      if (err?.status === 429 || err?.status === 413 || err?.status === 422) {
+        return fail(res, err.status, err.code || 'FACE_CHECK_REJECTED', err.message || 'No pudimos evaluar tu selfie.');
+      }
+      throw err;
+    }
+  }
+
   // CORE-12: en producción, APPROVED solo lo otorga el webhook firmado de Didit o revisión Ops (nunca auto-aprobación local).
   const nextStatus = config.isProd || diditEnabled() ? 'IN_REVIEW' : reniecVerified ? 'APPROVED' : 'IN_REVIEW';
 
@@ -1674,7 +1736,26 @@ merchantV2Router.post('/kyc/documents', selfKycLimiter, async (req, res) => {
         dni_back_sha256: backHash,
         selfie_sha256: selfieHash,
         reniec_verified: reniecVerified,
-        submitted_at: nowIso()
+        submitted_at: nowIso(),
+        ...(faceEval
+          ? {
+              face_second_opinion: {
+                verification_id: faceEval.id,
+                mode: faceEval.mode,
+                decision: faceEval.decision,
+                distance: faceEval.distance,
+                threshold_auto: faceEval.threshold_auto,
+                threshold_reject: faceEval.threshold_reject,
+                model: faceEval.model,
+                detector: faceEval.detector,
+                metric: faceEval.metric,
+                service_version: faceEval.service_version,
+                anti_spoof: faceEval.anti_spoof,
+                error_code: faceEval.error_code,
+                evaluated_at: faceEval.created_at
+              }
+            }
+          : {})
       }),
       kyc.id
     );
@@ -1702,21 +1783,39 @@ merchantV2Router.post('/kyc/documents', selfKycLimiter, async (req, res) => {
       status: nextStatus,
       reniec_verified: reniecVerified,
       has_back: Boolean(backHash),
-      front_sha256_prefix: frontHash.slice(0, 12)
+      front_sha256_prefix: frontHash.slice(0, 12),
+      ...(faceEval ? { face_decision: faceEval.decision, face_mode: faceEval.mode } : {})
     }
   });
+
+  // Copia visible al usuario: español simple, sin porcentajes ni scores numéricos.
+  let userMessage =
+    nextStatus === 'APPROVED'
+      ? '¡Identidad verificada con DNI y RENIEC!'
+      : diditEnabled()
+        ? 'DNI y selfie recibidos. Completa la prueba de vida 3D con Didit para elevar tu límite al instante.'
+        : 'Tu verificación quedó en revisión. Te avisamos.';
+  let faceActionHint: string | null = null;
+  if (faceEval && faceEval.mode === 'enforce') {
+    if (faceEval.decision === 'NO_FACE') {
+      userMessage = 'No logramos detectar tu rostro con claridad. Vuelve a tomar la selfie con luz frontal, sin lentes oscuros ni gorra.';
+      faceActionHint = 'RETRY_SELFIE';
+    } else if (faceEval.decision === 'MULTIPLE_FACES') {
+      userMessage = 'Detectamos más de un rostro en la foto. Tómala solo tú frente a la cámara y vuelve a intentarlo.';
+      faceActionHint = 'RETRY_SELFIE';
+    } else if (faceEval.decision === 'GRAY_ZONE' || faceEval.decision === 'NO_MATCH') {
+      userMessage = 'Tu verificación quedó en revisión. Te avisamos.';
+      faceActionHint = 'WAIT_REVIEW';
+    }
+  }
 
   return res.status(201).json({
     status: nextStatus,
     request_id: kyc.public_id,
     kyc_status: nextStatus === 'APPROVED' ? 'APPROVED' : String(merchant.kyc_status || 'IN_PROGRESS'),
     reniec_verified: reniecVerified,
-    message:
-      nextStatus === 'APPROVED'
-        ? '¡Identidad verificada con DNI y RENIEC!'
-        : diditEnabled()
-          ? 'DNI y selfie recibidos. Completa la prueba de vida 3D con Didit para elevar tu límite al instante.'
-          : 'DNI y selfie recibidos de forma cifrada. Revisaremos tu verificación en breve.'
+    ...(faceActionHint ? { face_action_hint: faceActionHint } : {}),
+    message: userMessage
   });
 });
 

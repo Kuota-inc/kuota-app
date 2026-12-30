@@ -89,7 +89,7 @@ export async function createApp() {
   };
   const strictJson = express.json({ limit: '128kb', verify: verifyRawBody });
   const mediaJson = express.json({ limit: '2500kb', verify: verifyRawBody });
-  const kycJson = express.json({ limit: '3500kb', verify: verifyRawBody });
+  const kycJson = express.json({ limit: '7500kb', verify: verifyRawBody });
   app.use((req, res, next) => {
     if (req.path === '/api/v1/onboarding/dni/scan' || req.path.endsWith('/documents')) {
       return kycJson(req, res, next);
