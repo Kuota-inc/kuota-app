@@ -143,7 +143,7 @@ impl AppState {
 
         let http = reqwest::Client::builder()
             .timeout(std::time::Duration::from_secs(10))
-            .user_agent("KuotaRustServer/5.24.0")
+            .user_agent("KuotaRustServer/5.25.0")
             .build()
             .expect("reqwest client rustls");
 

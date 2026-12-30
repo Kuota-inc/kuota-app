@@ -18,7 +18,7 @@ pub mod pin_policy;
 pub mod pricing;
 pub mod reconciliation;
 
-pub const KUOTA_API_VERSION: &str = "5.24.0";
+pub const KUOTA_API_VERSION: &str = "5.25.0";
 pub const KUOTA_LATEST_APP_VERSION_CODE: u32 = 50;
 pub const KUOTA_LEGAL_VERSION: &str = "2026.3";
 

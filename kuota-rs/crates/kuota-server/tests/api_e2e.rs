@@ -95,7 +95,7 @@ async fn full_stack_kuota_rust_e2e_flow() {
     let (st, hdrs, deep) = json_call(&app, Method::GET, "/api/v1/health/deep", None, None).await;
     assert_eq!(st, StatusCode::OK);
     assert_eq!(deep["ok"], true);
-    assert_eq!(deep["version"], "5.24.0");
+    assert_eq!(deep["version"], "5.25.0");
     assert!(hdrs.contains_key("x-request-id"));
     assert_eq!(hdrs.get(header::X_FRAME_OPTIONS).unwrap(), "DENY");
 
