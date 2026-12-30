@@ -3,7 +3,11 @@ use axum::{
     http::{header, Method, Request, StatusCode},
 };
 use http_body_util::BodyExt;
-use kuota_server::{build_app, config::AppConfig, state::AppState};
+use kuota_server::{
+    build_app,
+    config::{AppConfig, LaunchFeatureFlags},
+    state::AppState,
+};
 use serde_json::{json, Value};
 use std::sync::Arc;
 use tower::ServiceExt;
@@ -22,7 +26,10 @@ async fn test_app_custom(
         database_url: None,
         migrate_database_url: None,
         migrations_dir: "../backend/migrations".into(),
+        is_prod: false,
         sandbox,
+        sandbox_blocked: false,
+        features: LaunchFeatureFlags::all_on_for_tests(),
         session_secret: "test-session-secret-0123456789abcdef".into(),
         pin_pepper: "test-pin-pepper-0123456789abcdef".into(),
         audit_secret: "test-audit-secret-0123456789abcdef".into(),
@@ -47,8 +54,21 @@ async fn test_app_custom(
         whatsapp_app_secret: Some("test-meta-app-secret".into()),
         whatsapp_phone_number_id: None,
         whatsapp_access_token: None,
+        whatsapp_graph_base_url: "https://graph.facebook.com/v21.0".into(),
+        whatsapp_otp_template_name: "kuota_otp_auth".into(),
+        whatsapp_otp_template_lang: "es".into(),
+        whatsapp_otp_use_template: true,
+        whatsapp_otp_template_has_button: true,
+        whatsapp_otp_sms_fallback: false,
+        twilio_account_sid: None,
+        twilio_auth_token: None,
+        twilio_from_number: None,
+        twilio_api_base_url: "https://api.twilio.com/2010-04-01".into(),
+        otp_global_daily_cap: 2_000,
+        sms_daily_budget_usd_micros: 5_000_000,
         gemini_api_key: None,
         pay360_api_key: None,
+        pay360_base_url: "https://sandbox.api.360pay.pe/v1".into(),
         livekit_url: "wss://cx.kuota.pro".into(),
         livekit_api_key: Some("devkey_test".into()),
         livekit_api_secret: Some("super_secret_livekit_key_0123456789".into()),
@@ -771,6 +791,9 @@ async fn frontend_original_v2_v3_full_parity_e2e() {
 
     let (st, _, otp) = json_call(&app, Method::POST, "/api/v1/onboarding/otp/send", None, Some(json!({ "phone": "988776655", "purpose": "REGISTER_MERCHANT" }))).await;
     assert_eq!(st, StatusCode::OK);
+    assert_eq!(otp["delivered"], false);
+    assert_eq!(otp["simulated"], true);
+    assert_eq!(otp["provider"], "SANDBOX");
     let (st, _, ver) = json_call(
         &app,
         Method::POST,
@@ -1530,4 +1553,743 @@ async fn option_b_face_worker_shadow_prefilter_and_fail_closed_e2e() {
         .body(Body::from(json!({ "decision": "reject", "label": "IMPOSTOR" }).to_string()))
         .unwrap();
     assert_eq!(down_app.clone().oneshot(downgrade_req).await.unwrap().status(), StatusCode::CONFLICT);
+}
+
+#[tokio::test]
+async fn launch_frentes_1_and_5_guards_e2e() {
+    // Frente 1 + Frente 5 en modo producción con KUOTA_SANDBOX=1 degradado y banderas apagadas.
+    let cfg = AppConfig {
+        host: "127.0.0.1".into(),
+        port: 8080,
+        public_origin: "https://kuota-app-production.up.railway.app".into(),
+        database_url: None,
+        migrate_database_url: None,
+        migrations_dir: "../backend/migrations".into(),
+        is_prod: true,
+        sandbox: false,
+        sandbox_blocked: true,
+        features: LaunchFeatureFlags::all_off_production_defaults(),
+        session_secret: "test-session-secret-0123456789abcdef".into(),
+        pin_pepper: "test-pin-pepper-0123456789abcdef".into(),
+        audit_secret: "test-audit-secret-0123456789abcdef".into(),
+        admin_token: "test-admin-token-0123456789abcdef".into(),
+        max_sse_connections: 1000,
+        web_dist_dir: "crates/kuota-web/dist".into(),
+        reniec_api_token: None,
+        reniec_provider: "DECOLECTA".into(),
+        didit_api_key: None,
+        didit_workflow_id: None,
+        didit_webhook_secret: None,
+        didit_callback_url: None,
+        didit_per_merchant_daily_cap: 3,
+        didit_global_daily_cap: 100,
+        local_face_match_mode: "OFF".into(),
+        face_worker_url: None,
+        face_worker_secret: None,
+        face_threshold_low: 0.30,
+        face_threshold_high: 0.45,
+        face_worker_timeout_ms: 2_000,
+        whatsapp_verify_token: "test-meta-verify-token".into(),
+        whatsapp_app_secret: None,
+        whatsapp_phone_number_id: None,
+        whatsapp_access_token: None,
+        whatsapp_graph_base_url: "https://graph.facebook.com/v21.0".into(),
+        whatsapp_otp_template_name: "kuota_otp_auth".into(),
+        whatsapp_otp_template_lang: "es".into(),
+        whatsapp_otp_use_template: true,
+        whatsapp_otp_template_has_button: true,
+        whatsapp_otp_sms_fallback: false,
+        twilio_account_sid: None,
+        twilio_auth_token: None,
+        twilio_from_number: None,
+        twilio_api_base_url: "https://api.twilio.com/2010-04-01".into(),
+        otp_global_daily_cap: 2_000,
+        sms_daily_budget_usd_micros: 5_000_000,
+        gemini_api_key: None,
+        pay360_api_key: None,
+        pay360_base_url: "https://api.360pay.pe/v1".into(),
+        livekit_url: "wss://cx.kuota.pro".into(),
+        livekit_api_key: None,
+        livekit_api_secret: None,
+        android_package: "pe.kuota.app".into(),
+        android_sha256_fingerprints: vec![],
+        sentry_dsn: None,
+    };
+    let state = Arc::new(AppState::initialize(cfg).await);
+    let app = build_app(state);
+
+    // 1. /api/v1/health y /api/v1/health/deep devuelven 503 con sandbox_blocked: true y DATABASE_MISSING visible
+    let (st_h, _, h_ok) = json_call(&app, Method::GET, "/api/v1/health", None, None).await;
+    assert_eq!(st_h, StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(h_ok["ok"], false);
+    assert_eq!(h_ok["status"], "UNHEALTHY");
+    assert_eq!(h_ok["database_connected"], false);
+    assert_eq!(h_ok["storage_mode"], "DATABASE_MISSING");
+    assert_eq!(h_ok["sandbox"], false);
+    assert_eq!(h_ok["sandbox_blocked"], true);
+
+    let (st, _, deep) = json_call(&app, Method::GET, "/api/v1/health/deep", None, None).await;
+    assert_eq!(st, StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(deep["ok"], false);
+    assert_eq!(deep["status"], "UNHEALTHY");
+    assert_eq!(deep["sandbox"], false);
+    assert_eq!(deep["sandbox_blocked"], true);
+    assert_eq!(deep["payments_live"], false);
+    assert_eq!(deep["database_connected"], false);
+    assert_eq!(deep["storage_mode"], "DATABASE_MISSING");
+    assert_eq!(deep["merchants_count"], 0);
+    let errs = deep["errors"].as_array().unwrap();
+    assert!(errs.iter().any(|e| e.as_str().unwrap_or("").contains("SANDBOX_BLOCKED")));
+    assert!(errs.iter().any(|e| e.as_str().unwrap_or("").contains("DATABASE_MISSING")));
+
+    // 2. Simulador 360pay devuelve 503 SANDBOX_BLOCKED
+    let (st, _, sbx) = json_call(
+        &app,
+        Method::POST,
+        "/api/v1/sandbox/360pay/pay",
+        None,
+        Some(json!({ "code": "lnk_fake" })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(sbx["error"]["code"], "SANDBOX_BLOCKED");
+
+    // 3. /api/v1/public/features refleja todos los módulos apagados y Agentic Commerce encendido
+    let (st, _, feat) = json_call(&app, Method::GET, "/api/v1/public/features", None, None).await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(feat["features"]["agentic_commerce"], true);
+    for key in ["cx_voice", "openpay", "openwa", "face_match", "tiktok", "office", "archify", "credit"] {
+        assert_eq!(feat["features"][key], false, "feature {key} should be false");
+    }
+
+    // 4. Módulos apagados devuelven 503 FEATURE_OFF
+    for (method, path) in [
+        (Method::GET, "/api/v1/credit/line"),
+        (Method::GET, "/api/v1/cx/overview"),
+        (Method::GET, "/api/v1/office/overview"),
+        (Method::GET, "/api/v1/archify/audits"),
+        (Method::POST, "/api/v1/sandbox/openpay/pay"),
+        (Method::GET, "/api/v1/openwa/status"),
+        (Method::GET, "/api/v1/tiktok/status"),
+        (Method::GET, "/api/v1/face-match/status"),
+    ] {
+        let (st, _, body) = json_call(&app, method, path, None, None).await;
+        assert_eq!(st, StatusCode::SERVICE_UNAVAILABLE, "path {path} should be 503");
+        assert_eq!(body["error"]["code"], "FEATURE_OFF", "path {path} should be FEATURE_OFF");
+    }
+}
+
+#[tokio::test]
+async fn rust_prod_sandbox_off_by_default_and_health_fails_visibly_without_db() {
+    use std::collections::HashMap;
+
+    // 1. Producción detectada por Railway (sin NODE_ENV, sin KUOTA_SANDBOX, sin DATABASE_URL)
+    let env_prod: HashMap<String, String> = [
+        ("RAILWAY_ENVIRONMENT".to_string(), "production".to_string()),
+        ("KUOTA_PUBLIC_ORIGIN".to_string(), "https://kuota-app-production.up.railway.app".to_string()),
+    ]
+    .into_iter()
+    .collect();
+    let cfg_prod = AppConfig::from_lookup(|k| env_prod.get(k).cloned(), true);
+    assert!(cfg_prod.is_prod);
+    assert!(!cfg_prod.sandbox, "en producción sandbox debe quedar apagado por defecto");
+    assert!(!cfg_prod.sandbox_blocked);
+
+    let app_prod = build_app(Arc::new(AppState::initialize(cfg_prod).await));
+
+    let (st_health, _, health) = json_call(&app_prod, Method::GET, "/api/v1/health", None, None).await;
+    assert_eq!(st_health, StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(health["ok"], false);
+    assert_eq!(health["status"], "UNHEALTHY");
+    assert_eq!(health["sandbox"], false);
+    assert_eq!(health["database_connected"], false);
+    assert_eq!(health["storage_mode"], "DATABASE_MISSING");
+    assert!(health["database_error"].as_str().unwrap_or("").contains("DATABASE_URL"));
+
+    let (st_deep, _, deep) = json_call(&app_prod, Method::GET, "/api/v1/health/deep", None, None).await;
+    assert_eq!(st_deep, StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(deep["ok"], false);
+    assert_eq!(deep["status"], "UNHEALTHY");
+    assert_eq!(deep["environment"], "production");
+    assert_eq!(deep["sandbox"], false);
+    assert_eq!(deep["database_connected"], false);
+    assert_eq!(deep["storage_mode"], "DATABASE_MISSING");
+    assert_eq!(deep["migrations_applied"], 0);
+    assert_eq!(deep["merchants_count"], 0, "en producción no se deben sembrar comercios demo");
+    assert!(deep["errors"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|e| e.as_str().unwrap_or("").contains("DATABASE_MISSING")));
+
+    // Los simuladores de pago deben rechazar cualquier intento en producción
+    let (st_sim, _, _) = json_call(
+        &app_prod,
+        Method::POST,
+        "/api/v1/sandbox/360pay/pay",
+        None,
+        Some(json!({ "code": "lnk_fake" })),
+    )
+    .await;
+    assert_eq!(st_sim, StatusCode::NOT_FOUND);
+
+    let (st_ord, _, _) = json_call(
+        &app_prod,
+        Method::POST,
+        "/api/v1/sandbox/360pay/pay-order",
+        None,
+        Some(json!({ "order_id": "ord_fake" })),
+    )
+    .await;
+    assert_eq!(st_ord, StatusCode::FORBIDDEN);
+
+    // 2. Sin KUOTA_SANDBOX fuera de producción -> sandbox apagado (sin unwrap_or(true)) y health 503 sin DB
+    let cfg_default_dev = AppConfig::from_lookup(|_| None, false);
+    assert!(!cfg_default_dev.is_prod);
+    assert!(!cfg_default_dev.sandbox);
+    let app_default_dev = build_app(Arc::new(AppState::initialize(cfg_default_dev).await));
+    let (st_dev, _, deep_dev) = json_call(&app_default_dev, Method::GET, "/api/v1/health/deep", None, None).await;
+    assert_eq!(st_dev, StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(deep_dev["ok"], false);
+    assert_eq!(deep_dev["storage_mode"], "DATABASE_MISSING");
+    assert_eq!(deep_dev["database_connected"], false);
+
+    // 3. DATABASE_URL presente pero inválida/inalcanzable -> DATABASE_UNREACHABLE y 503 en ambos health
+    let env_bad_db: HashMap<String, String> = [
+        ("KUOTA_ENV".to_string(), "production".to_string()),
+        ("DATABASE_URL".to_string(), "postgres://invalid-url-without-host".to_string()),
+    ]
+    .into_iter()
+    .collect();
+    let cfg_bad_db = AppConfig::from_lookup(|k| env_bad_db.get(k).cloned(), true);
+    let app_bad_db = build_app(Arc::new(AppState::initialize(cfg_bad_db).await));
+    let (st_bad, _, deep_bad) = json_call(&app_bad_db, Method::GET, "/api/v1/health/deep", None, None).await;
+    assert_eq!(st_bad, StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(deep_bad["ok"], false);
+    assert_eq!(deep_bad["storage_mode"], "DATABASE_UNREACHABLE");
+    assert_eq!(deep_bad["database_connected"], false);
+    assert!(deep_bad["database_error"].as_str().unwrap_or("").contains("No se pudo conectar"));
+}
+
+#[tokio::test]
+async fn rust_otp_real_delivery_no_123456_simulated_honest_and_phone_caps_e2e() {
+    use axum::{routing::post, Json as AxJson, Router};
+    use chrono::{Duration, Utc};
+    use kuota_server::state::OtpSendLogEntry;
+    use std::collections::HashMap;
+    use std::sync::Mutex;
+
+    // 1. Sandbox: envío simulado reporta delivered:false, simulated:true, y 123456 SIEMPRE falla
+    let sbx_app = test_app().await;
+    let (st, _, sbx_otp) = json_call(
+        &sbx_app,
+        Method::POST,
+        "/api/v1/onboarding/otp/send",
+        None,
+        Some(json!({ "phone": "987001122", "purpose": "REGISTER_MERCHANT" })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(sbx_otp["delivered"], false);
+    assert_eq!(sbx_otp["simulated"], true);
+    assert_eq!(sbx_otp["provider"], "SANDBOX");
+    let dev_code = sbx_otp["dev_code"].as_str().unwrap().to_string();
+    assert_ne!(dev_code, "123456");
+
+    // Código fijo 123456 rechazado incluso en sandbox
+    let (st_fixed, _, err_fixed) = json_call(
+        &sbx_app,
+        Method::POST,
+        "/api/v1/onboarding/otp/verify",
+        None,
+        Some(json!({ "otp_id": sbx_otp["otp_id"], "code": "123456" })),
+    )
+    .await;
+    assert_eq!(st_fixed, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(err_fixed["error"]["code"], "OTP_INVALID");
+
+    // Cooldown 60 s inmediato al mismo teléfono -> 429 OTP_COOLDOWN con Retry-After
+    let (st_cool, hdrs_cool, err_cool) = json_call(
+        &sbx_app,
+        Method::POST,
+        "/api/v1/onboarding/otp/send",
+        None,
+        Some(json!({ "phone": "987001122", "purpose": "REGISTER_MERCHANT" })),
+    )
+    .await;
+    assert_eq!(st_cool, StatusCode::TOO_MANY_REQUESTS);
+    assert_eq!(err_cool["error"]["code"], "OTP_COOLDOWN");
+    assert!(hdrs_cool.contains_key(header::RETRY_AFTER));
+
+    // Código real generado sí verifica correctamente
+    let (st_ok, _, ok_ver) = json_call(
+        &sbx_app,
+        Method::POST,
+        "/api/v1/onboarding/otp/verify",
+        None,
+        Some(json!({ "otp_id": sbx_otp["otp_id"], "code": dev_code })),
+    )
+    .await;
+    assert_eq!(st_ok, StatusCode::OK);
+    assert_eq!(ok_ver["verified"], true);
+
+    // 2. Producción sin Meta ni Twilio -> 502 OTP_DELIVERY_FAILED, sin dev_code, sin OTP guardado
+    let prod_env: HashMap<String, String> =
+        [("RAILWAY_ENVIRONMENT".to_string(), "production".to_string())]
+            .into_iter()
+            .collect();
+    let prod_state = Arc::new(AppState::initialize(AppConfig::from_lookup(|k| prod_env.get(k).cloned(), true)).await);
+    let prod_app = build_app(prod_state.clone());
+
+    let (st_pfail, _, pfail) = json_call(
+        &prod_app,
+        Method::POST,
+        "/api/v1/onboarding/otp/send",
+        None,
+        Some(json!({ "phone": "987002233", "purpose": "REGISTER_MERCHANT" })),
+    )
+    .await;
+    assert_eq!(st_pfail, StatusCode::BAD_GATEWAY);
+    assert_eq!(pfail["delivered"], false);
+    assert_eq!(pfail["simulated"], false);
+    assert_eq!(pfail["error"]["code"], "OTP_DELIVERY_FAILED");
+    assert!(pfail.get("dev_code").is_none());
+    assert!(prod_state.store.read().await.otps.is_empty());
+
+    // 3. Topes 5/hora y 10/día por teléfono en HTTP real (inyectando timestamps pasados en otp_send_log)
+    {
+        let now = Utc::now();
+        let mut st_w = prod_state.store.write().await;
+        for mins_ago in [50, 40, 30, 20, 10] {
+            st_w.otp_send_log.push(OtpSendLogEntry {
+                id: format!("osl_h_{mins_ago}"),
+                phone: "987003344".into(),
+                ip: None,
+                purpose: "REGISTER".into(),
+                provider: "META_WHATSAPP".into(),
+                delivered: true,
+                error_code: None,
+                cost_usd_micros: 0,
+                created_at: now - Duration::minutes(mins_ago),
+            });
+        }
+        for hrs_ago in [14, 13, 12, 11, 10, 9, 8, 7, 6, 5] {
+            st_w.otp_send_log.push(OtpSendLogEntry {
+                id: format!("osl_d_{hrs_ago}"),
+                phone: "987004455".into(),
+                ip: None,
+                purpose: "REGISTER".into(),
+                provider: "META_WHATSAPP".into(),
+                delivered: true,
+                error_code: None,
+                cost_usd_micros: 0,
+                created_at: now - Duration::hours(hrs_ago),
+            });
+        }
+    }
+    let (st_hr, _, err_hr) = json_call(
+        &prod_app,
+        Method::POST,
+        "/api/v1/onboarding/otp/send",
+        None,
+        Some(json!({ "phone": "987003344" })),
+    )
+    .await;
+    assert_eq!(st_hr, StatusCode::TOO_MANY_REQUESTS);
+    assert_eq!(err_hr["error"]["code"], "OTP_HOURLY_CAP");
+
+    let (st_day, _, err_day) = json_call(
+        &prod_app,
+        Method::POST,
+        "/api/v1/onboarding/otp/send",
+        None,
+        Some(json!({ "phone": "987004455" })),
+    )
+    .await;
+    assert_eq!(st_day, StatusCode::TOO_MANY_REQUESTS);
+    assert_eq!(err_day["error"]["code"], "OTP_DAILY_CAP");
+
+    // 4. Envío REAL a Meta WhatsApp Cloud API (mock HTTP local) + no fallback a SMS en error Meta 132001
+    let captured_wa: Arc<Mutex<Vec<Value>>> = Arc::new(Mutex::new(Vec::new()));
+    let wa_mode: Arc<Mutex<String>> = Arc::new(Mutex::new("OK".into()));
+    let sms_calls: Arc<Mutex<usize>> = Arc::new(Mutex::new(0));
+
+    let wa_cap_c = captured_wa.clone();
+    let wa_mode_c = wa_mode.clone();
+    let sms_calls_c = sms_calls.clone();
+    let mock_router = Router::new()
+        .route(
+            "/v21.0/{pid}/messages",
+            post(move |AxJson(body): AxJson<Value>| {
+                let cap = wa_cap_c.clone();
+                let mode = wa_mode_c.clone();
+                async move {
+                    cap.lock().unwrap().push(body);
+                    let m = mode.lock().unwrap().clone();
+                    if m == "META_132001" {
+                        (
+                            StatusCode::BAD_REQUEST,
+                            AxJson(json!({ "error": { "code": 132001, "message": "Template name does not exist" } })),
+                        )
+                    } else {
+                        (
+                            StatusCode::OK,
+                            AxJson(json!({ "messages": [{ "id": "wamid.real_test_001" }] })),
+                        )
+                    }
+                }
+            }),
+        )
+        .route(
+            "/2010-04-01/Accounts/{sid}/Messages.json",
+            post(move || {
+                let cnt = sms_calls_c.clone();
+                async move {
+                    *cnt.lock().unwrap() += 1;
+                    (StatusCode::CREATED, AxJson(json!({ "sid": "SM_TEST_001" })))
+                }
+            }),
+        );
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(async move {
+        let _ = axum::serve(listener, mock_router).await;
+    });
+
+    let live_env: HashMap<String, String> = [
+        ("RAILWAY_ENVIRONMENT".to_string(), "production".to_string()),
+        ("WHATSAPP_PHONE_NUMBER_ID".to_string(), "10987654321".to_string()),
+        ("WHATSAPP_ACCESS_TOKEN".to_string(), "EAATEST_LIVE_TOKEN".to_string()),
+        ("WHATSAPP_GRAPH_BASE_URL".to_string(), format!("http://{addr}/v21.0")),
+        ("WHATSAPP_OTP_SMS_FALLBACK".to_string(), "1".to_string()),
+        ("TWILIO_ACCOUNT_SID".to_string(), "AC_TEST".to_string()),
+        ("TWILIO_AUTH_TOKEN".to_string(), "AUTH_TEST".to_string()),
+        ("TWILIO_FROM_NUMBER".to_string(), "+15005550006".to_string()),
+        ("TWILIO_API_BASE_URL".to_string(), format!("http://{addr}/2010-04-01")),
+    ]
+    .into_iter()
+    .collect();
+    let live_app = build_app(Arc::new(
+        AppState::initialize(AppConfig::from_lookup(|k| live_env.get(k).cloned(), true)).await,
+    ));
+
+    // 4a. Meta responde 200 -> delivered: true, simulated: false, sin dev_code, código real enviado por HTTP
+    let (st_live, _, live_otp) = json_call(
+        &live_app,
+        Method::POST,
+        "/api/v1/onboarding/otp/send",
+        None,
+        Some(json!({ "phone": "987005566", "purpose": "REGISTER_MERCHANT" })),
+    )
+    .await;
+    assert_eq!(st_live, StatusCode::OK);
+    assert_eq!(live_otp["delivered"], true);
+    assert_eq!(live_otp["simulated"], false);
+    assert_eq!(live_otp["provider"], "META_WHATSAPP");
+    assert_eq!(live_otp["message_id"], "wamid.real_test_001");
+    assert!(live_otp.get("dev_code").is_none());
+
+    let sent_payload = captured_wa.lock().unwrap()[0].clone();
+    assert_eq!(sent_payload["to"], "51987005566");
+    assert_eq!(sent_payload["type"], "template");
+    let sent_code = sent_payload["template"]["components"][0]["parameters"][0]["text"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    assert_eq!(sent_code.len(), 6);
+
+    let (st_lv, _, lv) = json_call(
+        &live_app,
+        Method::POST,
+        "/api/v1/onboarding/otp/verify",
+        None,
+        Some(json!({ "otp_id": live_otp["otp_id"], "code": sent_code })),
+    )
+    .await;
+    assert_eq!(st_lv, StatusCode::OK);
+    assert_eq!(lv["verified"], true);
+
+    // 4b. Meta devuelve 132001 -> NO cae a SMS ni con WHATSAPP_OTP_SMS_FALLBACK=1, responde 502 con error real
+    *wa_mode.lock().unwrap() = "META_132001".into();
+    let (st_merr, _, merr) = json_call(
+        &live_app,
+        Method::POST,
+        "/api/v1/onboarding/otp/send",
+        None,
+        Some(json!({ "phone": "987006677", "purpose": "REGISTER_MERCHANT" })),
+    )
+    .await;
+    assert_eq!(st_merr, StatusCode::BAD_GATEWAY);
+    assert_eq!(merr["delivered"], false);
+    assert_eq!(merr["error_code"], "132001");
+    assert_eq!(merr["error"]["code"], "OTP_DELIVERY_FAILED");
+    assert_eq!(*sms_calls.lock().unwrap(), 0, "132001 jamás debe caer a Twilio SMS");
+}
+
+#[tokio::test]
+async fn rust_identity_two_levels_limits_and_credit_gate_e2e() {
+    use base64::{engine::general_purpose::STANDARD, Engine as _};
+    use kuota_crypto::hmac_sha256_hex;
+
+    let app = test_app().await;
+
+    // 1. Nuevo comercio registrado sin KYC -> Nivel 0
+    let (st, _, reg) = json_call(
+        &app,
+        Method::POST,
+        "/api/v1/auth/register",
+        None,
+        Some(json!({
+            "role": "MERCHANT",
+            "phone": "986112233",
+            "pin": "749281",
+            "full_name": "Elena Vargas",
+            "business_name": "Boutique Elena",
+            "dni": "47112233"
+        })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::CREATED);
+    assert_eq!(reg["merchant"]["identity_level"], 0);
+    let m_tok = reg["token"].as_str().unwrap().to_string();
+    let merchant_id = reg["merchant"]["id"].as_str().unwrap().to_string();
+
+    // Nivel 0 NO puede cobrar (ni link simple ni masivo)
+    let (st0, _, err0) = json_call(
+        &app,
+        Method::POST,
+        "/api/v1/payment-links",
+        Some(&m_tok),
+        Some(json!({ "amount_cents": 5_000, "concept": "Prueba nivel 0" })),
+    )
+    .await;
+    assert_eq!(st0, StatusCode::FORBIDDEN);
+    assert_eq!(err0["error"]["code"], "IDENTITY_LEVEL_REQUIRED");
+
+    let (st0_bulk, _, err0_bulk) = json_call(
+        &app,
+        Method::POST,
+        "/api/v1/payment-links/bulk",
+        Some(&m_tok),
+        Some(json!({ "rows": [{ "amount_cents": 5_000, "concept": "Masivo 0" }] })),
+    )
+    .await;
+    assert_eq!(st0_bulk, StatusCode::FORBIDDEN);
+    assert_eq!(err0_bulk["error"]["code"], "IDENTITY_LEVEL_REQUIRED");
+
+    // Nivel 0 reporta límites 0 y sin crédito
+    let (st_lim0, _, lim0) = json_call(
+        &app,
+        Method::GET,
+        "/api/v1/merchants/me/payments/limits",
+        Some(&m_tok),
+        None,
+    )
+    .await;
+    assert_eq!(st_lim0, StatusCode::OK);
+    assert_eq!(lim0["identity_level"], 0);
+    assert_eq!(lim0["tier"], "UNVERIFIED");
+    assert_eq!(lim0["per_tx_cents"], 0);
+    assert_eq!(lim0["daily_cents"], 0);
+    assert_eq!(lim0["credit_eligible"], false);
+
+    let (st_cl0, _, cl0) = json_call(&app, Method::GET, "/api/v1/credit/line", Some(&m_tok), None).await;
+    assert_eq!(st_cl0, StatusCode::OK);
+    assert_eq!(cl0["identity_level"], 0);
+    assert_eq!(cl0["credit_eligible"], false);
+    assert_eq!(cl0["line"]["available_cents"], 0);
+
+    let (st_cr0, _, err_cr0) = json_call(
+        &app,
+        Method::POST,
+        "/api/v1/credit/purchases",
+        Some(&m_tok),
+        Some(json!({ "total_cents": 50_000, "installments": 3 })),
+    )
+    .await;
+    assert_eq!(st_cr0, StatusCode::FORBIDDEN);
+    assert_eq!(err_cr0["error"]["code"], "IDENTITY_LEVEL_2_REQUIRED");
+
+    // 2. Promoción a Nivel 1: DNI validado en RENIEC + OCR DNI + selfie + consentimiento Ley 29733
+    let (st_ren, _, _) = json_call(&app, Method::GET, "/api/v1/onboarding/reniec/47112233", None, None).await;
+    assert_eq!(st_ren, StatusCode::OK);
+
+    let mut jpeg_bytes = vec![0xffu8, 0xd8, 0xff, 0xe0, 0x00, 0x10, b'J', b'F', b'I', b'F'];
+    jpeg_bytes.resize(64, 0x00);
+    jpeg_bytes.extend_from_slice(&[0xff, 0xd9]);
+    let fake_jpeg = format!("data:image/jpeg;base64,{}", STANDARD.encode(&jpeg_bytes));
+    let (st_docs, _, docs_res) = json_call(
+        &app,
+        Method::POST,
+        "/api/v1/merchants/me/kyc/documents",
+        Some(&m_tok),
+        Some(json!({
+            "dni_front": fake_jpeg,
+            "selfie": fake_jpeg,
+            "dni_number": "47112233",
+            "biometric_consent_accepted": true
+        })),
+    )
+    .await;
+    assert_eq!(st_docs, StatusCode::CREATED);
+    assert_eq!(docs_res["identity_level"], 1);
+
+    // Nivel 1 cobra dentro del tope (<= S/ 1,000/op y <= S/ 3,000/día)
+    let (st1_ok, _, _) = json_call(
+        &app,
+        Method::POST,
+        "/api/v1/payment-links",
+        Some(&m_tok),
+        Some(json!({ "amount_cents": 100_000, "concept": "Cobro nivel 1 #1" })),
+    )
+    .await;
+    assert_eq!(st1_ok, StatusCode::CREATED);
+
+    // Nivel 1 NO puede superar S/ 1,000 por operación
+    let (st1_over_tx, _, err_over_tx) = json_call(
+        &app,
+        Method::POST,
+        "/api/v1/payment-links",
+        Some(&m_tok),
+        Some(json!({ "amount_cents": 100_001, "concept": "Excede por op" })),
+    )
+    .await;
+    assert_eq!(st1_over_tx, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(err_over_tx["error"]["code"], "LIMIT_PER_TX");
+
+    // 2 cobros más de S/ 1,000 completan S/ 3,000/día; el 4.º de S/ 50 debe rechazarse por tope diario
+    for i in 2..=3 {
+        let (st_i, _, _) = json_call(
+            &app,
+            Method::POST,
+            "/api/v1/payment-links",
+            Some(&m_tok),
+            Some(json!({ "amount_cents": 100_000, "concept": format!("Cobro nivel 1 #{i}") })),
+        )
+        .await;
+        assert_eq!(st_i, StatusCode::CREATED);
+    }
+    let (st1_over_day, _, err_over_day) = json_call(
+        &app,
+        Method::POST,
+        "/api/v1/payment-links",
+        Some(&m_tok),
+        Some(json!({ "amount_cents": 5_000, "concept": "Excede tope diario" })),
+    )
+    .await;
+    assert_eq!(st1_over_day, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(err_over_day["error"]["code"], "LIMIT_DAILY_AMOUNT");
+
+    // Nivel 1 NO recibe crédito ni BNPL
+    let (st_cr1, _, err_cr1) = json_call(
+        &app,
+        Method::POST,
+        "/api/v1/credit/purchases",
+        Some(&m_tok),
+        Some(json!({ "total_cents": 50_000, "installments": 3 })),
+    )
+    .await;
+    assert_eq!(st_cr1, StatusCode::FORBIDDEN);
+    assert_eq!(err_cr1["error"]["code"], "IDENTITY_LEVEL_2_REQUIRED");
+
+    let (st_bnpl1, _, err_bnpl1) = json_call(
+        &app,
+        Method::POST,
+        "/api/v1/merchants/me/bnpl/orders",
+        Some(&m_tok),
+        Some(json!({ "amount_cents": 40_000 })),
+    )
+    .await;
+    assert_eq!(st_bnpl1, StatusCode::FORBIDDEN);
+    assert_eq!(err_bnpl1["error"]["code"], "IDENTITY_LEVEL_2_REQUIRED");
+
+    // 3. Promoción a Nivel 2: Didit aprobado + RUC validado + cuenta de abono (CCI)
+    // 3a. Solo Didit aprobado sin RUC ni CCI todavía NO alcanza Nivel 2
+    let wh_payload = json!({
+        "event_id": "evt_lvl2_01",
+        "session_id": "didit_sess_lvl2_01",
+        "vendor_data": merchant_id,
+        "status": "Approved",
+        "decision": {
+            "id_verifications": [{ "document_number": "47112233", "full_name": "Elena Vargas" }],
+            "liveness_checks": [{ "status": "Approved", "score": 0.99 }]
+        }
+    });
+    let wh_canonical = kuota_crypto::canonical_json(&wh_payload);
+    let wh_sig = hmac_sha256_hex("test-didit-webhook-secret", wh_canonical.as_bytes());
+    let wh_ts = chrono::Utc::now().timestamp().to_string();
+    let wh_req = Request::builder()
+        .method(Method::POST)
+        .uri("/api/v1/webhooks/didit")
+        .header(header::CONTENT_TYPE, "application/json")
+        .header("x-timestamp", wh_ts)
+        .header("x-signature-v2", wh_sig)
+        .body(Body::from(wh_payload.to_string()))
+        .unwrap();
+    let wh_res = app.clone().oneshot(wh_req).await.unwrap();
+    assert_eq!(wh_res.status(), StatusCode::OK);
+    let wh_val: Value = serde_json::from_slice(&wh_res.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    assert_eq!(wh_val["identity_level"], 1, "sin RUC ni cuenta de abono sigue en Nivel 1");
+
+    // 3b. Agregar RUC válido + cuenta de abono (CCI BCP válido) -> promueve a Nivel 2
+    let (st_ruc, _, ruc_res) = json_call(
+        &app,
+        Method::POST,
+        "/api/v1/merchants/me/formalize",
+        Some(&m_tok),
+        Some(json!({ "ruc": "20131312955" })),
+    )
+    .await;
+    assert_eq!(st_ruc, StatusCode::OK);
+    assert_eq!(ruc_res["identity_level"], 1, "sin CCI aún sigue en Nivel 1");
+
+    let (st_cci, _, cci_res) = json_call(
+        &app,
+        Method::PUT,
+        "/api/v1/merchants/me/settlement-account",
+        Some(&m_tok),
+        Some(json!({ "bank": "BCP", "cci": "00219100123456789012", "account_type": "AHORROS" })),
+    )
+    .await;
+    assert_eq!(st_cci, StatusCode::OK);
+    assert_eq!(cci_res["identity_level"], 2, "Didit + RUC + cuenta abono promueven a Nivel 2");
+
+    // Nivel 2 cobra por encima del tope básico (S/ 2,500) y SÍ recibe crédito y BNPL
+    let (st2_link, _, _) = json_call(
+        &app,
+        Method::POST,
+        "/api/v1/payment-links",
+        Some(&m_tok),
+        Some(json!({ "amount_cents": 250_000, "concept": "Cobro ampliado nivel 2" })),
+    )
+    .await;
+    assert_eq!(st2_link, StatusCode::CREATED);
+
+    let (st_cl2, _, cl2) = json_call(&app, Method::GET, "/api/v1/credit/line", Some(&m_tok), None).await;
+    assert_eq!(st_cl2, StatusCode::OK);
+    assert_eq!(cl2["identity_level"], 2);
+    assert_eq!(cl2["credit_eligible"], true);
+    assert_eq!(cl2["line"]["available_cents"], 300_000);
+
+    let (st_cr2, _, cr2) = json_call(
+        &app,
+        Method::POST,
+        "/api/v1/credit/purchases",
+        Some(&m_tok),
+        Some(json!({ "total_cents": 100_000, "installments": 3 })),
+    )
+    .await;
+    assert_eq!(st_cr2, StatusCode::CREATED);
+    assert_eq!(cr2["identity_level"], 2);
+
+    let (st_bnpl2, _, _) = json_call(
+        &app,
+        Method::POST,
+        "/api/v1/merchants/me/bnpl/orders",
+        Some(&m_tok),
+        Some(json!({ "amount_cents": 50_000 })),
+    )
+    .await;
+    assert_eq!(st_bnpl2, StatusCode::CREATED);
 }

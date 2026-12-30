@@ -149,7 +149,7 @@ h1,h2,.brand,.m-name,.amount,.pay,.method .t b{font-family:'Plus Jakarta Sans','
     <div class="brand"><img src="/brand/KuotaLogotipo.png" alt="Kuota"></div>
     <div class="secure"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg>Pago seguro</div>
   </div>
-  ${sandbox ? '<div class="sim"><span>🧪</span><span><b>Modo de prueba · simulado.</b> Este pago no mueve dinero real: el banco aún no está conectado.</span></div>' : ''}
+  ${sandbox ? '<div class="sim" data-sandbox-banner="true" role="status"><span>🧪</span><span><b>Modo de prueba · pago simulado.</b> Este pago no mueve dinero real: no reemplaza una confirmación bancaria de 360pay.</span></div>' : ''}
   <div class="card" id="card">
     <div class="skel">
       <div class="sk" style="height:56px;margin-bottom:18px"></div>
@@ -261,7 +261,13 @@ function startPolling(){
   stopPolling();
   poll=setInterval(function(){
     fetch("/api/v1/payment-links/public/"+encodeURIComponent(code)).then(function(r){
-      if(r.status===409){stopPolling();showPaid(link,null);return}
+      if(r.status===409){
+        return r.json().then(function(d){
+          if(d&&d.error&&d.error.code==="LINK_ALREADY_PAID"&&d.error.verified===true){
+            stopPolling();showPaid(link,d.error.payment_id||null);
+          }
+        }).catch(function(){});
+      }
       if(r.status===404||r.status===410){stopPolling();showState("wait","Link no disponible","Este link venció o fue cancelado. Pide al comercio que genere uno nuevo.")}
     }).catch(function(){})
   },5000);
@@ -280,21 +286,22 @@ function showErr(msg){
 }
 
 function doPay(){
-  if(!link)return;
+  if(!link||!SANDBOX)return;
   var e=document.getElementById("err");if(e)e.style.display="none";
   setBusy(true);
   fetch("/api/v1/sandbox/360pay/pay",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({code:code,method:method})})
-  .then(function(r){return r.json()})
-  .then(function(d){
+  .then(function(r){return r.json().then(function(d){return {ok:r.ok,data:d}})})
+  .then(function(res){
+    var d=res.data||{};
     var st=d.webhook&&d.webhook.status;
-    if(d.error||st==="REJECTED"||st==="IGNORED"){
+    if(!res.ok||d.error||st!=="PROCESSED"||!(d.webhook&&d.webhook.payment_id)){
       var c=d.error&&d.error.code;
-      if(c==="LINK_ALREADY_PAID"){showPaid(link,null);return;}
+      if(c==="LINK_ALREADY_PAID"&&d.error&&d.error.verified===true){showPaid(link,d.error.payment_id||null);return;}
       setBusy(false);
-      showErr(c==="NOT_FOUND"?"El pago en línea aún no está disponible para este comercio.":((d.error&&d.error.message)||"No se pudo completar el pago. Inténtalo de nuevo."));
+      showErr(c==="NOT_FOUND"||c==="SANDBOX_BLOCKED"?"El pago simulado no está disponible en este entorno.":((d.error&&d.error.message)||"No se pudo completar el pago. Inténtalo de nuevo."));
       return;
     }
-    showPaid(link,d.webhook&&d.webhook.payment_id);
+    showPaid(link,d.webhook.payment_id);
   })
   .catch(function(){setBusy(false);showErr("Error de red. Revisa tu conexión e inténtalo de nuevo.")});
 }
@@ -307,7 +314,7 @@ fetch("/api/v1/payment-links/public/"+encodeURIComponent(code))
   .then(function(d){
     if(d.error){
       var c=d.error.code||"";
-      if(c==="LINK_ALREADY_PAID")showState("ok","Este cobro ya fue pagado","No necesitas hacer nada más. Si crees que es un error, contacta al comercio.");
+      if(c==="LINK_ALREADY_PAID"&&d.error.verified===true)showState("ok","Este cobro ya fue pagado","No necesitas hacer nada más. Si crees que es un error, contacta al comercio.");
       else showState("wait","Link no disponible","Este link venció o fue cancelado. Pide al comercio que genere uno nuevo.");
       return;
     }
@@ -485,7 +492,7 @@ h1,h2,h3,.brand,.m-name,.amount,.pay,.code .val{font-family:'Plus Jakarta Sans',
     <div class="brand"><img src="/brand/KuotaLogotipo.png" alt="Kuota"></div>
     <div class="secure"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg>360 Pay · Cero custodia</div>
   </div>
-  ${sandbox ? '<div class="sim"><span>⚡</span><span><b>Entorno Sandbox 360 Pay activo.</b> Puedes probar la confirmación instantánea con Yape, Plin o Banco con un clic.</span></div>' : ''}
+  ${sandbox ? '<div class="sim" data-sandbox-banner="true" role="status"><span>⚡</span><span><b>Modo de prueba · pago simulado (Sandbox 360 Pay).</b> Este pago no mueve dinero real.</span></div>' : ''}
   <div class="card" id="card">
     <div class="skel">
       <div class="sk" style="height:64px;margin-bottom:16px"></div>
@@ -540,7 +547,7 @@ function copyText(txt,btn){
 
 function renderOrder(d){
   current=d;
-  if(d.is_paid){showPaid(d);return}
+  if(d.is_paid&&d.payment_verified===true){showPaid(d);return}
   if(d.status==="CANCELLED"||d.status==="REJECTED"){
     showErrorState("Orden cancelada","Esta orden fue cancelada antes del pago y el stock reservado fue liberado.");
     return;
@@ -670,6 +677,14 @@ payPageRouter.get('/order/:orderId/og.svg', async (req, res) => {
 });
 
 payPageRouter.get('/order/:orderId', async (req, res) => {
+  if (config.sandboxBlocked) {
+    return res.status(503).json({
+      error: {
+        code: 'SANDBOX_BLOCKED',
+        message: 'Modo degradado: KUOTA_SANDBOX=1 está bloqueado en producción.'
+      }
+    });
+  }
   const orderId = String(req.params.orderId || '').trim();
   const origin = requestOrigin(req);
   const info = await resolveOrderOgData(orderId);
@@ -717,6 +732,14 @@ payPageRouter.get('/:code/og.svg', async (req, res) => {
 
 // GET /pay/:code — página HTML sin sesión con OpenGraph dinámico para WhatsApp
 payPageRouter.get('/:code', async (req, res) => {
+  if (config.sandboxBlocked) {
+    return res.status(503).json({
+      error: {
+        code: 'SANDBOX_BLOCKED',
+        message: 'Modo degradado: KUOTA_SANDBOX=1 está bloqueado en producción.'
+      }
+    });
+  }
   const code = String(req.params.code || '').trim();
   const origin = requestOrigin(req);
   const info = await resolvePayOgData(code);

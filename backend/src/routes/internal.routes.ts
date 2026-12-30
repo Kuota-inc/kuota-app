@@ -29,6 +29,8 @@ import { getMediaStorageProvider } from '../services/mediaStorage.service.js';
 import { isFcmConfigured } from '../services/pushNotification.service.js';
 import { upstashRedisEnabled } from '../integrations/upstashRedis.js';
 import { getFaceMatchMetrics } from '../services/faceMatch.service.js';
+import { syncMerchantIdentityLevel2 } from '../services/identityLevel.service.js';
+import { getInternalCostsReport } from '../services/usageGuard.service.js';
 import { dispatchDuePaymentReminders } from './paymentLink.routes.js';
 
 export const internalRouter = Router();
@@ -46,6 +48,11 @@ const actor = (req: Request) => {
   }
   return req.admin?.actorId ?? 'ops';
 };
+
+// Frente 4: gasto del día y del mes por servicio (WHATSAPP, GEMINI, DIDIT, SMS) y por comercio.
+internalRouter.get('/costs', async (_req, res) => {
+  res.json(await getInternalCostsReport());
+});
 
 // ------------------------------------------------------------ conciliación
 internalRouter.post('/reconciliation/run', async (req, res) => {
@@ -284,6 +291,10 @@ internalRouter.post('/kyc/:publicId/review', async (req, res) => {
       kyc.session_id
     );
   });
+  if (decision === 'APPROVED') {
+    const mp = await coreDb.get<{ id: string }>('SELECT id FROM merchant_profiles WHERE session_id = ?', kyc.session_id);
+    if (mp) await syncMerchantIdentityLevel2(mp.id);
+  }
   await audit({
     actorType: 'ADMIN',
     actorId: reviewer,
@@ -318,6 +329,9 @@ internalRouter.post('/ruc-reviews/:merchantId/:decision', async (req, res) => {
     'UPDATE merchant_profiles SET ruc_verified = ?, ruc_review_status = ?, ruc_review_at = ?, ruc = CASE WHEN ? THEN ruc ELSE NULL END WHERE id = ?',
     decision === 'APPROVED', decision, nowIso(), decision === 'APPROVED', m.id
   );
+  if (decision === 'APPROVED') {
+    await syncMerchantIdentityLevel2(m.id);
+  }
   await audit({ actorType: 'ADMIN', actorId: actor(req), action: 'RUC_REVIEW', target: m.id, result: 'OK', ip: clientIp(req), details: { decision } });
   res.json({ merchant_id: m.id, ruc_review_status: decision });
 });

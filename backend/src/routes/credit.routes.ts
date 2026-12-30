@@ -89,7 +89,11 @@ creditRouter.get('/line', async (req, res) => {
     WHERE p.merchant_id = ? AND i.status = 'PENDING'
   `).get(merchant.id) as any;
 
+  const identityLevel = Number(merchant.identity_level ?? 0);
+
   res.json({
+    identity_level: identityLevel,
+    credit_eligible: identityLevel >= 2,
     line: {
       id: line?.id,
       status: line?.status || 'ACTIVE',
@@ -238,6 +242,27 @@ creditRouter.post('/purchases', async (req, res) => {
     if (!allowedProvider) {
       return res.status(422).json({ error: { code: 'PROVIDER_INVALID', message: 'Proveedor no disponible.' } });
     }
+  }
+
+  // Frente 3: crédito habilitado únicamente para comercios con identidad Nivel 2
+  // (Didit con prueba de vida aprobada, RUC validado y titularidad de la cuenta de abono).
+  if (Number(merchant.identity_level ?? 0) < 2) {
+    await audit({
+      actorType: 'MERCHANT',
+      actorId: merchant.id,
+      action: 'CREDIT_PURCHASE_DENIED_IDENTITY',
+      target: provider_id,
+      result: 'DENIED',
+      ip,
+      deviceId: deviceId ?? null,
+      details: { identity_level: Number(merchant.identity_level ?? 0) }
+    });
+    return res.status(403).json({
+      error: {
+        code: 'IDENTITY_LEVEL_2_REQUIRED',
+        message: 'Se requiere verificación de identidad Nivel 2 (Didit con prueba de vida, RUC validado y cuenta de abono titular) para acceder a crédito.'
+      }
+    });
   }
 
   // P1-1: circuit breaker — bloquea desembolsos si la conciliación diaria no corrió.
@@ -478,6 +503,9 @@ creditRouter.get('/purchases/active', async (req, res) => {
 
 // PRD 09: Pagar cuota (solo del comercio de la petición; atómico e idempotente)
 creditRouter.post('/installments/:id/pay', async (req, res) => {
+  if (config.sandboxBlocked) {
+    return res.status(503).json({ error: { code: 'SANDBOX_BLOCKED', message: 'Modo degradado: KUOTA_SANDBOX=1 está bloqueado en producción.' } });
+  }
   if (!config.sandboxEnabled) return paymentNotConfirmable(res);
   const merchant = await getMerchantProfile(req);
   const installmentId = req.params.id;
@@ -551,6 +579,9 @@ creditRouter.post('/installments/:id/pay', async (req, res) => {
 
 // PRD 09: Liquidación anticipada (solo compras activas del comercio de la petición)
 creditRouter.post('/purchases/:id/settle', async (req, res) => {
+  if (config.sandboxBlocked) {
+    return res.status(503).json({ error: { code: 'SANDBOX_BLOCKED', message: 'Modo degradado: KUOTA_SANDBOX=1 está bloqueado en producción.' } });
+  }
   if (!config.sandboxEnabled) return paymentNotConfirmable(res);
   const merchant = await getMerchantProfile(req);
   const purchaseId = req.params.id;

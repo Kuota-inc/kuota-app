@@ -39,6 +39,19 @@ pub struct IdempotencyEntry {
     pub expires_at: chrono::DateTime<Utc>,
 }
 
+#[derive(Debug, Clone)]
+pub struct OtpSendLogEntry {
+    pub id: String,
+    pub phone: String,
+    pub ip: Option<String>,
+    pub purpose: String,
+    pub provider: String,
+    pub delivered: bool,
+    pub error_code: Option<String>,
+    pub cost_usd_micros: i64,
+    pub created_at: chrono::DateTime<Utc>,
+}
+
 #[derive(Debug, Default)]
 pub struct MemoryStore {
     pub merchants: HashMap<String, MerchantEntity>,
@@ -80,6 +93,7 @@ pub struct MemoryStore {
     // Paridad 1:1 completa con frontend/src/ (Onboarding, OTP, ERP, POS, Agente, Comprador, Fase 4)
     pub onboarding_sessions: HashMap<String, serde_json::Value>,
     pub otps: HashMap<String, serde_json::Value>,
+    pub otp_send_log: Vec<OtpSendLogEntry>,
     pub merchant_extras: HashMap<String, serde_json::Value>,
     pub buyer_extras: HashMap<String, serde_json::Value>,
     pub payment_link_extras: HashMap<String, serde_json::Value>,
@@ -91,6 +105,8 @@ pub struct AppState {
     pub pg_pool: Option<PgPool>,
     pub migrations_applied: std::sync::Arc<AtomicUsize>,
     pub storage_mode: String,
+    pub database_error: std::sync::Arc<RwLock<Option<String>>>,
+    pub migration_error: std::sync::Arc<RwLock<Option<String>>>,
     pub http: reqwest::Client,
     pub store: std::sync::Arc<RwLock<MemoryStore>>,
     pub sync_tx: broadcast::Sender<SyncEvent>,
@@ -104,14 +120,16 @@ impl AppState {
     pub async fn initialize(config: AppConfig) -> Self {
         let mut pg_pool = None;
         let migrations_applied = std::sync::Arc::new(AtomicUsize::new(0));
-        let mut storage_mode = "IN_MEMORY_SANDBOX".to_string();
+        let migration_error = std::sync::Arc::new(RwLock::new(None));
 
         let (sync_tx, _) = broadcast::channel(4096);
         let mut initial_store = MemoryStore::default();
-        seed_demo_data(&mut initial_store, &config);
+        if !config.is_prod {
+            seed_demo_data(&mut initial_store, &config);
+        }
         let store = std::sync::Arc::new(RwLock::new(initial_store));
 
-        if let Some(ref url) = config.database_url {
+        let (storage_mode, database_error_init) = if let Some(ref url) = config.database_url {
             match PgPoolOptions::new()
                 .max_connections(20)
                 .acquire_timeout(std::time::Duration::from_secs(5))
@@ -124,6 +142,7 @@ impl AppState {
                     let mig_counter = migrations_applied.clone();
                     let mig_dir = config.migrations_dir.clone();
                     let mig_url_opt = config.migrate_database_url.clone();
+                    let mig_err_arc = migration_error.clone();
                     let runtime_pool = pool.clone();
                     let store_arc = store.clone();
                     tokio::spawn(run_background_migrations(
@@ -131,16 +150,36 @@ impl AppState {
                         runtime_pool,
                         mig_dir,
                         mig_counter,
+                        mig_err_arc,
                         store_arc,
                     ));
                     pg_pool = Some(pool);
-                    storage_mode = "POSTGRESQL_POOL".to_string();
+                    ("POSTGRESQL_POOL".to_string(), None)
                 }
                 Err(err) => {
-                    tracing::warn!(error = %err, "No se pudo conectar a DATABASE_URL; continuando en modo memoria local");
+                    let msg = format!("No se pudo conectar a PostgreSQL (DATABASE_URL): {err}");
+                    tracing::error!(
+                        error = %err,
+                        is_prod = config.is_prod,
+                        "[CRITICAL] {msg}. El servidor arranca degradado sin base de datos y /api/v1/health + /api/v1/health/deep responderán 503."
+                    );
+                    ("DATABASE_UNREACHABLE".to_string(), Some(msg))
                 }
             }
-        }
+        } else if config.sandbox && !config.is_prod {
+            tracing::warn!(
+                "DATABASE_URL no configurada; operando en modo IN_MEMORY_SANDBOX (solo desarrollo/pruebas)."
+            );
+            ("IN_MEMORY_SANDBOX".to_string(), None)
+        } else {
+            let msg = "DATABASE_URL no está configurada; no hay conexión a PostgreSQL.".to_string();
+            tracing::error!(
+                is_prod = config.is_prod,
+                sandbox = config.sandbox,
+                "[CRITICAL] {msg} El servidor arranca degradado sin base de datos y /api/v1/health + /api/v1/health/deep responderán 503."
+            );
+            ("DATABASE_MISSING".to_string(), Some(msg))
+        };
 
         let http = reqwest::Client::builder()
             .timeout(std::time::Duration::from_secs(10))
@@ -153,6 +192,8 @@ impl AppState {
             pg_pool,
             migrations_applied,
             storage_mode,
+            database_error: std::sync::Arc::new(RwLock::new(database_error_init)),
+            migration_error,
             http,
             store,
             sync_tx,
@@ -224,6 +265,7 @@ async fn run_background_migrations(
     runtime_pool: PgPool,
     mig_dir: std::path::PathBuf,
     mig_counter: std::sync::Arc<AtomicUsize>,
+    mig_error: std::sync::Arc<RwLock<Option<String>>>,
     store: std::sync::Arc<RwLock<MemoryStore>>,
 ) {
     let applied_res = if let Some(mig_url) = mig_url_opt {
@@ -249,9 +291,11 @@ async fn run_background_migrations(
     match applied_res {
         Ok(count) => {
             mig_counter.store(count, Ordering::Relaxed);
+            *mig_error.write().await = None;
         }
         Err(err) => {
-            tracing::warn!(error = %err, "Error sincronizando migraciones SQLx en segundo plano");
+            tracing::error!(error = %err, "[CRITICAL] Error sincronizando migraciones SQLx en segundo plano");
+            *mig_error.write().await = Some(err);
         }
     }
 
@@ -443,6 +487,7 @@ fn seed_demo_data(store: &mut MemoryStore, cfg: &AppConfig) {
                 billing_series: "B001".into(),
                 billing_enabled: true,
                 ose_configured: false,
+                identity_level: 1,
             },
             pin_hash: default_pin_hash.clone(),
             ose_provider: None,
@@ -471,6 +516,7 @@ fn seed_demo_data(store: &mut MemoryStore, cfg: &AppConfig) {
                 billing_series: "B001".into(),
                 billing_enabled: true,
                 ose_configured: false,
+                identity_level: 1,
             },
             pin_hash: default_pin_hash.clone(),
             ose_provider: None,

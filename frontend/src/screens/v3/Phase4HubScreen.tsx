@@ -9,6 +9,7 @@ import {
   type NetworkSupplier
 } from '../../api/v3';
 import { getMerchantId } from '../../api/client';
+import { usePublicFeatures } from '../../api/features';
 import { isCancelled, promptPin } from '../../api/payments';
 import { AnimatedAmount } from '../../components/AnimatedAmount';
 import { useToast } from '../../components/toast-context';
@@ -55,14 +56,29 @@ export const Phase4HubScreen: React.FC<Phase4HubScreenProps> = ({
 }) => {
   const toast = useToast();
   const reduced = useReducedMotion();
+  const features = usePublicFeatures();
+  const availableTabs: ReadonlyArray<{ id: Phase4Tab; label: string }> = features.credit
+    ? [
+        { id: 'bnpl', label: 'BNPL' },
+        { id: 'credit', label: 'Crédito' },
+        { id: 'cashback', label: 'Cashback' },
+        { id: 'network', label: 'Red' }
+      ]
+    : [
+        { id: 'cashback', label: 'Cashback' },
+        { id: 'network', label: 'Red' }
+      ];
   const swrScope = getMerchantId() || 'anon';
   const cachedP4 = readSwr<any>('phase4_bundle', swrScope);
-  const [tab, setTab] = useState<Phase4Tab>(initialTab);
-  const [prevInitialTab, setPrevInitialTab] = useState<Phase4Tab>(initialTab);
-  if (initialTab !== prevInitialTab) {
-    setPrevInitialTab(initialTab);
-    setTab(initialTab);
+  const resolvedInitialTab: Phase4Tab =
+    !features.credit && (initialTab === 'bnpl' || initialTab === 'credit') ? 'cashback' : initialTab;
+  const [rawTab, setTab] = useState<Phase4Tab>(resolvedInitialTab);
+  const [prevInitialTab, setPrevInitialTab] = useState<Phase4Tab>(resolvedInitialTab);
+  if (resolvedInitialTab !== prevInitialTab) {
+    setPrevInitialTab(resolvedInitialTab);
+    setTab(resolvedInitialTab);
   }
+  const tab: Phase4Tab = !features.credit && (rawTab === 'bnpl' || rawTab === 'credit') ? 'cashback' : rawTab;
   const [loading, setLoading] = useState(() => !cachedP4);
   const [loadError, setLoadError] = useState(false);
 
@@ -106,14 +122,14 @@ export const Phase4HubScreen: React.FC<Phase4HubScreenProps> = ({
 
   const loadAll = useCallback(() => {
     Promise.all([
-      v3Api.getBnpl(),
+      features.credit ? v3Api.getBnpl().catch(() => null) : Promise.resolve(null),
       v3Api.getCashback(),
       v3Api.getNetworkSuppliers(),
       v3Api.getMySupplier(),
-      v3Api.getCreditLine().catch(() => null),
-      v3Api.getCreditLevels().catch(() => []),
-      v3Api.getCreditScore().catch(() => null),
-      v3Api.getActiveCreditPurchase().catch(() => null)
+      features.credit ? v3Api.getCreditLine().catch(() => null) : Promise.resolve(null),
+      features.credit ? v3Api.getCreditLevels().catch(() => []) : Promise.resolve([]),
+      features.credit ? v3Api.getCreditScore().catch(() => null) : Promise.resolve(null),
+      features.credit ? v3Api.getActiveCreditPurchase().catch(() => null) : Promise.resolve(null)
     ])
       .then(([b, c, s, ms, cl, lv, sc, ac]) => {
         setBnpl(b);
@@ -162,7 +178,7 @@ export const Phase4HubScreen: React.FC<Phase4HubScreenProps> = ({
         toast.error('No pudimos cargar Capital y Red Kuota.');
       })
       .finally(() => setLoading(false));
-  }, [toast]);
+  }, [toast, features.credit]);
 
   useEffect(() => {
     loadAll();
@@ -395,15 +411,8 @@ export const Phase4HubScreen: React.FC<Phase4HubScreenProps> = ({
           <h1 className="font-display text-xl font-bold text-[#0B2545] tracking-[-0.02em]">Crédito y Red</h1>
         </div>
 
-        <div className="grid grid-cols-4 gap-1 p-1 bg-[#FFFEFF] border border-[#AFC5F6]/70 rounded-full">
-          {(
-            [
-              { id: 'bnpl', label: 'BNPL' },
-              { id: 'credit', label: 'Crédito' },
-              { id: 'cashback', label: 'Cashback' },
-              { id: 'network', label: 'Red' }
-            ] as const
-          ).map((t) => (
+        <div className={`grid ${availableTabs.length === 4 ? 'grid-cols-4' : 'grid-cols-2'} gap-1 p-1 bg-[#FFFEFF] border border-[#AFC5F6]/70 rounded-full`}>
+          {availableTabs.map((t) => (
             <button
               key={t.id}
               type="button"
@@ -425,9 +434,9 @@ export const Phase4HubScreen: React.FC<Phase4HubScreenProps> = ({
         </div>
       </div>
 
-      {loading && !bnpl ? (
+      {loading && !cashback ? (
         <LoadState error={loadError} onRetry={() => { setLoading(true); loadAll(); }} />
-      ) : !bnpl || !cashback ? (
+      ) : !cashback || (features.credit && !bnpl && (tab === 'bnpl' || tab === 'credit')) ? (
         <LoadState error={true} onRetry={() => { setLoading(true); loadAll(); }} />
       ) : (
         <m.div
@@ -438,7 +447,7 @@ export const Phase4HubScreen: React.FC<Phase4HubScreenProps> = ({
           className="p-4 space-y-4"
         >
           {/* ── TAB 1: BNPL DIARIO 0% ─────────────────────────────────────── */}
-          {tab === 'bnpl' && (
+          {tab === 'bnpl' && features.credit && bnpl && (
             <>
               <section className="p-5 rounded-[28px] lg-hero-sapphire text-white space-y-3.5">
                 <div className="relative z-10 flex items-center justify-between gap-2">

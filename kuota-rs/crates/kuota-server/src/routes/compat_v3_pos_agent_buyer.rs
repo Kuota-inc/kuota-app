@@ -287,16 +287,40 @@ pub async fn create_bulk_links(
     headers: HeaderMap,
     Json(body): Json<Value>,
 ) -> Response {
+    if state.config.sandbox_blocked {
+        return api_error(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "SANDBOX_BLOCKED",
+            "Modo degradado: KUOTA_SANDBOX=1 está bloqueado en producción.",
+        );
+    }
     let mid = match require_session(&state, &headers, UserRole::Merchant).await {
         Ok(id) => id,
         Err(r) => return r,
     };
+    let identity_level = crate::identity_limits::merchant_identity_level(&state, &mid).await;
+    if identity_level < 1 {
+        return api_error(
+            StatusCode::FORBIDDEN,
+            "IDENTITY_LEVEL_REQUIRED",
+            "Tu cuenta aún no está verificada (Nivel 0). Completa la verificación de identidad Nivel 1 para cobrar con links.",
+        );
+    }
     let rows = body["rows"].as_array().cloned().unwrap_or_default();
     let mut results = Vec::new();
     let mut created = 0usize;
+    let mut errors = 0usize;
     for r in rows {
         let amt = r["amount_cents"].as_i64().unwrap_or(0);
         if amt < 1_000 {
+            errors += 1;
+            continue;
+        }
+        if crate::identity_limits::check_charge_limits(&state, &mid, amt)
+            .await
+            .is_err()
+        {
+            errors += 1;
             continue;
         }
         let fees = compute_fees(amt, DEFAULT_FEE_BPS);
@@ -325,13 +349,20 @@ pub async fn create_bulk_links(
         results.push(format_pos_link(&rec));
         created += 1;
     }
-    Json(json!({ "created": created, "errors": 0, "results": results })).into_response()
+    Json(json!({ "created": created, "errors": errors, "results": results })).into_response()
 }
 
 pub async fn get_public_link(
     State(state): State<Arc<AppState>>,
     Path(code): Path<String>,
 ) -> Response {
+    if state.config.sandbox_blocked {
+        return api_error(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "SANDBOX_BLOCKED",
+            "Modo degradado: KUOTA_SANDBOX=1 está bloqueado en producción.",
+        );
+    }
     let st = state.store.read().await;
     let Some(l) = st
         .payment_links
@@ -363,6 +394,20 @@ pub async fn sandbox_360pay_link(
     State(state): State<Arc<AppState>>,
     Json(body): Json<Value>,
 ) -> Response {
+    if state.config.sandbox_blocked {
+        return api_error(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "SANDBOX_BLOCKED",
+            "Modo degradado: KUOTA_SANDBOX=1 está bloqueado en producción.",
+        );
+    }
+    if state.config.is_prod || !state.config.sandbox {
+        return api_error(
+            StatusCode::NOT_FOUND,
+            "NOT_FOUND",
+            "El simulador 360pay está deshabilitado en producción.",
+        );
+    }
     let code = body["code"].as_str().unwrap_or("");
     let now_iso = Utc::now().to_rfc3339();
     let paid = {
@@ -1554,10 +1599,25 @@ pub async fn phase4_summary(
     };
     let st = state.store.read().await;
     let m = st.merchants.get(&mid);
+    let identity_level = m
+        .map(|x| crate::identity_limits::normalize_identity_level(x.summary.identity_level))
+        .unwrap_or(0);
+    let credit_eligible = identity_level >= 2;
+    let bnpl_limit = if credit_eligible { 150_000 } else { 0 };
+    let credit_limit = if credit_eligible { 300_000 } else { 0 };
     Json(json!({
+        "identity_level": identity_level,
+        "credit_eligible": credit_eligible,
         "cashback": { "balance_cents": 1_250, "total_earned_cents": 4_800 },
-        "bnpl": { "limit_cents": 150_000, "available_cents": 150_000, "grace_days": 7, "on_time_count": 0, "active_count": 0 },
-        "credit": { "level": 1, "limit_cents": 300_000, "used_cents": 0, "available_cents": 300_000, "score": 710, "tier": "ESTABLE" },
+        "bnpl": { "limit_cents": bnpl_limit, "available_cents": bnpl_limit, "grace_days": 7, "on_time_count": 0, "active_count": 0 },
+        "credit": {
+            "level": if credit_eligible { 1 } else { 0 },
+            "limit_cents": credit_limit,
+            "used_cents": 0,
+            "available_cents": credit_limit,
+            "score": 710,
+            "tier": if credit_eligible { "ESTABLE" } else { "IDENTITY_LEVEL_2_REQUIRED" }
+        },
         "supplier": { "active": false, "network_discount_pct": 5, "total_network_sales_cents": 0 },
         "store": { "active": true, "slug": m.map(|x| x.summary.store_slug.as_str()) }
     }))
@@ -1613,12 +1673,24 @@ pub async fn get_my_supplier() -> Json<Value> {
     }))
 }
 
-pub async fn get_bnpl() -> Json<Value> {
+pub async fn get_bnpl(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+) -> Response {
+    let mid = match require_session(&state, &headers, UserRole::Merchant).await {
+        Ok(id) => id,
+        Err(r) => return r,
+    };
+    let identity_level = crate::identity_limits::merchant_identity_level(&state, &mid).await;
+    let eligible = identity_level >= 2;
+    let limit = if eligible { 150_000 } else { 0 };
     Json(json!({
-        "is_formal": true,
-        "limit_cents": 150_000,
+        "identity_level": identity_level,
+        "credit_eligible": eligible,
+        "is_formal": eligible,
+        "limit_cents": limit,
         "used_cents": 0,
-        "available_cents": 150_000,
+        "available_cents": limit,
         "grace_days": 7,
         "on_time_count": 0,
         "next_grace_tier": { "target_on_time": 3, "next_grace_days": 14, "remaining": 3 },
@@ -1629,15 +1701,141 @@ pub async fn get_bnpl() -> Json<Value> {
         "active_orders": [],
         "history_orders": []
     }))
+    .into_response()
 }
 
-pub async fn get_credit_line() -> Json<Value> {
+pub async fn create_bnpl_order(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Json(body): Json<Value>,
+) -> Response {
+    if state.config.sandbox_blocked {
+        return api_error(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "SANDBOX_BLOCKED",
+            "Modo degradado: KUOTA_SANDBOX=1 está bloqueado en producción.",
+        );
+    }
+    let mid = match require_session(&state, &headers, UserRole::Merchant).await {
+        Ok(id) => id,
+        Err(r) => return r,
+    };
+    if let Err(resp) = crate::identity_limits::require_credit_identity_level_2(&state, &mid).await {
+        return resp;
+    }
+    let amount_cents = body["amount_cents"]
+        .as_i64()
+        .or_else(|| body["total_cents"].as_i64())
+        .unwrap_or(0);
+    if amount_cents <= 0 || amount_cents > 150_000 {
+        return api_error(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "AMOUNT_INVALID",
+            "Ingresa un monto válido dentro de tu línea BNPL disponible.",
+        );
+    }
+    (
+        StatusCode::CREATED,
+        Json(json!({
+            "ok": true,
+            "order_id": random_id("bnpl", 6),
+            "merchant_id": mid,
+            "amount_cents": amount_cents,
+            "status": "ACTIVE",
+            "created_at": Utc::now().to_rfc3339()
+        })),
+    )
+        .into_response()
+}
+
+pub async fn get_credit_line(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+) -> Response {
+    let mid = match require_session(&state, &headers, UserRole::Merchant).await {
+        Ok(id) => id,
+        Err(r) => return r,
+    };
+    let identity_level = crate::identity_limits::merchant_identity_level(&state, &mid).await;
+    let eligible = identity_level >= 2;
+    let total_limit = if eligible { 300_000 } else { 0 };
     Json(json!({
-        "line": { "id": "cl_01", "status": "ACTIVE", "total_limit_cents": 300_000, "used_cents": 0, "available_cents": 300_000 },
-        "level": { "level": 1, "name": "Nivel 1 · Emprendedor", "down_payment_pct": 20 },
+        "identity_level": identity_level,
+        "credit_eligible": eligible,
+        "line": {
+            "id": format!("cl_{mid}"),
+            "status": if eligible { "ACTIVE" } else { "LOCKED_IDENTITY_LEVEL_2" },
+            "total_limit_cents": total_limit,
+            "used_cents": 0,
+            "available_cents": total_limit
+        },
+        "level": {
+            "level": if eligible { 1 } else { 0 },
+            "name": if eligible { "Nivel 1 · Emprendedor" } else { "Requiere Identidad Nivel 2" },
+            "down_payment_pct": 20
+        },
         "next_level": { "level": 2, "name": "Nivel 2 · Crecimiento", "down_payment_pct": 15, "max_line_cents": 600_000, "progress": { "current": 1, "target": 3 } },
         "pending_installments_count": 0
     }))
+    .into_response()
+}
+
+pub async fn create_credit_purchase(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Json(body): Json<Value>,
+) -> Response {
+    if state.config.sandbox_blocked {
+        return api_error(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "SANDBOX_BLOCKED",
+            "Modo degradado: KUOTA_SANDBOX=1 está bloqueado en producción.",
+        );
+    }
+    let mid = match require_session(&state, &headers, UserRole::Merchant).await {
+        Ok(id) => id,
+        Err(r) => return r,
+    };
+    if let Err(resp) = crate::identity_limits::require_credit_identity_level_2(&state, &mid).await {
+        return resp;
+    }
+    let total_cents = body["total_cents"]
+        .as_i64()
+        .or_else(|| body["purchase_cents"].as_i64())
+        .unwrap_or(0);
+    let installments = body["installments"].as_i64().unwrap_or(3);
+    if total_cents <= 0 || total_cents > 300_000 {
+        return api_error(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "AMOUNT_INVALID",
+            "Ingresa un monto válido dentro de tu línea de crédito disponible.",
+        );
+    }
+    if !(1..=12).contains(&installments) {
+        return api_error(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "INSTALLMENTS_INVALID",
+            "El número de cuotas debe estar entre 1 y 12.",
+        );
+    }
+    let down = (total_cents * 20) / 100;
+    let financed = total_cents - down;
+    (
+        StatusCode::CREATED,
+        Json(json!({
+            "ok": true,
+            "purchase_id": random_id("crp", 6),
+            "merchant_id": mid,
+            "identity_level": 2,
+            "total_cents": total_cents,
+            "down_payment_cents": down,
+            "financed_cents": financed,
+            "installments": installments,
+            "status": "ACTIVE_ON_TIME",
+            "created_at": Utc::now().to_rfc3339()
+        })),
+    )
+        .into_response()
 }
 
 pub async fn get_credit_levels() -> Json<Value> {

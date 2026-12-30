@@ -359,9 +359,9 @@ pub async fn kyc_capabilities(State(state): State<Arc<AppState>>) -> Json<KycCap
         didit_live: state.config.didit_live(),
         local_face_match_mode: state.config.local_face_match_mode.clone(),
         whatsapp_live: state.config.whatsapp_live(),
-        pay360_live: state.config.pay360_api_key.is_some(),
+        pay360_live: state.config.payments_live(),
         postgres_live: state.pg_pool.is_some(),
-        migrations_applied: state.migrations_applied.load(std::sync::atomic::Ordering::Relaxed),
+        migrations_applied: state.current_migrations_applied().await,
         sandbox: state.config.sandbox,
     })
 }
@@ -1016,6 +1016,8 @@ pub async fn didit_webhook(
             "face_match": face_summary
         });
         save_kyc_record(&state, &rec, None, &summary).await;
+        let identity_level =
+            crate::identity_limits::recompute_level_2_if_eligible(&state, &mid).await;
         state
             .publish_sync(
                 &mid,
@@ -1026,7 +1028,8 @@ pub async fn didit_webhook(
                 None,
             )
             .await;
-        return Json(json!({ "ok": true, "kyc": rec })).into_response();
+        return Json(json!({ "ok": true, "kyc": rec, "identity_level": identity_level }))
+            .into_response();
     }
 
     Json(json!({ "ok": true })).into_response()

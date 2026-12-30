@@ -60,6 +60,7 @@ import {
 } from './services/paymentListener';
 import { clearAllSwr } from './lib/swrCache';
 import { apiRequest, getMerchantId, KUOTA_STUDIO_URL, setMerchantId, setProviderId } from './api/client';
+import { usePublicFeatures } from './api/features';
 import { getBuyerId, setBuyerSession, v2Api } from './api/v2';
 import { v3Api } from './api/v3';
 import { deviceId, forgetSession, isCancelled, logout as logoutPayments, unlockWithPin } from './api/payments';
@@ -153,7 +154,8 @@ function AppShell() {
   const [posInitialView, setPosInitialView] = useState<'K1' | 'K2'>('K2');
   const [productsInitialDetailCode, setProductsInitialDetailCode] = useState<'KUOTA_POS' | 'SALES_AGENT' | null>(null);
   const [productsInitialCode, setProductsInitialCode] = useState<'KUOTA_POS' | 'SALES_AGENT' | null>(null);
-  const [phase4Tab, setPhase4Tab] = useState<'bnpl' | 'credit' | 'cashback' | 'network'>('bnpl');
+  const [phase4Tab, setPhase4Tab] = useState<'bnpl' | 'credit' | 'cashback' | 'network'>('cashback');
+  const launchFeatures = usePublicFeatures();
   const [isFormal, setIsFormal] = useState<boolean>(false);
   const [accountChooserOpen, setAccountChooserOpen] = useState<boolean>(false);
   const [validatedBanner, setValidatedBanner] = useState<ValidatedPaymentAlert | null>(null);
@@ -948,12 +950,14 @@ function AppShell() {
                 setActiveTab('agente');
               } else if (code === 'AGENTIC_STORE') {
                 goTo('agentic_store');
-              } else if (code === 'BNPL_DAILY') {
+              } else if (code === 'BNPL_DAILY' && launchFeatures.credit) {
                 setPhase4Tab('bnpl');
                 goTo('phase4_hub');
-              } else if (code === 'LEVEL_CREDIT') {
+              } else if (code === 'LEVEL_CREDIT' && launchFeatures.credit) {
                 setPhase4Tab('credit');
                 goTo('phase4_hub');
+              } else if (code === 'BNPL_DAILY' || code === 'LEVEL_CREDIT') {
+                toastRef.current.info('Este módulo estará disponible próximamente.');
               } else {
                 setProfileFocus('validator');
                 goTo('dashboard');
@@ -1408,9 +1412,11 @@ function AppShell() {
               <button type="button" onClick={() => { setAppMode('commerce'); goTo('agentic_store'); }} className={`p-2 rounded-xl text-left cursor-pointer ${currentScreen === 'agentic_store' ? 'bg-[#1a3bb0] font-bold' : 'bg-slate-700/60 hover:bg-slate-700'}`}>
                 F3 · Tienda Agentic
               </button>
-              <button type="button" onClick={() => { setAppMode('commerce'); setPhase4Tab('bnpl'); goTo('phase4_hub'); }} className={`p-2 rounded-xl text-left cursor-pointer ${currentScreen === 'phase4_hub' ? 'bg-[#1a3bb0] font-bold' : 'bg-slate-700/60 hover:bg-slate-700'}`}>
-                F4 · BNPL · Cashback · Red
-              </button>
+              {launchFeatures.credit && (
+                <button type="button" onClick={() => { setAppMode('commerce'); setPhase4Tab('bnpl'); goTo('phase4_hub'); }} className={`p-2 rounded-xl text-left cursor-pointer ${currentScreen === 'phase4_hub' ? 'bg-[#1a3bb0] font-bold' : 'bg-slate-700/60 hover:bg-slate-700'}`}>
+                  F4 · BNPL · Cashback · Red
+                </button>
+              )}
               <button type="button" onClick={() => { setAppMode('commerce'); goTo('dashboard'); setActiveTab('perfil'); }} className={`p-2 rounded-xl text-left cursor-pointer col-span-2 ${currentScreen === 'dashboard' && activeTab === 'perfil' ? 'bg-[#1a3bb0] font-bold' : 'bg-slate-700/60 hover:bg-slate-700'}`}>
                 P1–P10 · Cuenta del comercio
               </button>

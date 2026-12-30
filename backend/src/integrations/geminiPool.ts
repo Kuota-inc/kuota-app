@@ -4,6 +4,8 @@
 //  2) Rechazo HTTP 400 `INVALID_ARGUMENT` cuando se envía `thinkingBudget: 0` a modelos Gemini 3.5 con razonamiento obligatorio -> usa `thinkingBudget: 128` (1.57 s medidos en producción).
 //  3) Rotación round-robin + failover instantáneo (< 100 ms) entre múltiples claves de distintos proyectos GCP (`GEMINI_API_KEYS` + `GEMINI_API_KEY`) ante picos 429 / 503, filtrando siempre bloques internos `{ thought: true }`.
 
+import { consumeServiceUsage } from '../services/usageGuard.service.js';
+
 export const DEFAULT_GEMINI_MODEL = 'gemini-3.5-flash-lite';
 
 const FALLBACK_GEMINI_MODELS = [
@@ -154,6 +156,7 @@ export interface GeminiPoolCallOptions {
   thinkingBudget?: number; // default 128 (> 0 para compatibilidad con Gemini 3.5)
   timeoutMs?: number;
   merchantCustomKey?: string | null;
+  merchantId?: string | null;
 }
 
 export interface GeminiPoolCallResult {
@@ -170,6 +173,18 @@ export async function callGeminiWithPool(opts: GeminiPoolCallOptions): Promise<G
   const keys = resolveGeminiKeyPool(opts.merchantCustomKey);
   if (keys.length === 0) return null;
 
+  const hasOwnKey = isLikelyGeminiApiKey(opts.merchantCustomKey);
+  let platformUsageConsumed = false;
+  if (!hasOwnKey) {
+    // Frente 4: incrementar contador GEMINI antes de salir a la red (lanza 429 si excede tope).
+    await consumeServiceUsage({
+      service: 'GEMINI',
+      merchantId: opts.merchantId ?? null,
+      ownCredentials: false
+    });
+    platformUsageConsumed = true;
+  }
+
   const models = buildGeminiModelCascade(opts.preferredModel);
   const useJsonMime = opts.jsonMode !== false && (!opts.tools || opts.tools.length === 0);
   const budget = typeof opts.thinkingBudget === 'number' && opts.thinkingBudget >= 64 ? opts.thinkingBudget : 128;
@@ -179,6 +194,15 @@ export async function callGeminiWithPool(opts: GeminiPoolCallOptions): Promise<G
     // Probar hasta 3 claves distintas del pool por modelo si ocurre 429/403/503
     const maxKeysForModel = Math.min(keys.length, 3);
     for (let kIdx = 0; kIdx < maxKeysForModel; kIdx++) {
+      if (hasOwnKey && kIdx > 0 && !platformUsageConsumed) {
+        // Si la clave propia del comercio falló y caemos al pool de plataforma, contar contra el comercio.
+        await consumeServiceUsage({
+          service: 'GEMINI',
+          merchantId: opts.merchantId ?? null,
+          ownCredentials: false
+        });
+        platformUsageConsumed = true;
+      }
       const apiKey = keys[kIdx]!;
       const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`;
 

@@ -47,6 +47,26 @@ pub fn random_id(prefix: &str, bytes: usize) -> String {
     format!("{prefix}_{}", hex::encode(buf))
 }
 
+/// Genera un código OTP numérico de 6 dígitos (`100000..=999999`) con `OsRng`,
+/// evitando sesgo de módulo y excluyendo el código débil `"123456"`.
+pub fn random_otp_6() -> String {
+    const RANGE: u32 = 900_000;
+    const LIMIT: u32 = u32::MAX - (u32::MAX % RANGE);
+    loop {
+        let mut buf = [0u8; 4];
+        OsRng.fill_bytes(&mut buf);
+        let v = u32::from_be_bytes(buf);
+        if v >= LIMIT {
+            continue;
+        }
+        let code = 100_000 + (v % RANGE);
+        if code == 123_456 {
+            continue;
+        }
+        return format!("{code:06}");
+    }
+}
+
 pub fn sha256_bytes(data: &[u8]) -> [u8; 32] {
     let mut h = Sha256::new();
     h.update(data);
@@ -328,5 +348,16 @@ mod tests {
         chain.append("audit-key", "BUYER", "buy_1", "ORDER_CREATED", "ord_1", "2026-12-22T08:01:00Z");
         assert!(chain.verify("audit-key"));
         assert!(!chain.verify("wrong-key"));
+    }
+
+    #[test]
+    fn random_otp_6_is_6_digits_and_never_123456() {
+        for _ in 0..200 {
+            let code = random_otp_6();
+            assert_eq!(code.len(), 6);
+            assert!(code.chars().all(|c| c.is_ascii_digit()));
+            assert_ne!(code, "123456");
+            assert!(code.parse::<u32>().unwrap() >= 100_000);
+        }
     }
 }

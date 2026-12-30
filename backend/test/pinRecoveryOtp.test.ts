@@ -90,13 +90,15 @@ describe('OTP de recuperación: el código no sale en producción', () => {
     assert.ok(!/exposeCode\s*=\s*[^;]*config\.sandboxEnabled\s*\|\|/.test(src), 'sandbox no puede habilitar dev_code');
   });
 
-  test('en entorno de test la ruta entrega el código (y no falla si el canal no está configurado)', async () => {
+  test('en entorno de test la ruta entrega el código en modo simulado honesto', async () => {
     await register('930000301', '73000301');
     const r = await call('POST', '/auth/pin/recover/otp/start', { phone: '+51930000301', channel: 'WHATSAPP' });
     assert.equal(r.status, 201);
     assert.equal(typeof r.body.dev_code, 'string', 'fuera de producción el código viaja para poder probar');
     assert.match(String(r.body.dev_code), /^\d{6}$/);
     assert.equal(r.body.delivery_provider, 'SANDBOX', 'fuera de producción el envío es simulado, no real');
+    assert.equal(r.body.simulated, true);
+    assert.equal(r.body.delivered, false);
   });
 
   test('un teléfono inválido no genera OTP ni filtra nada', async () => {

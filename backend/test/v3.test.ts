@@ -300,7 +300,8 @@ describe('Kuota App v3 — Fases 3 y 4 completas', () => {
   });
 
   test('Fase 4 · Cashback 2.5% automático por cobro POS (S/ 1,000 -> S/ 25.00) y retiro a cuenta bancaria con PIN', async () => {
-    // Activar POS PRO + abrir sesión PIN (permite cobro de S/ 1,000 con confirmación step-up)
+    // Activar POS PRO + identidad Nivel 2 (Frente 3: cobro y crédito exigen verificación)
+    await db.prepare('UPDATE merchant_profiles SET identity_level = 2 WHERE id = ?').run(merchantA.id);
     await call('POST', '/merchants/me/v2/subscriptions', { product_code: 'KUOTA_POS', plan_code: 'PRO', billing_cycle: 'MONTHLY' }, merchantA.headers);
     const sess = await call('POST', '/auth/sessions', { pin: PIN, phone: '+51987111222', device_id: 'dev_v3_merchant_a' }, merchantA.headers);
     assert.equal(sess.status, 201);
@@ -1138,10 +1139,12 @@ describe('Kuota App v3 — Fases 3 y 4 completas', () => {
     assert.equal(ov.body.openwa, undefined);
     assert.equal(ov.body.config.whatsapp_connected, true);
 
-    // 5. Envío de confirmación vía /agent/whatsapp/test
+    // 5. Envío de confirmación vía /agent/whatsapp/test (sin credenciales Meta reales -> simulado honesto en SANDBOX)
     const testWa = await call('POST', '/agent/whatsapp/test', { to_phone: '933643445' }, merchantA.headers);
     assert.equal(testWa.status, 200);
-    assert.equal(testWa.body.delivered, true);
+    assert.equal(testWa.body.provider, 'SANDBOX');
+    assert.equal(testWa.body.simulated, true);
+    assert.equal(testWa.body.delivered, false);
 
     // 6. Desconectar limpiamente y reactivar para pruebas siguientes
     const disc = await call('POST', '/agent/whatsapp/disconnect', {}, merchantA.headers);
@@ -3921,6 +3924,7 @@ describe('Kuota App v3 — Fases 3 y 4 completas', () => {
     assert.equal(actFree.status, 200);
     assert.equal(actFree.body.current, 'FREEMIUM');
 
+    await db.prepare('UPDATE merchant_profiles SET identity_level = 1 WHERE id = ?').run(merchantFree.id);
     const sessFree = await call(
       'POST',
       '/auth/sessions',

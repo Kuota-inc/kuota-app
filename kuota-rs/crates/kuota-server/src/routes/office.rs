@@ -68,12 +68,14 @@ fn build_readiness_checks(
         GoLiveCheck {
             key: "pay360".into(),
             label: "360 Pay Producción".into(),
-            ok: state.config.pay360_api_key.is_some() && !state.config.sandbox,
+            ok: state.config.payments_live(),
             provider: "360PAY".into(),
             detail: if state.config.sandbox {
                 "En modo SANDBOX".into()
-            } else {
+            } else if state.config.payments_live() {
                 "Producción activa".into()
+            } else {
+                "Pasarela 360 Pay producción no configurada".into()
             },
         },
         GoLiveCheck {
@@ -277,6 +279,7 @@ pub async fn approve_merchant_kyc(
         "biometric_images_stored": false
     });
     save_kyc_record(&state, &rec, None, &summary).await;
+    let _ = crate::identity_limits::recompute_level_2_if_eligible(&state, &merchant_id).await;
     Json(rec).into_response()
 }
 
@@ -382,7 +385,9 @@ pub async fn review_merchant_kyc(
         "biometric_images_stored": false
     });
     save_kyc_record(&state, &rec, None, &summary).await;
-    Json(json!({ "kyc": rec, "label": label })).into_response()
+    let identity_level =
+        crate::identity_limits::recompute_level_2_if_eligible(&state, &merchant_id).await;
+    Json(json!({ "kyc": rec, "label": label, "identity_level": identity_level })).into_response()
 }
 
 #[derive(Debug, Deserialize)]

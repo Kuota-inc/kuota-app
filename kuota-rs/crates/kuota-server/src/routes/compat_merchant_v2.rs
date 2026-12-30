@@ -591,9 +591,11 @@ pub async fn formalize_merchant(
         state.persist_doc("merchants", &mid, m).await;
     }
     state.persist_doc("merchant_extras", &mid, &saved_ex).await;
+    let identity_level = crate::identity_limits::recompute_level_2_if_eligible(&state, &mid).await;
     Json(json!({
         "ok": true,
         "ruc_verified": true,
+        "identity_level": identity_level,
         "ruc_masked": mask_ruc(Some(ruc)),
         "business_name": saved_m.map(|m| m.summary.business_name).unwrap_or_default()
     }))
@@ -1247,8 +1249,10 @@ pub async fn update_settlement_account(
         ex.clone()
     };
     state.persist_doc("merchant_extras", &mid, &saved_ex).await;
+    let identity_level = crate::identity_limits::recompute_level_2_if_eligible(&state, &mid).await;
     Json(json!({
         "pending": false,
+        "identity_level": identity_level,
         "bank": bank,
         "account_type": body["account_type"].as_str().unwrap_or("AHORROS"),
         "account_masked": masked
@@ -2111,36 +2115,121 @@ pub async fn save_notification_prefs(Json(body): Json<Value>) -> Json<Value> {
     }))
 }
 
-pub async fn get_payment_limits() -> Json<Value> {
+pub async fn get_payment_limits(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+) -> Response {
+    let mid = match require_session(&state, &headers, UserRole::Merchant).await {
+        Ok(id) => id,
+        Err(r) => return r,
+    };
+    let lim = crate::identity_limits::effective_limits(&state, &mid).await;
     Json(json!({
-        "tier": "EXTENDED",
-        "tier_label": "Comercio verificado",
-        "tier_max": { "per_tx_cents": 1_500_000, "daily_cents": 5_000_000, "daily_count": 200 },
-        "own": { "per_tx_cents": 500_000, "daily_cents": 2_000_000, "daily_count": 100 },
-        "per_tx_cents": 500_000,
-        "daily_cents": 2_000_000,
-        "daily_count": 100,
-        "step_up_over_cents": 100_000,
+        "identity_level": lim.identity_level,
+        "credit_eligible": lim.credit_eligible,
+        "tier": lim.tier,
+        "tier_label": lim.tier_label,
+        "tier_max": {
+            "per_tx_cents": lim.tier_max_per_tx_cents,
+            "daily_cents": lim.tier_max_daily_cents,
+            "daily_count": lim.tier_max_daily_count
+        },
+        "own": {
+            "per_tx_cents": lim.per_tx_cents,
+            "daily_cents": lim.daily_cents,
+            "daily_count": lim.daily_count
+        },
+        "per_tx_cents": lim.per_tx_cents,
+        "daily_cents": lim.daily_cents,
+        "daily_count": lim.daily_count,
+        "step_up_over_cents": lim.step_up_over_cents,
         "cooldown_until": Value::Null,
         "pending": Value::Null,
-        "usage_today": { "count": 0, "amount_cents": 0 }
+        "usage_today": {
+            "count": lim.usage_today_count,
+            "amount_cents": lim.usage_today_cents
+        }
     }))
+    .into_response()
 }
 
-pub async fn update_payment_limits(Json(body): Json<Value>) -> Json<Value> {
+pub async fn update_payment_limits(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Json(body): Json<Value>,
+) -> Response {
+    let mid = match require_session(&state, &headers, UserRole::Merchant).await {
+        Ok(id) => id,
+        Err(r) => return r,
+    };
+    let current = crate::identity_limits::effective_limits(&state, &mid).await;
+    if current.identity_level < 1 {
+        return api_error(
+            StatusCode::FORBIDDEN,
+            "IDENTITY_LEVEL_REQUIRED",
+            "Tu cuenta aún no está verificada (Nivel 0). Completa la verificación de identidad Nivel 1 para configurar límites de cobro.",
+        );
+    }
+    let req_per_tx = body["per_tx_cents"]
+        .as_i64()
+        .filter(|&v| v > 0)
+        .unwrap_or(current.tier_max_per_tx_cents)
+        .min(current.tier_max_per_tx_cents);
+    let req_daily = body["daily_cents"]
+        .as_i64()
+        .filter(|&v| v > 0)
+        .unwrap_or(current.tier_max_daily_cents)
+        .min(current.tier_max_daily_cents);
+    let req_count = body["daily_count"]
+        .as_u64()
+        .map(|v| v as usize)
+        .filter(|&v| v > 0)
+        .unwrap_or(current.tier_max_daily_count)
+        .min(current.tier_max_daily_count);
+
+    let saved_ex = {
+        let mut st = state.store.write().await;
+        let ex = st
+            .merchant_extras
+            .entry(mid.clone())
+            .or_insert_with(|| json!({ "_merchant_id": mid }));
+        ex["custom_limits"] = json!({
+            "per_tx_cents": req_per_tx,
+            "daily_cents": req_daily,
+            "daily_count": req_count
+        });
+        ex.clone()
+    };
+    state.persist_doc("merchant_extras", &mid, &saved_ex).await;
+
+    let lim = crate::identity_limits::effective_limits(&state, &mid).await;
     Json(json!({
-        "tier": "EXTENDED",
-        "tier_label": "Comercio verificado",
-        "tier_max": { "per_tx_cents": 1_500_000, "daily_cents": 5_000_000, "daily_count": 200 },
-        "own": body,
-        "per_tx_cents": body["per_tx_cents"].as_i64().unwrap_or(500_000),
-        "daily_cents": body["daily_cents"].as_i64().unwrap_or(2_000_000),
-        "daily_count": body["daily_count"].as_i64().unwrap_or(100),
-        "step_up_over_cents": 100_000,
+        "identity_level": lim.identity_level,
+        "credit_eligible": lim.credit_eligible,
+        "tier": lim.tier,
+        "tier_label": lim.tier_label,
+        "tier_max": {
+            "per_tx_cents": lim.tier_max_per_tx_cents,
+            "daily_cents": lim.tier_max_daily_cents,
+            "daily_count": lim.tier_max_daily_count
+        },
+        "own": {
+            "per_tx_cents": lim.per_tx_cents,
+            "daily_cents": lim.daily_cents,
+            "daily_count": lim.daily_count
+        },
+        "per_tx_cents": lim.per_tx_cents,
+        "daily_cents": lim.daily_cents,
+        "daily_count": lim.daily_count,
+        "step_up_over_cents": lim.step_up_over_cents,
         "cooldown_until": Value::Null,
         "pending": Value::Null,
-        "usage_today": { "count": 0, "amount_cents": 0 }
+        "usage_today": {
+            "count": lim.usage_today_count,
+            "amount_cents": lim.usage_today_cents
+        }
     }))
+    .into_response()
 }
 
 pub async fn get_payment_devices() -> Json<Value> {
@@ -2563,6 +2652,32 @@ pub async fn submit_self_kyc_docs(
     });
     save_kyc_record(&state, &rec, None, &summary).await;
 
+    // Nivel 1: DNI validado en RENIEC + OCR del documento + selfie con anti-spoof pasivo + consentimiento Ley 29733.
+    let consent_ok = body.biometric_consent_accepted == Some(true) || {
+        let st = state.store.read().await;
+        st.legal_consents.iter().any(|c| {
+            c["actor_id"].as_str() == Some(mid.as_str())
+                && c["biometric_kyc_accepted"].as_bool().unwrap_or(false)
+        })
+    };
+    let passive_anti_spoof_ok = face_eval.as_ref().is_none_or(|ev| {
+        !matches!(
+            ev.decision_band,
+            FaceMatchBand::FailMismatch | FaceMatchBand::RetryCapture
+        )
+    });
+    let identity_level = crate::identity_limits::promote_to_level_1_if_eligible(
+        &state,
+        &mid,
+        crate::identity_limits::Level1Signals {
+            dni_reniec_validated: reniec_verified,
+            ocr_document_ok: true,
+            selfie_passive_anti_spoof_ok: passive_anti_spoof_ok,
+            ley_29733_consent_accepted: consent_ok,
+        },
+    )
+    .await;
+
     let face_band_for_client = if is_prefilter {
         face_eval.as_ref().map(|e| e.decision_band.as_str())
     } else {
@@ -2588,6 +2703,7 @@ pub async fn submit_self_kyc_docs(
             "status": next_status,
             "request_id": request_id,
             "kyc_status": next_status,
+            "identity_level": identity_level,
             "reniec_verified": reniec_verified,
             "requires_didit_liveness": !already_approved && state.config.didit_live(),
             "face_match_band": face_band_for_client,

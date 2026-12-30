@@ -43,6 +43,8 @@ pub struct MerchantSummary {
     pub billing_series: String,
     pub billing_enabled: bool,
     pub ose_configured: bool,
+    #[serde(default)]
+    pub identity_level: u8,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -196,13 +198,27 @@ pub struct SyncEvent {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct DeepHealthResponse {
     pub ok: bool,
+    #[serde(default)]
+    pub status: String,
+    #[serde(default)]
+    pub environment: String,
     pub engine: String,
     pub version: String,
     pub latest_app_version_code: u32,
     pub storage_mode: String,
+    #[serde(default)]
+    pub database_connected: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub database_error: Option<String>,
     pub sandbox: bool,
     #[serde(default)]
+    pub sandbox_blocked: bool,
+    #[serde(default)]
+    pub payments_live: bool,
+    #[serde(default)]
     pub migrations_applied: usize,
+    #[serde(default)]
+    pub errors: Vec<String>,
     pub active_sse_connections: usize,
     pub max_sse_connections: usize,
     pub merchants_count: usize,

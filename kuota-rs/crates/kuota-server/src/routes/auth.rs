@@ -145,6 +145,7 @@ pub async fn register(
                 billing_series: "B001".into(),
                 billing_enabled: true,
                 ose_configured: false,
+                identity_level: 0,
             };
             st.merchants.insert(
                 id.clone(),

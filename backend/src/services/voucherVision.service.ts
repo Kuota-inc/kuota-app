@@ -237,7 +237,8 @@ async function callVisionApi(
         temperature: 0.1,
         thinkingBudget: 128,
         timeoutMs: 9500,
-        merchantCustomKey: customKey
+        merchantCustomKey: customKey,
+        merchantId: cfg?.merchant_id ? String(cfg.merchant_id) : null
       });
       if (gemRes?.json) {
         return { provider: 'GEMINI_VISION', json: gemRes.json };

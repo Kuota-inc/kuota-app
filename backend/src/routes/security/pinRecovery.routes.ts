@@ -24,6 +24,7 @@ import {
 } from '../../security/auth.js';
 import { didit, diditRecoveryEnabled } from '../../integrations/didit.js';
 import { sendOtpMessage } from '../../integrations/messaging.js';
+import { checkOtpSendCaps, logOtpSend, smsUnitCostMicros } from '../../services/otpGuard.service.js';
 import { checkAndLogDiditSession } from '../../security/diditGuard.js';
 import { alertMerchant, alertProvider } from '../../security/events.js';
 import { clientIp, fail } from '../../security/http.js';
@@ -139,7 +140,8 @@ pinRecoveryRouter.post('/pin/recover/start', authLimiter, async (req, res) => {
   const session = await didit.createRecoverySession({
     vendor_data: recoveryToken,
     expected_details: { document_number: normalizeDoc(dni) },
-    language: 'es'
+    language: 'es',
+    merchantId: merchantId ?? providerId ?? null
   });
 
   pendingRecoveries.set(recoveryToken, {
@@ -278,10 +280,48 @@ pinRecoveryRouter.post('/pin/recover/otp/start', authLimiter, async (req, res) =
     return fail(res, 422, 'PHONE_INVALID', 'Ingresa un celular peruano válido de 9 dígitos.');
   }
   const phone = `+51${p9}`;
+  const ip = clientIp(req);
   const channel = req.body?.channel === 'SMS' ? 'SMS' : 'WHATSAPP';
+
+  // Frente 2: verificar topes OTP (60s, 5/h, 10/día por teléfono y tope global diario).
+  const cap = await checkOtpSendCaps(phone);
+  if (!cap.allowed) {
+    if (cap.retryAfterSec) res.setHeader('Retry-After', String(cap.retryAfterSec));
+    return fail(res, cap.status, cap.code, cap.message);
+  }
+
   const code = String(randomInt(100000, 1000000));
   const otpId = randomId('otp', 8);
   const expiresAt = addMinutes(new Date(), 10).toISOString();
+
+  const delivery = await sendOtpMessage(phone, code, channel, { purpose: 'PIN_RECOVER', ip });
+  const realDelivered = delivery.delivered === true && delivery.simulated !== true;
+  await logOtpSend({
+    phone,
+    ip,
+    purpose: 'PIN_RECOVER',
+    provider: delivery.provider,
+    delivered: realDelivered,
+    errorCode: delivery.error_code ?? null,
+    costUsdMicros: delivery.provider === 'TWILIO_SMS' && realDelivered ? smsUnitCostMicros() : 0
+  });
+
+  // En producción el código nunca sale en la respuesta, ni con sandbox activo. Si el canal real no
+  // entregó (`simulated: true` nunca cuenta), se corta acá con 502 sin crear sesión OTP.
+  if (config.isProd && !realDelivered) {
+    await audit({
+      actorType: 'SYSTEM',
+      action: 'PIN_RECOVERY_OTP_UNDELIVERED',
+      result: 'FAILED',
+      ip,
+      details: { channel, provider: delivery.provider, error_code: delivery.error_code ?? null, phone: `+51 ••• ••• ${p9.slice(-3)}` }
+    });
+    return fail(res, 502, 'OTP_DELIVERY_FAILED', 'No pudimos enviar el código de recuperación. Escríbenos por el WhatsApp oficial de soporte.', {
+      provider: delivery.provider,
+      error_code: delivery.error_code ?? null
+    });
+  }
+
   await coreDb
     .prepare(
       `INSERT INTO public.phone_otps (id, phone, purpose, code_hash, attempts, expires_at, created_at)
@@ -289,27 +329,15 @@ pinRecoveryRouter.post('/pin/recover/otp/start', authLimiter, async (req, res) =
     )
     .run(otpId, phone, sha256Hex(`${otpId}:${code}`), expiresAt, nowIso());
 
-  const delivery = await sendOtpMessage(phone, code, channel);
-  // En producción el código nunca sale en la respuesta, ni con sandbox activo. Si el canal real no
-  // entregó, se corta acá con un error claro y queda el rastro en la bitácora.
-  if (config.isProd && !delivery.delivered) {
-    await audit({
-      actorType: 'SYSTEM',
-      action: 'PIN_RECOVERY_OTP_UNDELIVERED',
-      result: 'FAILED',
-      ip: clientIp(req),
-      details: { channel, provider: delivery.provider, phone: `+51 ••• ••• ${p9.slice(-3)}` }
-    });
-    return fail(res, 502, 'OTP_DELIVERY_FAILED', 'No pudimos enviar el código de recuperación. Escríbenos por el WhatsApp oficial de soporte.');
-  }
-
   const exposeCode = shouldExposeOtpCode({ nodeEnv: process.env.NODE_ENV, isProd: config.isProd, sandboxEnabled: config.sandboxEnabled });
   res.status(201).json({
     otp_id: otpId,
     phone_masked: `+51 ••• ••• ${p9.slice(-3)}`,
     channel,
     delivered: delivery.delivered,
+    simulated: delivery.simulated,
     delivery_provider: delivery.provider,
+    error_code: delivery.error_code ?? null,
     expires_at: expiresAt,
     ...(exposeCode ? { dev_code: code } : {})
   });

@@ -14,6 +14,7 @@ import { lookupReniecDni, ReniecError, reniecEnabled, reniecProviderName } from 
 import { dniOcrCapabilities, scanPeruvianDniImage } from '../services/dniOcr.service.js';
 import { audit } from '../security/audit.js';
 import { sendOtpMessage } from '../integrations/messaging.js';
+import { checkOtpSendCaps, logOtpSend, smsUnitCostMicros } from '../services/otpGuard.service.js';
 import { config } from '../security/config.js';
 import { RUC_NOT_YOURS, rucOwnership } from '../security/rucOwnership.js';
 import { rateLimit } from '../security/guards.js';
@@ -94,18 +95,53 @@ const normPhone9 = (v: unknown) => {
 onboardingRouter.post('/otp/send', otpLimiter, async (req, res) => {
   const p9 = normPhone9(req.body?.phone);
   if (!p9) return fail(res, 422, 'PHONE_INVALID', 'Ingresa un celular peruano de 9 dígitos.');
+  const phone = `+51${p9}`;
+  const ip = clientIp(req);
   const purpose = typeof req.body?.purpose === 'string' ? req.body.purpose.slice(0, 32) : 'REGISTER';
   const channel = req.body?.channel === 'SMS' ? 'SMS' : 'WHATSAPP';
+
+  // Frente 2: verificar topes OTP (60s, 5/h, 10/día por teléfono y tope global diario) antes de salir a la red.
+  const cap = await checkOtpSendCaps(phone);
+  if (!cap.allowed) {
+    if (cap.retryAfterSec) res.setHeader('Retry-After', String(cap.retryAfterSec));
+    return fail(res, cap.status, cap.code, cap.message);
+  }
+
   const code = String(randomInt(100000, 1000000));
   const id = 'otp_' + randomToken(12);
   const expiresAt = addMinutes(new Date(), 10).toISOString();
+
+  const delivery = await sendOtpMessage(phone, code, channel, { purpose, ip });
+  const realDelivered = delivery.delivered === true && delivery.simulated !== true;
+  await logOtpSend({
+    phone,
+    ip,
+    purpose,
+    provider: delivery.provider,
+    delivered: realDelivered,
+    errorCode: delivery.error_code ?? null,
+    costUsdMicros: delivery.provider === 'TWILIO_SMS' && realDelivered ? smsUnitCostMicros() : 0
+  });
+
+  // Frente 2: en producción, si no hubo entrega real (`simulated: true` jamás cuenta), responder 502 y NO crear sesión/OTP.
+  if (config.isProd && !realDelivered) {
+    await audit({
+      actorType: 'SYSTEM',
+      action: 'ONBOARDING_OTP_UNDELIVERED',
+      result: 'FAILED',
+      ip,
+      details: { channel, provider: delivery.provider, error_code: delivery.error_code ?? null, phone: `+51 ••• ••• ${p9.slice(-3)}` }
+    });
+    return fail(res, 502, 'OTP_DELIVERY_FAILED', 'No pudimos enviar el código por WhatsApp ni SMS. Inténtalo nuevamente.', {
+      provider: delivery.provider,
+      error_code: delivery.error_code ?? null
+    });
+  }
+
   await db
     .prepare('INSERT INTO phone_otps (id, phone, purpose, code_hash, attempts, expires_at, created_at) VALUES (?, ?, ?, ?, 0, ?, ?)')
-    .run(id, `+51${p9}`, purpose, sha256Hex(`${id}:${code}`), expiresAt, nowIso());
-  const delivery = await sendOtpMessage(`+51${p9}`, code, channel);
-  if (config.isProd && !config.sandboxEnabled && !delivery.delivered) {
-    return fail(res, 502, 'OTP_DELIVERY_FAILED', 'No pudimos enviar el código por WhatsApp ni SMS. Inténtalo nuevamente.');
-  }
+    .run(id, phone, purpose, sha256Hex(`${id}:${code}`), expiresAt, nowIso());
+
   // CORE-13: dev_code jamás puede exponerse en producción (ni con KUOTA_SANDBOX=1).
   const exposeCode = !config.isProd && process.env.NODE_ENV !== 'production';
   res.status(201).json({
@@ -113,7 +149,9 @@ onboardingRouter.post('/otp/send', otpLimiter, async (req, res) => {
     phone_masked: `+51 ••• ••• ${p9.slice(-3)}`,
     channel,
     delivered: delivery.delivered,
+    simulated: delivery.simulated,
     delivery_provider: delivery.provider,
+    error_code: delivery.error_code ?? null,
     expires_at: expiresAt,
     ...(exposeCode ? { dev_code: code } : {})
   });

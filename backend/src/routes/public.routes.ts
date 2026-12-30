@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import { db } from '../db/database.js';
 import { config } from '../security/config.js';
+import { getPublicLaunchFeatures } from '../security/launchFeatures.js';
 import { rateLimit } from '../security/guards.js';
 import { fail } from '../security/http.js';
 import { formatSoles } from '../security/time.js';
@@ -10,6 +11,11 @@ import { KUOTA_LEGAL_VERSION } from './legal.routes.js';
 import { requestOrigin } from './store.routes.js';
 
 export const publicRouter = Router();
+
+// Frente 5: banderas públicas de módulos de lanzamiento para que la app oculte módulos apagados.
+publicRouter.get('/features', (_req, res) => {
+  res.json({ features: getPublicLaunchFeatures() });
+});
 
 publicRouter.get('/stats', async (_req, res) => {
   try {
@@ -72,6 +78,9 @@ publicRouter.get(
   '/orders/:orderId/pay-info',
   rateLimit({ name: 'public-order-pay-info', windowMs: 60_000, max: 120 }),
   async (req, res) => {
+    if (config.sandboxBlocked) {
+      return fail(res, 503, 'SANDBOX_BLOCKED', 'Modo degradado: KUOTA_SANDBOX=1 está bloqueado en producción.');
+    }
     const orderId = String(req.params.orderId || '').trim();
     if (!/^ord_[A-Za-z0-9_-]{4,40}$/.test(orderId)) {
       return fail(res, 404, 'ORDER_NOT_FOUND', 'Orden de pago no encontrada.');
@@ -114,7 +123,11 @@ publicRouter.get(
     }
 
     const status = String(row.status || 'PENDING_PAYMENT');
-    const isPaid = ['PAID', 'ACCEPTED', 'SHIPPED', 'DELIVERED', 'FULFILLED'].includes(status);
+    const paymentStatus = String(row.payment_status || '');
+    const paymentVerified = Boolean(
+      (paymentStatus === 'PAID' || paymentStatus === 'SETTLED') && row.paid_at
+    );
+    const isPaid = ['PAID', 'ACCEPTED', 'SHIPPED', 'DELIVERED', 'FULFILLED'].includes(status) && paymentVerified;
     const rucStr = row.ruc ? String(row.ruc) : '';
     const rucMasked = rucStr.length === 11 ? `${rucStr.slice(0, 4)}••••${rucStr.slice(-3)}` : null;
     const storeName = String(row.store_name || row.business_name || row.store_slug || 'Comercio Kuota');
@@ -126,6 +139,7 @@ publicRouter.get(
       order_id: String(row.id),
       status,
       is_paid: isPaid,
+      payment_verified: paymentVerified,
       sandbox: config.sandboxEnabled,
       currency: 'PEN',
       store: {

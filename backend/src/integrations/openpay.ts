@@ -3,6 +3,7 @@
 // En producción: llama a la API REST de Openpay Perú con fetch + HTTP Basic Auth.
 import crypto from 'node:crypto';
 import { config } from '../security/config.js';
+import { isLaunchFeatureEnabled } from '../security/launchFeatures.js';
 
 const OPENPAY_SANDBOX_BASE = 'https://sandbox-api.openpay.pe/v1';
 const OPENPAY_PROD_BASE = 'https://api.openpay.pe/v1';
@@ -26,6 +27,12 @@ export async function createOpenpayCharge(params: {
   description: string;
   orderId: string;
 }): Promise<OpenpayCharge> {
+  if (!isLaunchFeatureEnabled('openpay')) {
+    const err = new Error('El módulo Openpay está desactivado en este entorno de lanzamiento.') as Error & { status?: number; code?: string };
+    err.status = 503;
+    err.code = 'FEATURE_OFF';
+    throw err;
+  }
   const { merchantId, privateKey, isSandbox } = config.openpay;
 
   if (!merchantId || !privateKey) {

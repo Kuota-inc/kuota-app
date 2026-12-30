@@ -296,6 +296,10 @@ export class Db {
     this.driver = driver;
   }
 
+  get isOpen(): boolean {
+    return this.driver !== null;
+  }
+
   get kind() {
     return this.need().kind;
   }

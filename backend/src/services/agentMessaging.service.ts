@@ -27,13 +27,17 @@ export function merchantMetaCreds(cfg: Record<string, any> | undefined): MetaClo
   return { phoneNumberId: String(cfg.meta_phone_number_id), accessToken: tok };
 }
 
-/** Envía un texto WhatsApp vía Meta WhatsApp Cloud API (credenciales del comercio o plataforma). */
+/** Envía un texto WhatsApp vía Meta WhatsApp Cloud API (prefiere credenciales del comercio; si no, plataforma con tope por comercio). */
 export async function sendMerchantWhatsAppText(
   cfg: Record<string, any> | undefined,
   toPhone: string,
   text: string
 ): Promise<MessagingResult> {
-  return sendWhatsAppText(toPhone, text, merchantMetaCreds(cfg));
+  const creds = merchantMetaCreds(cfg);
+  return sendWhatsAppText(toPhone, text, creds, {
+    merchantId: cfg?.merchant_id ? String(cfg.merchant_id) : null,
+    ownCredentials: Boolean(creds)
+  });
 }
 
 /** Envía botones interactivos nativos vía Meta WhatsApp Cloud API. */
@@ -44,7 +48,11 @@ export async function sendMerchantWhatsAppInteractive(
   buttons: WhatsAppReplyButton[],
   footer?: string
 ): Promise<MessagingResult> {
-  return sendWhatsAppInteractiveButtons(toPhone, body, buttons, footer, merchantMetaCreds(cfg));
+  const creds = merchantMetaCreds(cfg);
+  return sendWhatsAppInteractiveButtons(toPhone, body, buttons, footer, creds, {
+    merchantId: cfg?.merchant_id ? String(cfg.merchant_id) : null,
+    ownCredentials: Boolean(creds)
+  });
 }
 
 /** Envía una imagen de producto con pie de foto vía Meta WhatsApp Cloud API. */
@@ -54,7 +62,11 @@ export async function sendMerchantWhatsAppImage(
   imageUrl: string,
   caption: string
 ): Promise<MessagingResult> {
-  return sendWhatsAppImage(toPhone, imageUrl, caption, merchantMetaCreds(cfg));
+  const creds = merchantMetaCreds(cfg);
+  return sendWhatsAppImage(toPhone, imageUrl, caption, creds, {
+    merchantId: cfg?.merchant_id ? String(cfg.merchant_id) : null,
+    ownCredentials: Boolean(creds)
+  });
 }
 
 export async function ensureAgentConfig(merchantId: string) {
