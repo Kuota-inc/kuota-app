@@ -588,6 +588,8 @@ export const v2Api = {
     phone?: string;
     cross_border_accepted?: boolean;
     marketing_opt_in?: boolean;
+    biometric_kyc_accepted?: boolean;
+    biometric_notice_version?: string;
     source?: string;
   }) =>
     apiRequest<{ ok: boolean; id: string; version: string; recorded_at: string }>('/legal/consents', {

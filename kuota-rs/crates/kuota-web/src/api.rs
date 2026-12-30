@@ -4,6 +4,7 @@ use serde::{de::DeserializeOwned, Serialize};
 use serde_json::Value;
 
 const TOKEN_KEY: &str = "kuota.rust.token";
+const ADMIN_TOKEN_KEY: &str = "kuota.rust.admin_token";
 const API_BASE_KEY: &str = "kuota.rust.api_base";
 
 /// Resuelve el origen de la API (`""` en web servida por `kuota-server`, o URL HTTPS de Railway en el APK Android).
@@ -60,6 +61,26 @@ pub fn clear_saved_token() {
     }
 }
 
+pub fn save_admin_token(token: &str) {
+    if let Some(st) = web_sys::window().and_then(|w| w.session_storage().ok()).flatten() {
+        let trimmed = token.trim();
+        if trimmed.is_empty() {
+            let _ = st.remove_item(ADMIN_TOKEN_KEY);
+        } else {
+            let _ = st.set_item(ADMIN_TOKEN_KEY, trimmed);
+        }
+    }
+}
+
+pub fn load_admin_token() -> Option<String> {
+    web_sys::window()
+        .and_then(|w| w.session_storage().ok())
+        .flatten()
+        .and_then(|st| st.get_item(ADMIN_TOKEN_KEY).ok())
+        .flatten()
+        .filter(|s| !s.is_empty())
+}
+
 async fn parse_resp<T: DeserializeOwned>(resp: gloo_net::http::Response) -> Result<T, String> {
     if resp.ok() {
         resp.json::<T>()
@@ -74,10 +95,21 @@ async fn parse_resp<T: DeserializeOwned>(resp: gloo_net::http::Response) -> Resu
 }
 
 pub async fn get_json<T: DeserializeOwned>(path: &str, token: Option<&str>) -> Result<T, String> {
+    get_json_admin(path, token, None).await
+}
+
+pub async fn get_json_admin<T: DeserializeOwned>(
+    path: &str,
+    token: Option<&str>,
+    admin_token: Option<&str>,
+) -> Result<T, String> {
     let url = api_url(path);
     let mut req = Request::get(&url);
     if let Some(tok) = token {
         req = req.header("Authorization", &format!("Bearer {tok}"));
+    }
+    if let Some(admin) = admin_token.filter(|s| !s.trim().is_empty()) {
+        req = req.header("X-Admin-Token", admin.trim());
     }
     let resp = req
         .send()
@@ -91,10 +123,22 @@ pub async fn post_json<B: Serialize, T: DeserializeOwned>(
     token: Option<&str>,
     body: &B,
 ) -> Result<T, String> {
+    post_json_admin(path, token, None, body).await
+}
+
+pub async fn post_json_admin<B: Serialize, T: DeserializeOwned>(
+    path: &str,
+    token: Option<&str>,
+    admin_token: Option<&str>,
+    body: &B,
+) -> Result<T, String> {
     let url = api_url(path);
     let mut req = Request::post(&url);
     if let Some(tok) = token {
         req = req.header("Authorization", &format!("Bearer {tok}"));
+    }
+    if let Some(admin) = admin_token.filter(|s| !s.trim().is_empty()) {
+        req = req.header("X-Admin-Token", admin.trim());
     }
     let resp = req
         .json(body)

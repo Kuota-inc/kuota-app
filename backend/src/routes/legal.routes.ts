@@ -35,8 +35,8 @@ export const RNPDP_DATA_BANKS_MANIFEST = [
     code: 'BD-KUOTA-03',
     name: 'Verificación Biométrica e Identidad (KYC)',
     holder_categories: ['Titulares de cuentas comerciales en proceso de verificación o recuperación de PIN'],
-    data_types: ['Imagen anverso/reverso de DNI o CE', 'Fotografía selfie y prueba de vida facial', 'Resultado de cotejo RENIEC/SUNAT'],
-    purpose: 'Verificación fehaciente de identidad, prevención de suplantación y seguridad de operaciones financieras',
+    data_types: ['Validación documental de DNI/CE y prueba de vida facial delegadas en Didit Identity', 'Estado y resumen no biométrico de cotejo RENIEC/SUNAT (Kuota no almacena fotos de DNI, selfies ni plantillas biométricas)'],
+    purpose: 'Verificación fehaciente de identidad con consentimiento biométrico separado (Art. 13.6 Ley 29733), prevención de suplantación y seguridad de operaciones financieras',
     retention: 'Vigencia de la relación contractual + 5 años bloqueados para auditoría de seguridad'
   },
   {
@@ -59,10 +59,17 @@ export const RNPDP_DATA_BANKS_MANIFEST = [
 
 export const CROSS_BORDER_PROCESSORS_MANIFEST = [
   {
+    recipient: 'Railway Corp.',
+    country: 'Estados Unidos',
+    role: 'Encargado de cómputo backend principal (API Rust)',
+    purpose: 'Ejecución del servidor API principal kuota-server, webhooks firmados y distribución cifrada TLS 1.3',
+    safeguards: 'Acuerdo de procesamiento de datos (DPA), SOC 2 Type II, TLS 1.3 y cero almacenamiento de imágenes KYC'
+  },
+  {
     recipient: 'Vercel Inc.',
     country: 'Estados Unidos (US-East)',
-    role: 'Encargado de infraestructura web y API serverless',
-    purpose: 'Ejecución de servicios backend, Kuota Studio, páginas de pago y distribución cifrada TLS 1.3',
+    role: 'Encargado de infraestructura web y portales',
+    purpose: 'Ejecución de portales web (kuota.pro, Kuota Studio) y distribución cifrada TLS 1.3',
     safeguards: 'Acuerdo de procesamiento de datos (DPA), SOC 2 Type II, ISO 27001 y cifrado en tránsito'
   },
   {
@@ -122,6 +129,8 @@ async function ensureLegalConsentsTable() {
       terms_version TEXT NOT NULL,
       cross_border_accepted BOOLEAN NOT NULL DEFAULT TRUE,
       marketing_opt_in BOOLEAN NOT NULL DEFAULT FALSE,
+      biometric_kyc_accepted BOOLEAN NOT NULL DEFAULT FALSE,
+      biometric_notice_version TEXT,
       source TEXT NOT NULL DEFAULT 'APP',
       ip_hash TEXT,
       created_at TEXT NOT NULL
@@ -138,6 +147,8 @@ export async function recordLegalConsent(params: {
   termsVersion?: string;
   crossBorderAccepted?: boolean;
   marketingOptIn?: boolean;
+  biometricKycAccepted?: boolean;
+  biometricNoticeVersion?: string | null;
   source?: string;
   ip?: string | null;
 }) {
@@ -148,8 +159,9 @@ export async function recordLegalConsent(params: {
   await db.run(
     `INSERT INTO public.legal_consents (
        id, actor_type, actor_id, phone, privacy_version, terms_version,
-       cross_border_accepted, marketing_opt_in, source, ip_hash, created_at
-     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+       cross_border_accepted, marketing_opt_in, biometric_kyc_accepted,
+       biometric_notice_version, source, ip_hash, created_at
+     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     id,
     params.actorType,
     params.actorId ?? null,
@@ -158,6 +170,8 @@ export async function recordLegalConsent(params: {
     params.termsVersion || KUOTA_LEGAL_VERSION,
     params.crossBorderAccepted !== false,
     Boolean(params.marketingOptIn),
+    Boolean(params.biometricKycAccepted),
+    params.biometricNoticeVersion ?? (params.biometricKycAccepted ? KUOTA_LEGAL_VERSION : null),
     (params.source || 'APP').slice(0, 40),
     params.ip ? sha256Hex(params.ip).slice(0, 32) : null,
     ts
@@ -412,6 +426,8 @@ legalRouter.post('/api/v1/legal/consents', rateLimit({ name: 'legal-consents', w
     termsVersion: typeof b.terms_version === 'string' ? b.terms_version.slice(0, 20) : KUOTA_LEGAL_VERSION,
     crossBorderAccepted: b.cross_border_accepted !== false,
     marketingOptIn: Boolean(b.marketing_opt_in),
+    biometricKycAccepted: Boolean(b.biometric_kyc_accepted),
+    biometricNoticeVersion: typeof b.biometric_notice_version === 'string' ? b.biometric_notice_version.slice(0, 20) : null,
     source: typeof b.source === 'string' ? b.source : 'APP',
     ip: clientIp(req)
   });
@@ -420,6 +436,7 @@ legalRouter.post('/api/v1/legal/consents', rateLimit({ name: 'legal-consents', w
     version: saved.version,
     cross_border_accepted: b.cross_border_accepted !== false,
     marketing_opt_in: Boolean(b.marketing_opt_in),
+    biometric_kyc_accepted: Boolean(b.biometric_kyc_accepted),
     recorded_at: saved.recorded_at
   });
 });

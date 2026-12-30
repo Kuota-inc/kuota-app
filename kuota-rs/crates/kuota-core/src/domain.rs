@@ -219,11 +219,17 @@ pub struct KycCapabilities {
     pub ocr_live: bool,
     pub ocr_provider: String,
     pub didit_live: bool,
+    #[serde(default = "default_face_match_mode")]
+    pub local_face_match_mode: String,
     pub whatsapp_live: bool,
     pub pay360_live: bool,
     pub postgres_live: bool,
     pub migrations_applied: usize,
     pub sandbox: bool,
+}
+
+fn default_face_match_mode() -> String {
+    "OFF".into()
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -249,13 +255,62 @@ pub struct RucLookupResult {
     pub verified: bool,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+pub enum FaceMatchBand {
+    PassMatch,
+    GrayZone,
+    FailMismatch,
+    RetryCapture,
+    WorkerError,
+}
+
+impl FaceMatchBand {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::PassMatch => "PASS_MATCH",
+            Self::GrayZone => "GRAY_ZONE",
+            Self::FailMismatch => "FAIL_MISMATCH",
+            Self::RetryCapture => "RETRY_CAPTURE",
+            Self::WorkerError => "WORKER_ERROR",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct FaceMatchEvaluation {
+    pub id: String,
+    pub kyc_request_id: String,
+    pub merchant_id: String,
+    pub mode: String,
+    pub model_id: String,
+    pub detector_id: String,
+    pub threshold_low: f32,
+    pub threshold_high: f32,
+    pub cosine_score: Option<f32>,
+    pub decision_band: FaceMatchBand,
+    pub dni_det_score: Option<f32>,
+    pub selfie_det_score: Option<f32>,
+    pub quality_code: String,
+    pub quality_issues: Vec<String>,
+    pub guidance: Option<String>,
+    pub dni_front_hmac_sha256: String,
+    pub selfie_hmac_sha256: String,
+    pub latency_ms: u32,
+    pub created_at: String,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct KycStatusRecord {
     pub merchant_id: String,
+    #[serde(default)]
+    pub request_id: Option<String>,
     pub status: String,
     pub provider: String,
     pub session_id: Option<String>,
     pub verification_url: Option<String>,
+    #[serde(default)]
+    pub url: Option<String>,
     pub decision_reason: Option<String>,
     pub verified_dni: Option<String>,
     pub verified_name: Option<String>,

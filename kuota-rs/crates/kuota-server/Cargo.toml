@@ -27,3 +27,4 @@ uuid.workspace = true
 
 [dev-dependencies]
 http-body-util = "0.1"
+kuota-face-worker = { path = "../kuota-face-worker" }

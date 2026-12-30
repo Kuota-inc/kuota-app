@@ -22,11 +22,15 @@ pub mod whatsapp;
 
 use crate::state::AppState;
 use axum::{
+    extract::DefaultBodyLimit,
     routing::{delete, get, patch, post, put},
     Router,
 };
 use std::sync::Arc;
-use tower_http::services::{ServeDir, ServeFile};
+use tower_http::{
+    limit::RequestBodyLimitLayer,
+    services::{ServeDir, ServeFile},
+};
 
 pub fn router(state: Arc<AppState>) -> Router {
     let api_v1 = Router::new()
@@ -76,11 +80,9 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route("/onboarding/sessions", post(compat_auth::create_onboarding_session))
         .route("/onboarding/otp/send", post(compat_auth::send_otp))
         .route("/onboarding/otp/verify", post(compat_auth::verify_otp))
-        .route("/onboarding/dni/scan", post(compat_auth::scan_dni_document))
         .route("/onboarding/sessions/{session_id}/merchant-identity", post(compat_auth::save_merchant_identity))
         .route("/onboarding/merchant-kyc/{request_id}", get(compat_auth::get_onboarding_kyc))
         .route("/onboarding/merchant-kyc/{request_id}/verification", post(compat_auth::start_onboarding_verification))
-        .route("/onboarding/merchant-kyc/{request_id}/documents", post(compat_auth::submit_onboarding_kyc_docs))
         .route("/onboarding/sessions/{session_id}/merchant-activity", put(compat_auth::save_merchant_activity))
         .route("/onboarding/sessions/{session_id}/merchant-location", put(compat_auth::save_merchant_location))
         .route("/onboarding/sessions/{session_id}/products", put(compat_auth::save_onboarding_products))
@@ -160,7 +162,6 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route("/merchants/me/devices/push-status", get(compat_merchant_v2::get_push_status))
         .route("/merchants/me/kyc", get(kyc::get_my_kyc))
         .route("/merchants/me/kyc/start", post(kyc::start_my_kyc))
-        .route("/merchants/me/kyc/documents", post(compat_merchant_v2::submit_self_kyc_docs))
         .route("/merchants/me/account/delete", post(compat_merchant_v2::request_account_deletion))
         .route("/merchants/me/sync/stream", get(sales::sync_stream))
         .route("/merchants/me/sync/state", get(sales::sync_state))
@@ -310,6 +311,7 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route("/office/merchants", get(office::list_merchants))
         .route("/office/merchants/{merchant_id}/plan", post(office::update_merchant_plan))
         .route("/office/merchants/{merchant_id}/kyc-approve", post(office::approve_merchant_kyc))
+        .route("/office/kyc/face-metrics", get(office::get_kyc_face_metrics))
         .route("/office/complaints/{sheet_number}/resolve", post(office::resolve_complaint))
         .route("/office/leads", post(office::create_lead))
         .route("/office/leads/{lead_id}/stage", post(office::update_lead_stage))
@@ -331,7 +333,20 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route("/archify/audits", get(archify::list_audits))
         .route("/archify/audits/run", post(archify::run_audit))
         .route("/archify/audits/{audit_id}/export", get(archify::export_audit_markdown))
-        .route("/archify/scan-url", post(archify::scan_live_url));
+        .route("/archify/scan-url", post(archify::scan_live_url))
+        .layer(RequestBodyLimitLayer::new(4 * 1024 * 1024))
+        .layer(DefaultBodyLimit::max(4 * 1024 * 1024));
+
+    // Subrouter con límite dedicado de 8 MB únicamente para paquetes KYC con imágenes base64
+    // (DNI frente + reverso + selfie comprimidos a 1280px); el resto de API mantiene 4 MB estrictos.
+    let kyc_upload_v1 = Router::new()
+        .route("/onboarding/dni/scan", post(compat_auth::scan_dni_document))
+        .route("/onboarding/merchant-kyc/{request_id}/documents", post(compat_auth::submit_onboarding_kyc_docs))
+        .route("/merchants/me/kyc/documents", post(compat_merchant_v2::submit_self_kyc_docs))
+        .layer(RequestBodyLimitLayer::new(8 * 1024 * 1024))
+        .layer(DefaultBodyLimit::max(8 * 1024 * 1024));
+
+    let api_v1 = api_v1.merge(kyc_upload_v1);
 
     let dist_dir = state.config.web_dist_dir.clone();
     let index_file = dist_dir.join("index.html");
@@ -343,6 +358,8 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route("/.well-known/ucp", get(mcp::ucp_manifest))
         .route("/.well-known/assetlinks.json", get(health::android_assetlinks))
         .route("/kyc/callback", get(health::kyc_callback_ssr))
+        .route("/legal/privacidad", get(landing::ssr_privacidad))
+        .route("/legal/terminos", get(landing::ssr_terminos))
         .route("/landing", get(landing::ssr_landing_home))
         .route("/landing/payments", get(landing::ssr_landing_payments))
         .route("/landing/rocki", get(landing::ssr_landing_rocki))

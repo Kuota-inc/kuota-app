@@ -50,6 +50,25 @@ services:
       KUOTA_PIN_PEPPER: "change-me-in-production-32-chars-min"
       KUOTA_AUDIT_SECRET: "change-me-in-production-32-chars-min"
       KUOTA_ADMIN_TOKEN: "change-me-in-production-32-chars-min"
+      KUOTA_LOCAL_FACE_MATCH_MODE: "OFF"
+      KUOTA_FACE_WORKER_URL: "http://kuota-face-worker:8090"
+      KUOTA_FACE_WORKER_SECRET: "change-me-face-worker-hmac-32-chars"
+
+  kuota-face-worker:
+    profiles: ["face-worker"]
+    build:
+      context: .
+      dockerfile: crates/kuota-face-worker/Dockerfile
+    restart: unless-stopped
+    environment:
+      HOST: "0.0.0.0"
+      PORT: "8090"
+      KUOTA_SANDBOX: "1"
+      KUOTA_FACE_WORKER_SECRET: "change-me-face-worker-hmac-32-chars"
+      KUOTA_FACE_EMBEDDER_KIND: "AURAFACE_V1"
+      KUOTA_FACE_MAX_CONCURRENCY: "2"
+      KUOTA_FACE_THRESHOLD_LOW: "0.30"
+      KUOTA_FACE_THRESHOLD_HIGH: "0.45"
 
 volumes:
   kuota_pg_data:

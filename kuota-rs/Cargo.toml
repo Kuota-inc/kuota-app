@@ -6,6 +6,7 @@ members = [
     "crates/kuota-server",
     "crates/kuota-web",
     "crates/kuota-android-jni",
+    "crates/kuota-face-worker",
 ]
 
 [workspace.package]

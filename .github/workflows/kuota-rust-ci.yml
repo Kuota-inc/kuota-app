@@ -39,8 +39,8 @@ jobs:
         with:
           workspaces: kuota-rs
 
-      - name: Run full Rust test suite (native + Node↔Rust interop + JNI + E2E)
-        run: cargo test -p kuota-core -p kuota-crypto -p kuota-android-jni -p kuota-server
+      - name: Run full Rust test suite (native + Node↔Rust interop + JNI + Face Worker + E2E)
+        run: cargo test -p kuota-core -p kuota-crypto -p kuota-android-jni -p kuota-face-worker -p kuota-server
 
       - name: Verify Leptos 0.8 WASM compilation
         run: cargo check -p kuota-web --target wasm32-unknown-unknown --release

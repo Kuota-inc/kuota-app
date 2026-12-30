@@ -15,6 +15,7 @@ import {
   X
 } from 'lucide-react';
 import { api, type DniScanResponse, type KycCapabilities } from '../api/client';
+import { v2Api } from '../api/v2';
 import { KycDocumentScanner, type KycScannerCapture } from './KycDocumentScanner';
 import type { KycCaptureMode } from '../lib/kycImageQuality';
 import { hapticLight, hapticSuccess } from '../lib/haptics';
@@ -43,6 +44,8 @@ export const ProfileKycModal: React.FC<ProfileKycModalProps> = ({
   const [submitting, setSubmitting] = useState(false);
   const [diditBusy, setDiditBusy] = useState(false);
   const [diditUrl, setDiditUrl] = useState<string | null>(null);
+  const [biometricConsent, setBiometricConsent] = useState(false);
+  const [faceBandNote, setFaceBandNote] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -51,6 +54,7 @@ export const ProfileKycModal: React.FC<ProfileKycModalProps> = ({
 
   const kycStatus = String(profile?.kyc_status || 'PENDING').toUpperCase();
   const isVerified = kycStatus === 'VERIFIED' || kycStatus === 'APPROVED';
+  const isInReview = kycStatus === 'IN_REVIEW' || kycStatus === 'IN_PROGRESS';
 
   const handleCapture = async (capture: KycScannerCapture) => {
     setError(null);
@@ -83,26 +87,48 @@ export const ProfileKycModal: React.FC<ProfileKycModalProps> = ({
   };
 
   const handleSubmitPacket = async () => {
+    if (!biometricConsent) {
+      setError('Marca tu consentimiento biométrico expreso (Ley N.° 29733 art. 13.6) antes de enviar tus fotos.');
+      return;
+    }
     if (!dniFront || !selfie) {
       setError('Escanea al menos el frente de tu DNI y tu selfie para validar tu identidad.');
       return;
     }
     setSubmitting(true);
     setError(null);
+    setFaceBandNote(null);
     try {
       const res = await api.submitMerchantSelfKycDocs({
         dni_front: dniFront,
         ...(dniBack ? { dni_back: dniBack } : {}),
         selfie,
+        biometric_consent_accepted: true,
+        biometric_notice_version: '2026.3',
         ...(scanResult?.dni_number ? { dni_number: scanResult.dni_number } : {}),
         ...(scanResult?.reniec.official_full_name || scanResult?.full_name
           ? { full_name: scanResult.reniec.official_full_name || scanResult.full_name || undefined }
           : {})
       });
+      if (res.face_match_band === 'GRAY_ZONE') {
+        setFaceBandNote(
+          'Cotejo preliminar en zona intermedia: completa la prueba de vida 3D con Didit abajo para validar tu identidad al instante.'
+        );
+      } else if (res.face_match_band === 'PASS_MATCH') {
+        setFaceBandNote(
+          'Cotejo preliminar superado: continúa con Didit 3D o espera revisión para activar Nivel Ampliado.'
+        );
+      }
       hapticSuccess();
-      onToast(res.message || 'Identidad verificada y registrada con seguridad.', 'success');
+      onToast(
+        res.message || 'DNI y selfie recibidos sin almacenar imágenes. Completa Didit 3D o espera revisión.',
+        res.status === 'APPROVED' ? 'success' : 'info'
+      );
       await onUpdated();
     } catch (e: any) {
+      if (e?.code === 'FACE_RETRY_CAPTURE' || e?.code === 'FACE_MISMATCH_RETRY') {
+        setSelfie(null);
+      }
       setError(e?.message || 'No pudimos enviar tus documentos KYC.');
     } finally {
       setSubmitting(false);
@@ -110,14 +136,30 @@ export const ProfileKycModal: React.FC<ProfileKycModalProps> = ({
   };
 
   const handleStartDidit = async () => {
+    if (!biometricConsent) {
+      setError('Marca tu consentimiento biométrico expreso (Ley N.° 29733 art. 13.6) antes de iniciar Didit 3D.');
+      return;
+    }
     setDiditBusy(true);
     setError(null);
     try {
+      await v2Api
+        .recordLegalConsent({
+          actor_type: 'MERCHANT',
+          actor_id: profile?.id ? String(profile.id) : undefined,
+          phone: profile?.phone ? String(profile.phone) : undefined,
+          cross_border_accepted: true,
+          biometric_kyc_accepted: true,
+          biometric_notice_version: '2026.3',
+          source: 'PROFILE_KYC_DIDIT'
+        })
+        .catch(() => {});
       const res = await api.startMerchantSelfKyc();
-      if (res.url) {
-        setDiditUrl(res.url);
-        window.open(res.url, '_blank', 'noopener,noreferrer');
-        onToast('Abrimos la verificación biométrica oficial de Didit.', 'info');
+      const targetUrl = res.url || res.verification_url || null;
+      if (targetUrl) {
+        setDiditUrl(targetUrl);
+        window.open(targetUrl, '_blank', 'noopener,noreferrer');
+        onToast('Abrimos la verificación biométrica oficial de Didit 3D.', 'info');
       } else {
         onToast('Didit aún está en modo prueba. Usa el escáner DNI + Selfie aquí mismo.', 'info');
       }
@@ -158,11 +200,15 @@ export const ProfileKycModal: React.FC<ProfileKycModalProps> = ({
           <span className="text-[11px] font-bold text-[#0b2545]">Estado KYC</span>
           <span
             className={`px-2.5 py-0.5 rounded-full text-[10px] font-black inline-flex items-center gap-1 ${
-              isVerified ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-900'
+              isVerified
+                ? 'bg-emerald-100 text-emerald-800'
+                : isInReview
+                  ? 'bg-blue-100 text-[#1a3bb0]'
+                  : 'bg-amber-100 text-amber-900'
             }`}
           >
             {isVerified ? <BadgeCheck size={12} /> : <Sparkles size={11} />}
-            {isVerified ? 'Verificado' : 'Pendiente de ampliar'}
+            {isVerified ? 'Verificado' : isInReview ? 'En revisión / Didit' : 'Pendiente de ampliar'}
           </span>
         </div>
         <div className="flex flex-wrap gap-1.5 text-[10px] font-bold">
@@ -255,6 +301,13 @@ export const ProfileKycModal: React.FC<ProfileKycModalProps> = ({
         </div>
       )}
 
+      {faceBandNote && (
+        <div className="p-2.5 rounded-xl bg-[#eff3ff] border border-[#c5cfe8] text-[11px] font-bold text-[#0b2545] flex items-center gap-2">
+          <Sparkles size={14} className="text-[#1a3bb0] shrink-0" />
+          <span>{faceBandNote}</span>
+        </div>
+      )}
+
       {error && (
         <div role="alert" className="p-2.5 rounded-xl bg-red-50 border border-red-200 text-[11px] font-bold text-red-700 flex items-center gap-2">
           <AlertTriangle size={14} className="shrink-0" />
@@ -263,22 +316,39 @@ export const ProfileKycModal: React.FC<ProfileKycModalProps> = ({
       )}
 
       <div className="space-y-2 pt-1">
+        <label className="flex items-start gap-2.5 p-2.5 rounded-2xl bg-[#f7f9ff] border border-[#d3dcf2] cursor-pointer">
+          <input
+            type="checkbox"
+            checked={biometricConsent}
+            onChange={(e) => {
+              setBiometricConsent(e.target.checked);
+              if (e.target.checked) setError(null);
+            }}
+            className="mt-0.5 w-4 h-4 rounded accent-[#1a3bb0] shrink-0 cursor-pointer"
+          />
+          <span className="text-[10.5px] text-[#0b2545] leading-snug">
+            <b>Consentimiento biométrico expreso (Ley N.° 29733 art. 13.6):</b> autorizo el cotejo de mi DNI y
+            selfie (vía <b>Didit Identity</b>) exclusivamente para verificar mi identidad. Kuota <b>no almacena fotos
+            de DNI, selfies ni plantillas biométricas</b>.
+          </span>
+        </label>
+
         <button
           type="button"
-          disabled={submitting || !dniFront || !selfie}
+          disabled={submitting || !dniFront || !selfie || !biometricConsent}
           onClick={() => void handleSubmitPacket()}
           className="w-full h-11 rounded-full lg-btn-primary text-white text-xs font-black flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-55"
         >
           <ShieldCheck size={15} />
-          <span>{submitting ? 'Verificando identidad…' : 'Enviar DNI y selfie para verificar'}</span>
+          <span>{submitting ? 'Enviando a verificación…' : 'Enviar DNI y selfie para verificar'}</span>
         </button>
 
         {caps?.didit_live && (
           <button
             type="button"
-            disabled={diditBusy}
+            disabled={diditBusy || !biometricConsent}
             onClick={() => void handleStartDidit()}
-            className="w-full h-10 rounded-full bg-white border border-[#1a3bb0]/30 text-[#1a3bb0] text-xs font-extrabold flex items-center justify-center gap-1.5 cursor-pointer"
+            className="w-full h-10 rounded-full bg-white border border-[#1a3bb0]/30 text-[#1a3bb0] text-xs font-extrabold flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-55"
           >
             <ExternalLink size={14} />
             <span>{diditBusy ? 'Abriendo Didit…' : diditUrl ? 'Reabrir verificación biométrica Didit 3D' : 'Verificar prueba de vida 3D con Didit'}</span>
@@ -286,7 +356,7 @@ export const ProfileKycModal: React.FC<ProfileKycModalProps> = ({
         )}
 
         <p className="text-[10px] text-center text-[#4a5f7e] leading-snug">
-          Tus fotos se transmiten cifradas (TLS 1.3) y solo se usan para validar tu identidad (Ley 29733).
+          Transmisión cifrada TLS 1.3 · Nivel Ampliado se activa solo tras validación Didit 3D o revisión oficial.
         </p>
       </div>
 

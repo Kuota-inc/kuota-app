@@ -3,6 +3,11 @@
 //! Liquidaciones, Cuenta, Formalización, Cierre Diario, Fiado, Gastos, CRM,
 //! Contabilidad Mensual, Metas, Equipo, Notificaciones y Seguridad de Pagos.
 
+use crate::db;
+use crate::routes::kyc::{
+    evaluate_face_match_if_enabled, recent_face_mismatches_24h, save_kyc_record,
+    validate_and_hash_base64_image,
+};
 use crate::security::{api_error, require_session};
 use crate::state::AppState;
 use axum::{
@@ -13,11 +18,13 @@ use axum::{
 };
 use chrono::{Duration, Utc};
 use kuota_core::{
-    domain::{ProductRecord, SaleRecord, SaleSource, SaleStatus, UserRole},
+    domain::{
+        FaceMatchBand, KycStatusRecord, ProductRecord, SaleRecord, SaleSource, SaleStatus, UserRole,
+    },
     format_soles,
-    identity::{check_cci, validate_ruc},
+    identity::{check_cci, validate_dni, validate_ruc},
 };
-use kuota_crypto::random_id;
+use kuota_crypto::{random_id, sha256_hex};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::collections::HashMap;
@@ -442,7 +449,7 @@ pub async fn get_account_profile(
         "store_slug": m.summary.store_slug,
         "billing_series": m.summary.billing_series,
         "billing_enabled": m.summary.billing_enabled,
-        "kyc_status": kyc.map(|k| k.status.as_str()).unwrap_or("APPROVED"),
+        "kyc_status": kyc.map(|k| k.status.as_str()).unwrap_or("NOT_STARTED"),
         "settlement_account": ex.get("settlement_account").cloned().unwrap_or(json!({
             "bank": "BCP",
             "account_type": "AHORROS",
@@ -1683,10 +1690,52 @@ pub async fn get_arco_export(
     };
     let st = state.store.read().await;
     let merchant = st.merchants.get(&mid).map(|m| m.summary.clone());
+    let kyc = st.kyc_by_merchant.get(&mid).map(|k| {
+        json!({
+            "status": k.status,
+            "provider": k.provider,
+            "decision_reason": k.decision_reason,
+            "updated_at": k.updated_at,
+            "biometric_images_stored": false,
+            "biometric_templates_stored": false
+        })
+    });
+    let consents: Vec<Value> = st
+        .legal_consents
+        .iter()
+        .filter(|c| c["actor_id"].as_str() == Some(mid.as_str()))
+        .cloned()
+        .collect();
+    let deletion_requests: Vec<Value> = st
+        .account_deletion_requests
+        .iter()
+        .filter(|d| d["actor_id"].as_str() == Some(mid.as_str()))
+        .cloned()
+        .collect();
+    let face_evals: Vec<Value> = st
+        .face_evaluations
+        .iter()
+        .filter(|e| e.merchant_id == mid)
+        .map(|e| {
+            json!({
+                "id": e.id,
+                "mode": e.mode,
+                "model_id": e.model_id,
+                "decision_band": e.decision_band,
+                "quality_code": e.quality_code,
+                "created_at": e.created_at,
+                "biometric_templates_stored": false
+            })
+        })
+        .collect();
     Json(json!({
         "law": "Ley N.° 29733 — Protección de Datos Personales Perú",
         "exported_at": Utc::now().to_rfc3339(),
-        "merchant": merchant
+        "merchant": merchant,
+        "kyc": kyc,
+        "face_evaluations": face_evals,
+        "legal_consents": consents,
+        "deletion_requests": deletion_requests
     }))
     .into_response()
 }
@@ -1956,20 +2005,506 @@ pub async fn get_push_status() -> Json<Value> {
     Json(json!({ "fcm_configured": true, "active_devices": 1, "devices": [] }))
 }
 
-pub async fn submit_self_kyc_docs() -> Json<Value> {
-    Json(json!({
-        "status": "APPROVED",
-        "request_id": random_id("kyc", 6),
-        "kyc_status": "APPROVED",
-        "reniec_verified": true,
-        "message": "Documentos recibidos y validados."
-    }))
+#[derive(Debug, Deserialize)]
+pub struct SubmitSelfKycDocsPayload {
+    pub dni_front: Option<String>,
+    pub dni_back: Option<String>,
+    pub selfie: Option<String>,
+    pub dni_number: Option<String>,
+    pub full_name: Option<String>,
+    pub biometric_consent_accepted: Option<bool>,
+    pub biometric_notice_version: Option<String>,
 }
 
-pub async fn request_account_deletion() -> Json<Value> {
-    Json(json!({
-        "request_id": random_id("del", 6),
-        "status": "RECEIVED",
-        "retention_note": "Tu solicitud ARCO fue registrada conforme a la Ley N.° 29733."
-    }))
+/// Recepción endurecida de DNI + selfie del comercio (CORE-12 + Ley N.° 29733):
+/// - Valida sesión del comercio, formato/tamaño de imágenes y calcula únicamente hashes SHA-256 (descarta bytes de RAM).
+/// - Nunca auto-aprueba (`APPROVED` solo lo otorga webhook firmado de Didit v3 o revisión administrativa en Kuota Office).
+/// - Aplica anti-suplantación (`DNI_MISMATCH`), guarda anti-downgrade (`P0-09`) y registro de consentimiento biométrico.
+pub async fn submit_self_kyc_docs(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Json(body): Json<SubmitSelfKycDocsPayload>,
+) -> Response {
+    let mid = match require_session(&state, &headers, UserRole::Merchant).await {
+        Ok(id) => id,
+        Err(r) => return r,
+    };
+
+    if body.biometric_consent_accepted == Some(false) {
+        return api_error(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "BIOMETRIC_CONSENT_REQUIRED",
+            "Debes otorgar tu consentimiento expreso para el tratamiento biométrico KYC (Ley N.° 29733 art. 13.6).",
+        );
+    }
+
+    let front_hash = match body
+        .dni_front
+        .as_deref()
+        .map(validate_and_hash_base64_image)
+    {
+        Some(Ok(h)) => h,
+        _ => {
+            return api_error(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "KYC_DOCS_REQUIRED",
+                "Adjunta una foto válida (JPEG/PNG/WebP, máx. 2.6 MB) del frente de tu DNI.",
+            );
+        }
+    };
+    let selfie_hash = match body.selfie.as_deref().map(validate_and_hash_base64_image) {
+        Some(Ok(h)) => h,
+        _ => {
+            return api_error(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "KYC_DOCS_REQUIRED",
+                "Adjunta una selfie válida (JPEG/PNG/WebP, máx. 2.6 MB) para continuar.",
+            );
+        }
+    };
+    let back_hash = match body.dni_back.as_deref().filter(|s| !s.trim().is_empty()) {
+        Some(raw) => match validate_and_hash_base64_image(raw) {
+            Ok(h) => Some(h),
+            Err(_) => {
+                return api_error(
+                    StatusCode::UNPROCESSABLE_ENTITY,
+                    "KYC_BACK_INVALID",
+                    "La foto del reverso del DNI no es un archivo JPEG/PNG/WebP válido.",
+                );
+            }
+        },
+        None => None,
+    };
+
+    let (registered_dni, merchant_phone, already_approved, existing_req_id, existing_session_id, existing_vurl) = {
+        let st = state.store.read().await;
+        let Some(m) = st.merchants.get(&mid) else {
+            return api_error(StatusCode::NOT_FOUND, "MERCHANT_NOT_FOUND", "Comercio no encontrado.");
+        };
+        let cur = st.kyc_by_merchant.get(&mid);
+        (
+            m.summary.dni.clone(),
+            m.summary.phone.clone(),
+            cur.is_some_and(|k| k.status == "APPROVED"),
+            cur.and_then(|k| k.request_id.clone()),
+            cur.and_then(|k| k.session_id.clone()),
+            cur.and_then(|k| k.verification_url.clone()),
+        )
+    };
+
+    let supplied_dni: String = body
+        .dni_number
+        .as_deref()
+        .unwrap_or("")
+        .chars()
+        .filter(|c| c.is_ascii_digit())
+        .collect();
+    let reg_dni_digits: String = registered_dni
+        .chars()
+        .filter(|c| c.is_ascii_digit())
+        .collect();
+
+    // Anti-suplantación: si el comercio ya tiene un DNI válido distinto al escaneado, rechazar con 409.
+    if validate_dni(&reg_dni_digits)
+        && validate_dni(&supplied_dni)
+        && supplied_dni != reg_dni_digits
+    {
+        let now_iso = Utc::now().to_rfc3339();
+        state.store.write().await.audit_chain.append(
+            &state.config.audit_secret,
+            "MERCHANT",
+            &mid,
+            "MERCHANT_KYC_DOCS_DENIED_DNI_MISMATCH",
+            &mid,
+            now_iso,
+        );
+        return api_error(
+            StatusCode::CONFLICT,
+            "DNI_MISMATCH",
+            "El DNI escaneado no coincide con el DNI registrado en tu cuenta.",
+        );
+    }
+
+    let now_iso = Utc::now().to_rfc3339();
+    if body.biometric_consent_accepted == Some(true) {
+        let consent_id = random_id("cns", 8);
+        let notice_ver = body
+            .biometric_notice_version
+            .clone()
+            .unwrap_or_else(|| kuota_core::KUOTA_LEGAL_VERSION.to_string());
+        let ip_hash = headers
+            .get("x-forwarded-for")
+            .and_then(|v| v.to_str().ok())
+            .and_then(|s| s.split(',').next())
+            .map(|ip| sha256_hex(ip.trim().as_bytes())[..32].to_string());
+        let consent_doc = json!({
+            "id": consent_id,
+            "actor_type": "MERCHANT",
+            "actor_id": mid,
+            "phone": merchant_phone,
+            "privacy_version": kuota_core::KUOTA_LEGAL_VERSION,
+            "terms_version": kuota_core::KUOTA_LEGAL_VERSION,
+            "cross_border_accepted": true,
+            "marketing_opt_in": false,
+            "biometric_kyc_accepted": true,
+            "biometric_notice_version": notice_ver,
+            "source": "SELF_KYC_MODAL",
+            "recorded_at": now_iso
+        });
+        state
+            .store
+            .write()
+            .await
+            .legal_consents
+            .push(consent_doc.clone());
+        state
+            .persist_doc("legal_consents", &consent_id, &consent_doc)
+            .await;
+        if let Some(ref pool) = state.pg_pool {
+            db::persist_legal_consent(
+                pool,
+                &consent_id,
+                "MERCHANT",
+                Some(&mid),
+                Some(&merchant_phone),
+                kuota_core::KUOTA_LEGAL_VERSION,
+                kuota_core::KUOTA_LEGAL_VERSION,
+                true,
+                false,
+                true,
+                Some(&notice_ver),
+                "SELF_KYC_MODAL",
+                ip_hash.as_deref(),
+                &now_iso,
+            )
+            .await;
+        }
+    }
+
+    let request_id = existing_req_id.unwrap_or_else(|| random_id("kyc", 8));
+    let target_dni = if validate_dni(&supplied_dni) {
+        Some(supplied_dni)
+    } else if validate_dni(&reg_dni_digits) {
+        Some(reg_dni_digits)
+    } else {
+        None
+    };
+
+    // Evaluación opcional vía `kuota-face-worker` (Opción B detrás de KUOTA_LOCAL_FACE_MATCH_MODE):
+    // - OFF: no se invoca.
+    // - SHADOW: se registra puntaje/banda en BD sin afectar la respuesta al comercio.
+    // - PREFILTER: rechaza calidad/sin rostro (RETRY_CAPTURE) y bloquea al 3er mismatch en 24h (REJECTED),
+    //   pero NUNCA auto-aprueba (`APPROVED` sigue exigiendo Didit 3D o revisión Ops).
+    let face_eval = evaluate_face_match_if_enabled(
+        &state,
+        &request_id,
+        &mid,
+        body.dni_front.as_deref().unwrap_or(""),
+        body.selfie.as_deref().unwrap_or(""),
+        &front_hash,
+        &selfie_hash,
+    )
+    .await;
+
+    let is_prefilter = state.config.local_face_match_mode == "PREFILTER";
+    if is_prefilter && !already_approved
+        && let Some(ref ev) = face_eval
+    {
+        match ev.decision_band {
+            FaceMatchBand::RetryCapture => {
+                let guidance = ev
+                    .guidance
+                    .clone()
+                    .unwrap_or_else(|| "Repite la foto del DNI o selfie con mejor iluminación y enfoque.".into());
+                return (
+                    StatusCode::UNPROCESSABLE_ENTITY,
+                    Json(json!({
+                        "error": {
+                            "code": "FACE_RETRY_CAPTURE",
+                            "message": guidance
+                        },
+                        "request_id": request_id,
+                        "face_match_band": "RETRY_CAPTURE",
+                        "quality_code": ev.quality_code,
+                        "quality_issues": ev.quality_issues,
+                        "retry_guidance": guidance
+                    })),
+                )
+                    .into_response();
+            }
+            FaceMatchBand::FailMismatch => {
+                let failures_24h = recent_face_mismatches_24h(&state, &mid).await;
+                if failures_24h < 3 {
+                    let remaining = 3usize.saturating_sub(failures_24h);
+                    let guidance = ev.guidance.clone().unwrap_or_else(|| {
+                        "El rostro de la selfie no coincide con la foto del DNI. Reintenta con tu documento físico y buena luz.".into()
+                    });
+                    return (
+                        StatusCode::UNPROCESSABLE_ENTITY,
+                        Json(json!({
+                            "error": {
+                                "code": "FACE_MISMATCH_RETRY",
+                                "message": guidance
+                            },
+                            "request_id": request_id,
+                            "face_match_band": "FAIL_MISMATCH",
+                            "attempts_remaining": remaining,
+                            "retry_guidance": guidance
+                        })),
+                    )
+                        .into_response();
+                }
+
+                // 3.er fallo consecutivo en 24h -> REJECTED + cooldown 24h
+                let rej = KycStatusRecord {
+                    merchant_id: mid.clone(),
+                    request_id: Some(request_id.clone()),
+                    status: "REJECTED".into(),
+                    provider: "FACE_PREFILTER".into(),
+                    session_id: existing_session_id,
+                    url: existing_vurl.clone(),
+                    verification_url: existing_vurl,
+                    decision_reason: Some("FACE_MISMATCH_LIMIT_EXCEEDED".into()),
+                    verified_dni: target_dni,
+                    verified_name: None,
+                    updated_at: now_iso.clone(),
+                };
+                {
+                    let mut st = state.store.write().await;
+                    st.kyc_by_merchant.insert(mid.clone(), rej.clone());
+                    st.audit_chain.append(
+                        &state.config.audit_secret,
+                        "FACE_WORKER",
+                        &mid,
+                        "KYC_REJECTED_FACE_MISMATCH_LIMIT",
+                        &request_id,
+                        now_iso.clone(),
+                    );
+                }
+                let rej_summary = json!({
+                    "face_match_band": "FAIL_MISMATCH",
+                    "model_id": ev.model_id,
+                    "failures_24h": failures_24h,
+                    "biometric_images_stored": false,
+                    "biometric_templates_stored": false,
+                    "submitted_at": now_iso
+                });
+                save_kyc_record(&state, &rej, None, &rej_summary).await;
+                return (
+                    StatusCode::UNPROCESSABLE_ENTITY,
+                    Json(json!({
+                        "error": {
+                            "code": "FACE_MISMATCH_REJECTED",
+                            "message": "Superaste los 3 intentos de verificación facial en 24 horas. Podrás reintentar mañana o solicitar revisión por soporte."
+                        },
+                        "status": "REJECTED",
+                        "kyc_status": "REJECTED",
+                        "request_id": request_id,
+                        "face_match_band": "FAIL_MISMATCH",
+                        "attempts_remaining": 0
+                    })),
+                )
+                    .into_response();
+            }
+            FaceMatchBand::PassMatch | FaceMatchBand::GrayZone | FaceMatchBand::WorkerError => {}
+        }
+    }
+
+    // P0-09 + CORE-12: si ya está APPROVED se conserva; si no, queda en IN_REVIEW hasta Didit v3 o revisión Ops.
+    let next_status = if already_approved {
+        "APPROVED"
+    } else {
+        "IN_REVIEW"
+    };
+
+    let reniec_verified = {
+        let st = state.store.read().await;
+        target_dni
+            .as_ref()
+            .is_some_and(|d| st.reniec_cache.contains_key(d))
+    };
+
+    let rec = KycStatusRecord {
+        merchant_id: mid.clone(),
+        request_id: Some(request_id.clone()),
+        status: next_status.into(),
+        provider: if state.config.didit_live() {
+            "DIDIT".into()
+        } else {
+            "MANUAL_REVIEW".into()
+        },
+        session_id: existing_session_id,
+        url: existing_vurl.clone(),
+        verification_url: existing_vurl,
+        decision_reason: if already_approved {
+            Some("ALREADY_APPROVED".into())
+        } else if is_prefilter
+            && let Some(ref ev) = face_eval
+        {
+            Some(format!("PREFILTER_{}", ev.decision_band.as_str()))
+        } else {
+            Some("AWAITING_DIDIT_OR_OPS_REVIEW".into())
+        },
+        verified_dni: target_dni,
+        verified_name: body
+            .full_name
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| s.len() >= 3)
+            .map(str::to_string),
+        updated_at: now_iso.clone(),
+    };
+
+    if !already_approved {
+        let mut st = state.store.write().await;
+        st.kyc_by_merchant.insert(mid.clone(), rec.clone());
+        st.audit_chain.append(
+            &state.config.audit_secret,
+            "MERCHANT",
+            &mid,
+            "MERCHANT_KYC_DOCS_SUBMITTED_IN_REVIEW",
+            &request_id,
+            now_iso.clone(),
+        );
+    }
+
+    let summary = json!({
+        "dni_front_sha256": front_hash,
+        "dni_back_sha256": back_hash,
+        "selfie_sha256": selfie_hash,
+        "reniec_verified": reniec_verified,
+        "biometric_images_stored": false,
+        "biometric_templates_stored": false,
+        "local_face_match_mode": state.config.local_face_match_mode,
+        "face_match_band": face_eval.as_ref().map(|e| e.decision_band.as_str()),
+        "face_match_model": face_eval.as_ref().map(|e| e.model_id.as_str()),
+        "submitted_at": now_iso
+    });
+    save_kyc_record(&state, &rec, None, &summary).await;
+
+    let face_band_for_client = if is_prefilter {
+        face_eval.as_ref().map(|e| e.decision_band.as_str())
+    } else {
+        None
+    };
+
+    let message = if already_approved {
+        "Tu identidad ya está verificada (Nivel Ampliado)."
+    } else if is_prefilter
+        && let Some(ref ev) = face_eval
+        && let Some(ref g) = ev.guidance
+    {
+        g.as_str()
+    } else if state.config.didit_live() {
+        "DNI y selfie validados sin guardar imágenes. Completa la prueba de vida 3D con Didit para activar tu Nivel Ampliado al instante."
+    } else {
+        "DNI y selfie recibidos de forma cifrada (sin almacenar fotos). Tu solicitud quedó en revisión para activar el Nivel Ampliado."
+    };
+
+    (
+        StatusCode::CREATED,
+        Json(json!({
+            "status": next_status,
+            "request_id": request_id,
+            "kyc_status": next_status,
+            "reniec_verified": reniec_verified,
+            "requires_didit_liveness": !already_approved && state.config.didit_live(),
+            "face_match_band": face_band_for_client,
+            "message": message
+        })),
+    )
+        .into_response()
+}
+
+#[derive(Debug, Deserialize, Default)]
+pub struct AccountDeletionPayload {
+    pub reason: Option<String>,
+    pub source: Option<String>,
+}
+
+pub async fn request_account_deletion(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    body: Option<Json<AccountDeletionPayload>>,
+) -> Response {
+    let (actor_type, actor_id) =
+        if let Ok(mid) = require_session(&state, &headers, UserRole::Merchant).await {
+            ("MERCHANT", mid)
+        } else if let Ok(bid) = require_session(&state, &headers, UserRole::Buyer).await {
+            ("BUYER", bid)
+        } else {
+            return api_error(
+                StatusCode::UNAUTHORIZED,
+                "AUTH_REQUIRED",
+                "Debes iniciar sesión para solicitar la eliminación de tu cuenta (Ley N.° 29733).",
+            );
+        };
+
+    let payload = body.map(|Json(v)| v).unwrap_or_default();
+    let reason = payload
+        .reason
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("IN_APP_ARCO_REQUEST")
+        .chars()
+        .take(300)
+        .collect::<String>();
+    let source = payload
+        .source
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("IN_APP")
+        .chars()
+        .take(40)
+        .collect::<String>();
+
+    let request_id = random_id("del", 8);
+    let now_iso = Utc::now().to_rfc3339();
+    let retention_note = "Datos financieros y tributarios conservados bloqueados por obligación legal (hasta 5 años); acceso, sesiones y datos personales no obligatorios se revocan de inmediato (plazo máximo ARCO: 10 días hábiles, Ley N.° 29733).";
+    let record = json!({
+        "request_id": request_id,
+        "actor_type": actor_type,
+        "actor_id": actor_id,
+        "reason": reason,
+        "source": source,
+        "status": "REQUESTED",
+        "response_sla": "10 días hábiles",
+        "retention_note": retention_note,
+        "requested_at": now_iso
+    });
+
+    {
+        let mut st = state.store.write().await;
+        st.account_deletion_requests.push(record.clone());
+        st.sessions.retain(|_, s| s.subject_id != actor_id);
+        st.face_evaluations.retain(|e| e.merchant_id != actor_id);
+        st.audit_chain.append(
+            &state.config.audit_secret,
+            actor_type,
+            &actor_id,
+            "ARCO_ACCOUNT_DELETION_REQUESTED",
+            &request_id,
+            now_iso.clone(),
+        );
+    }
+    state
+        .persist_doc("account_deletion_requests", &request_id, &record)
+        .await;
+    if let Some(ref pool) = state.pg_pool {
+        db::purge_merchant_face_evaluations(pool, &actor_id).await;
+        db::persist_account_deletion_request(
+            pool,
+            &request_id,
+            actor_type,
+            &actor_id,
+            &reason,
+            &source,
+            &now_iso,
+        )
+        .await;
+    }
+
+    (StatusCode::CREATED, Json(record)).into_response()
 }

@@ -1,6 +1,10 @@
 //! Paridad 1:1 en Rust puro con `frontend/src/` (Login, Onboarding R1–R6/A4/PIN,
 //! Catálogos, Geo Perú, KYC DNI Scan Gemini+Decolecta, Biometría, Legal y FAQ).
 
+use crate::db;
+use crate::routes::kyc::{
+    enforce_didit_daily_caps, evaluate_face_match_if_enabled, validate_and_hash_base64_image,
+};
 use crate::security::{api_error, extract_role_token, require_session};
 use crate::state::{AppState, BuyerEntity, MerchantEntity, SessionRecord};
 use axum::{
@@ -11,7 +15,7 @@ use axum::{
 };
 use chrono::{Duration, Utc};
 use kuota_core::{
-    domain::{AgentConfigRecord, MerchantSummary, UserRole},
+    domain::{AgentConfigRecord, FaceMatchBand, MerchantSummary, UserRole},
     identity::{normalize_pe_phone, validate_dni, validate_ruc},
     pin_policy::pin_problem,
 };
@@ -65,27 +69,121 @@ pub async fn get_faq_v2() -> Json<Value> {
 
 pub async fn record_legal_consent(
     State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
     Json(body): Json<Value>,
-) -> impl IntoResponse {
-    let id = random_id("consent", 6);
+) -> Response {
+    if body.get("accepted").and_then(|v| v.as_bool()) == Some(false) {
+        return api_error(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "CONSENT_REQUIRED",
+            "Debes aceptar expresamente la Política de Privacidad y los Términos y Condiciones.",
+        );
+    }
+    let id = random_id("cns", 8);
     let now = Utc::now().to_rfc3339();
+    let actor_type = match body["actor_type"].as_str().unwrap_or("VISITOR") {
+        "MERCHANT" => "MERCHANT",
+        "BUYER" => "BUYER",
+        _ => "VISITOR",
+    };
+    let actor_id = body["actor_id"]
+        .as_str()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|s| s.chars().take(64).collect::<String>());
+    let phone = body["phone"]
+        .as_str()
+        .and_then(normalize_phone_any)
+        .map(|p| format!("+51{p}"));
+    let privacy_version = body["privacy_version"]
+        .as_str()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or(kuota_core::KUOTA_LEGAL_VERSION)
+        .chars()
+        .take(24)
+        .collect::<String>();
+    let terms_version = body["terms_version"]
+        .as_str()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or(kuota_core::KUOTA_LEGAL_VERSION)
+        .chars()
+        .take(24)
+        .collect::<String>();
+    let cross_border_accepted = body["cross_border_accepted"].as_bool().unwrap_or(true);
+    let marketing_opt_in = body["marketing_opt_in"].as_bool().unwrap_or(false);
+    let biometric_kyc_accepted = body["biometric_kyc_accepted"].as_bool().unwrap_or(false);
+    let biometric_notice_version = body["biometric_notice_version"]
+        .as_str()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|s| s.chars().take(24).collect::<String>())
+        .or_else(|| biometric_kyc_accepted.then(|| privacy_version.clone()));
+    let source = body["source"]
+        .as_str()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("APP")
+        .chars()
+        .take(40)
+        .collect::<String>();
+    let ip_hash = headers
+        .get("x-forwarded-for")
+        .and_then(|v| v.to_str().ok())
+        .and_then(|s| s.split(',').next())
+        .map(|ip| sha256_hex(ip.trim().as_bytes())[..32].to_string());
+
     let rec = json!({
         "id": id,
+        "actor_type": actor_type,
+        "actor_id": actor_id,
+        "phone": phone,
+        "privacy_version": privacy_version,
+        "terms_version": terms_version,
+        "cross_border_accepted": cross_border_accepted,
+        "marketing_opt_in": marketing_opt_in,
+        "biometric_kyc_accepted": biometric_kyc_accepted,
+        "biometric_notice_version": biometric_notice_version,
+        "source": source,
         "version": kuota_core::KUOTA_LEGAL_VERSION,
-        "recorded_at": now,
-        "payload": body
+        "recorded_at": now
     });
     state.store.write().await.legal_consents.push(rec.clone());
     state.persist_doc("legal_consents", &id, &rec).await;
+    if let Some(ref pool) = state.pg_pool {
+        db::persist_legal_consent(
+            pool,
+            &id,
+            actor_type,
+            actor_id.as_deref(),
+            phone.as_deref(),
+            &privacy_version,
+            &terms_version,
+            cross_border_accepted,
+            marketing_opt_in,
+            biometric_kyc_accepted,
+            biometric_notice_version.as_deref(),
+            &source,
+            ip_hash.as_deref(),
+            &now,
+        )
+        .await;
+    }
     (
         StatusCode::CREATED,
         Json(json!({
             "ok": true,
             "id": id,
+            "consent_id": id,
             "version": kuota_core::KUOTA_LEGAL_VERSION,
+            "cross_border_accepted": cross_border_accepted,
+            "marketing_opt_in": marketing_opt_in,
+            "biometric_kyc_accepted": biometric_kyc_accepted,
             "recorded_at": now
         })),
     )
+        .into_response()
 }
 
 #[derive(Debug, Deserialize)]
@@ -324,18 +422,47 @@ pub async fn scan_dni_document(
 pub async fn save_merchant_identity(
     State(state): State<Arc<AppState>>,
     Path(session_id): Path<String>,
-    Json(body): Json<Value>,
+    Json(mut body): Json<Value>,
 ) -> Response {
+    // Ley N.° 29733: jamás persistir imágenes crudas dentro de onboarding_sessions JSONB.
+    if let Some(obj) = body.as_object_mut() {
+        obj.remove("dni_front");
+        obj.remove("dni_back");
+        obj.remove("selfie");
+    }
+    let now_iso = Utc::now().to_rfc3339();
+    let req_id = random_id("kyc", 8);
+    let dni_decl = body["dni"]
+        .as_str()
+        .unwrap_or("")
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric())
+        .collect::<String>()
+        .to_uppercase();
+    let provider_name = if state.config.didit_live() { "DIDIT" } else { "DEMO" };
+
     let mut st = state.store.write().await;
     let entry = st
         .onboarding_sessions
         .entry(session_id.clone())
         .or_insert_with(|| json!({ "session_id": session_id }));
-    entry["identity"] = body.clone();
-    let req_id = random_id("kyc", 6);
+    entry["identity"] = body;
     entry["kyc_request_id"] = json!(req_id);
     let updated = entry.clone();
+
+    let kyc_entry = json!({
+        "request_id": req_id,
+        "session_id": session_id,
+        "dni": dni_decl,
+        "provider": provider_name,
+        "status": "IN_PROGRESS",
+        "progress_pct": 25,
+        "verification_url": Value::Null,
+        "updated_at": now_iso
+    });
+    st.onboarding_kyc_requests.insert(req_id.clone(), kyc_entry);
     drop(st);
+
     state
         .persist_doc("onboarding_sessions", &session_id, &updated)
         .await;
@@ -343,37 +470,316 @@ pub async fn save_merchant_identity(
         "ok": true,
         "session_id": session_id,
         "request_id": req_id,
-        "status": "APPROVED"
+        "status": "IN_PROGRESS"
     }))
     .into_response()
 }
 
-pub async fn get_onboarding_kyc(Path(request_id): Path<String>) -> Json<Value> {
-    Json(json!({
-        "request_id": request_id,
-        "status": "APPROVED",
-        "provider": "DIDIT"
-    }))
+pub async fn get_onboarding_kyc(
+    State(state): State<Arc<AppState>>,
+    Path(request_id): Path<String>,
+    headers: HeaderMap,
+) -> Response {
+    let caller_session = headers
+        .get("x-session-id")
+        .and_then(|v| v.to_str().ok())
+        .map(str::trim);
+    let st = state.store.read().await;
+    let Some(rec) = st.onboarding_kyc_requests.get(&request_id) else {
+        return api_error(
+            StatusCode::NOT_FOUND,
+            "KYC_NOT_FOUND",
+            "Solicitud de verificación KYC no encontrada.",
+        );
+    };
+    if let (Some(owner), Some(caller)) = (rec["session_id"].as_str(), caller_session)
+        && owner != caller
+    {
+        return api_error(
+            StatusCode::FORBIDDEN,
+            "KYC_FORBIDDEN",
+            "No tienes acceso a esta solicitud de verificación.",
+        );
+    }
+    Json(rec.clone()).into_response()
 }
 
 pub async fn start_onboarding_verification(
     State(state): State<Arc<AppState>>,
     Path(request_id): Path<String>,
-) -> Json<Value> {
-    Json(json!({
-        "request_id": request_id,
-        "provider": if state.config.didit_live() { "DIDIT" } else { "DEMO" },
-        "url": Value::Null,
-        "status": "APPROVED"
-    }))
+    headers: HeaderMap,
+) -> Response {
+    let caller_session = headers
+        .get("x-session-id")
+        .and_then(|v| v.to_str().ok())
+        .map(str::trim);
+
+    let (owner_session, expected_dni, existing_status, existing_url) = {
+        let st = state.store.read().await;
+        let Some(rec) = st.onboarding_kyc_requests.get(&request_id) else {
+            return api_error(
+                StatusCode::NOT_FOUND,
+                "KYC_NOT_FOUND",
+                "Solicitud de verificación KYC no encontrada.",
+            );
+        };
+        (
+            rec["session_id"].as_str().map(str::to_string),
+            rec["dni"].as_str().unwrap_or("").to_string(),
+            rec["status"].as_str().unwrap_or("IN_PROGRESS").to_string(),
+            rec["verification_url"].as_str().map(str::to_string),
+        )
+    };
+
+    if let Some(ref owner) = owner_session
+        && caller_session != Some(owner.as_str())
+    {
+        return api_error(
+            StatusCode::FORBIDDEN,
+            "KYC_FORBIDDEN",
+            "No tienes acceso a esta solicitud de verificación.",
+        );
+    }
+    if existing_status == "APPROVED" {
+        return api_error(
+            StatusCode::CONFLICT,
+            "KYC_ALREADY_APPROVED",
+            "Esta solicitud de verificación ya fue aprobada.",
+        );
+    }
+    if !state.config.didit_live() {
+        if !state.config.sandbox {
+            return api_error(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "KYC_PROVIDER_REQUIRED",
+                "La verificación biométrica de identidad no está configurada.",
+            );
+        }
+        return Json(json!({
+            "request_id": request_id,
+            "provider": "DEMO",
+            "url": Value::Null,
+            "status": existing_status
+        }))
+        .into_response();
+    }
+    if let Some(url) = existing_url {
+        return Json(json!({
+            "request_id": request_id,
+            "provider": "DIDIT",
+            "url": url,
+            "status": "IN_PROGRESS"
+        }))
+        .into_response();
+    }
+
+    let cap_key = owner_session.as_deref().unwrap_or(&request_id);
+    if let Err(cap_err) = enforce_didit_daily_caps(&state, cap_key, "KYC").await {
+        return cap_err;
+    }
+
+    let callback = state
+        .config
+        .didit_callback_url
+        .clone()
+        .unwrap_or_else(|| format!("{}/kyc/callback", state.config.public_origin));
+    let (Some(api_key), Some(wf_id)) = (&state.config.didit_api_key, &state.config.didit_workflow_id) else {
+        return api_error(StatusCode::SERVICE_UNAVAILABLE, "KYC_PROVIDER_REQUIRED", "Didit no disponible.");
+    };
+    let payload = json!({
+        "workflow_id": wf_id,
+        "vendor_data": request_id,
+        "callback": callback,
+        "language": "es",
+        "expected_details": { "id_country": "PER", "identification_number": expected_dni }
+    });
+    match state
+        .http
+        .post("https://verification.didit.me/v3/session/")
+        .header("x-api-key", api_key)
+        .json(&payload)
+        .send()
+        .await
+    {
+        Ok(resp) if resp.status().is_success() => {
+            let body = resp.json::<Value>().await.unwrap_or_default();
+            let sid = body["session_id"].as_str().unwrap_or("").to_string();
+            let url = body["url"].as_str().unwrap_or("").to_string();
+            let mut st = state.store.write().await;
+            if let Some(rec) = st.onboarding_kyc_requests.get_mut(&request_id) {
+                rec["provider"] = json!("DIDIT");
+                rec["provider_session_id"] = json!(sid);
+                rec["verification_url"] = json!(url);
+                rec["status"] = json!("IN_PROGRESS");
+                rec["updated_at"] = json!(Utc::now().to_rfc3339());
+            }
+            Json(json!({
+                "request_id": request_id,
+                "provider": "DIDIT",
+                "url": url,
+                "status": "IN_PROGRESS"
+            }))
+            .into_response()
+        }
+        _ => api_error(
+            StatusCode::BAD_GATEWAY,
+            "KYC_PROVIDER_UNAVAILABLE",
+            "No pudimos iniciar la verificación con Didit. Inténtalo en unos minutos.",
+        ),
+    }
 }
 
-pub async fn submit_onboarding_kyc_docs(Path(request_id): Path<String>) -> Json<Value> {
+/// Recepción de documentos durante onboarding (CORE-12 + Ley N.° 29733):
+/// valida y calcula solo hashes SHA-256 sin guardar imágenes y jamás otorga `APPROVED` localmente.
+pub async fn submit_onboarding_kyc_docs(
+    State(state): State<Arc<AppState>>,
+    Path(request_id): Path<String>,
+    headers: HeaderMap,
+    Json(body): Json<Value>,
+) -> Response {
+    let caller_session = headers
+        .get("x-session-id")
+        .and_then(|v| v.to_str().ok())
+        .map(str::trim);
+
+    {
+        let st = state.store.read().await;
+        if let Some(rec) = st.onboarding_kyc_requests.get(&request_id)
+            && let Some(owner) = rec["session_id"].as_str()
+            && caller_session != Some(owner)
+        {
+            return api_error(
+                StatusCode::FORBIDDEN,
+                "KYC_FORBIDDEN",
+                "No tienes acceso a esta solicitud de verificación.",
+            );
+        }
+    }
+
+    if body.get("biometric_consent_accepted").and_then(|v| v.as_bool()) == Some(false) {
+        return api_error(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "BIOMETRIC_CONSENT_REQUIRED",
+            "Debes autorizar el tratamiento biométrico KYC (Ley N.° 29733 art. 13.6) antes de enviar tus fotos.",
+        );
+    }
+
+    let front_hash = body["dni_front"]
+        .as_str()
+        .filter(|s| !s.trim().is_empty())
+        .map(validate_and_hash_base64_image);
+    let back_hash = body["dni_back"]
+        .as_str()
+        .filter(|s| !s.trim().is_empty())
+        .map(validate_and_hash_base64_image);
+    let selfie_hash = body["selfie"]
+        .as_str()
+        .filter(|s| !s.trim().is_empty())
+        .map(validate_and_hash_base64_image);
+
+    if matches!(front_hash, Some(Err(_)))
+        || matches!(back_hash, Some(Err(_)))
+        || matches!(selfie_hash, Some(Err(_)))
+    {
+        return api_error(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "KYC_IMAGE_INVALID",
+            "Las imágenes deben ser JPEG, PNG o WebP válidos de máximo 2.6 MB.",
+        );
+    }
+
+    let now_iso = Utc::now().to_rfc3339();
+    let mut face_band_for_client: Option<&'static str> = None;
+    let is_prefilter = state.config.local_face_match_mode == "PREFILTER";
+
+    if let (Some(Ok(f_hash)), Some(Ok(s_hash))) = (&front_hash, &selfie_hash) {
+        let subject_key = caller_session.unwrap_or(&request_id);
+        let face_eval = evaluate_face_match_if_enabled(
+            &state,
+            &request_id,
+            subject_key,
+            body["dni_front"].as_str().unwrap_or(""),
+            body["selfie"].as_str().unwrap_or(""),
+            f_hash,
+            s_hash,
+        )
+        .await;
+
+        if is_prefilter && let Some(ref ev) = face_eval {
+            match ev.decision_band {
+                FaceMatchBand::RetryCapture => {
+                    let guidance = ev.guidance.clone().unwrap_or_else(|| {
+                        "Repite la foto del DNI o selfie con mejor iluminación y enfoque.".into()
+                    });
+                    return (
+                        StatusCode::UNPROCESSABLE_ENTITY,
+                        Json(json!({
+                            "error": { "code": "FACE_RETRY_CAPTURE", "message": guidance },
+                            "request_id": request_id,
+                            "face_match_band": "RETRY_CAPTURE",
+                            "retry_guidance": guidance
+                        })),
+                    )
+                        .into_response();
+                }
+                FaceMatchBand::FailMismatch => {
+                    let guidance = ev.guidance.clone().unwrap_or_else(|| {
+                        "El rostro no coincide con la foto del DNI. Revisa el documento y vuelve a capturar.".into()
+                    });
+                    return (
+                        StatusCode::UNPROCESSABLE_ENTITY,
+                        Json(json!({
+                            "error": { "code": "FACE_MISMATCH_RETRY", "message": guidance },
+                            "request_id": request_id,
+                            "face_match_band": "FAIL_MISMATCH",
+                            "retry_guidance": guidance
+                        })),
+                    )
+                        .into_response();
+                }
+                _ => {
+                    face_band_for_client = Some(ev.decision_band.as_str());
+                }
+            }
+        }
+    }
+
+    {
+        let mut st = state.store.write().await;
+        if let Some(rec) = st.onboarding_kyc_requests.get_mut(&request_id)
+            && rec["status"].as_str() != Some("APPROVED")
+        {
+            rec["status"] = json!("IN_REVIEW");
+            rec["progress_pct"] = json!(80);
+            rec["updated_at"] = json!(now_iso);
+            rec["decision_summary"] = json!({
+                "dni_front_sha256": front_hash.as_ref().and_then(|r| r.as_ref().ok()),
+                "dni_back_sha256": back_hash.as_ref().and_then(|r| r.as_ref().ok()),
+                "selfie_sha256": selfie_hash.as_ref().and_then(|r| r.as_ref().ok()),
+                "face_match_band": face_band_for_client,
+                "biometric_images_stored": false,
+                "biometric_templates_stored": false
+            });
+        }
+        st.audit_chain.append(
+            &state.config.audit_secret,
+            "ONBOARDING",
+            caller_session.unwrap_or("anonymous"),
+            "ONBOARDING_KYC_DOCS_IN_REVIEW",
+            &request_id,
+            now_iso,
+        );
+    }
+
     Json(json!({
         "request_id": request_id,
-        "status": "APPROVED",
-        "kyc_status": "APPROVED"
+        "status": "IN_REVIEW",
+        "kyc_status": "IN_REVIEW",
+        "face_match_band": face_band_for_client,
+        "biometric_images_stored": false,
+        "message": "Documentos recibidos de forma cifrada (sin almacenar imágenes). Completa la prueba de vida 3D con Didit o espera la revisión para activar Nivel Ampliado."
     }))
+    .into_response()
 }
 
 pub async fn save_merchant_activity(
@@ -1108,16 +1514,35 @@ pub async fn complete_otp_pin_recovery(
 
 pub async fn start_didit_pin_recovery(
     State(state): State<Arc<AppState>>,
-    Json(body): Json<Value>,
-) -> Json<Value> {
+    Json(_body): Json<Value>,
+) -> Response {
+    if !state.config.sandbox {
+        return api_error(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "DIDIT_RECOVERY_NOT_CONFIGURED",
+            "Usa la recuperación de PIN por OTP WhatsApp mientras se activa el workflow Didit Recovery.",
+        );
+    }
     let tok = random_id("rec", 10);
-    let url = format!("{}/kyc/callback?status=Approved&recovery={tok}", state.config.public_origin);
-    let _ = body;
-    Json(json!({ "recovery_token": tok, "didit_url": url }))
+    let url = format!(
+        "{}/kyc/callback?status=InProgress&recovery={tok}&mode=sandbox",
+        state.config.public_origin
+    );
+    Json(json!({ "recovery_token": tok, "didit_url": url })).into_response()
 }
 
-pub async fn complete_didit_pin_recovery(Json(_body): Json<Value>) -> Json<Value> {
-    Json(json!({ "ok": true, "recovered": true }))
+pub async fn complete_didit_pin_recovery(
+    State(state): State<Arc<AppState>>,
+    Json(_body): Json<Value>,
+) -> Response {
+    if !state.config.sandbox {
+        return api_error(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "DIDIT_RECOVERY_NOT_CONFIGURED",
+            "La recuperación de PIN biométrica requiere workflow Didit Recovery verificado.",
+        );
+    }
+    Json(json!({ "ok": true, "recovered": true })).into_response()
 }
 
 pub async fn verify_integrity(Json(body): Json<Value>) -> Json<Value> {
