@@ -3,6 +3,7 @@
 //! Liquidaciones, Cuenta, Formalización, Cierre Diario, Fiado, Gastos, CRM,
 //! Contabilidad Mensual, Metas, Equipo, Notificaciones y Seguridad de Pagos.
 
+use crate::face_vision;
 use crate::security::{api_error, require_session};
 use crate::state::AppState;
 use axum::{
@@ -1956,20 +1957,189 @@ pub async fn get_push_status() -> Json<Value> {
     Json(json!({ "fcm_configured": true, "active_devices": 1, "devices": [] }))
 }
 
-pub async fn submit_self_kyc_docs() -> Json<Value> {
-    Json(json!({
-        "status": "APPROVED",
-        "request_id": random_id("kyc", 6),
-        "kyc_status": "APPROVED",
-        "reniec_verified": true,
-        "message": "Documentos recibidos y validados."
-    }))
+pub async fn submit_self_kyc_docs(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Json(body): Json<Value>,
+) -> Response {
+    let merchant_id = match require_session(&state, &headers, UserRole::Merchant).await {
+        Ok(id) => id,
+        Err(res) => return res,
+    };
+
+    let dni_front = body["dni_front"].as_str().unwrap_or("");
+    let selfie = body["selfie"].as_str().unwrap_or("");
+    let reference = body["reference"].as_str().unwrap_or("DNI_CARD");
+
+    if reference != "RENIEC_PHOTO" {
+        if let Err(err) = face_vision::decode_base64_image(dni_front) {
+            return api_error(
+                StatusCode::from_u16(err.status).unwrap_or(StatusCode::UNPROCESSABLE_ENTITY),
+                err.code,
+                err.message,
+            );
+        }
+    }
+    if let Err(err) = face_vision::decode_base64_image(selfie) {
+        return api_error(
+            StatusCode::from_u16(err.status).unwrap_or(StatusCode::UNPROCESSABLE_ENTITY),
+            err.code,
+            err.message,
+        );
+    }
+
+    let request_id = random_id("kyc", 6);
+    let mut face_action_hint: Option<&'static str> = None;
+    let mut user_message = if state.config.didit_live() {
+        "DNI y selfie recibidos. Completa la prueba de vida 3D con Didit para elevar tu límite al instante."
+    } else {
+        "Tu verificación quedó en revisión. Te avisamos."
+    };
+
+    if state.config.face_match_enabled && state.config.face_match_mode != "off" {
+        if body["biometric_face_consent"].as_bool() != Some(true) {
+            return api_error(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "BIOMETRIC_CONSENT_REQUIRED",
+                "Para comparar tu selfie con tu documento necesitamos tu consentimiento expreso de verificación facial biométrica (Ley 29733).",
+            );
+        }
+        let consent_id = random_id("cns", 6);
+        let consent_rec = json!({
+            "id": consent_id,
+            "actor_type": "MERCHANT",
+            "actor_id": merchant_id,
+            "biometric_face_accepted": true,
+            "biometric_consent_version": body["biometric_consent_version"].as_str().unwrap_or(kuota_core::KUOTA_LEGAL_VERSION),
+            "recorded_at": Utc::now().to_rfc3339(),
+            "source": "KYC_MODAL"
+        });
+        state.store.write().await.legal_consents.push(consent_rec.clone());
+        state.persist_doc("legal_consents", &consent_id, &consent_rec).await;
+
+        match face_vision::evaluate_face_match(
+            &state,
+            &merchant_id,
+            Some(&request_id),
+            dni_front,
+            selfie,
+            reference,
+        )
+        .await
+        {
+            Ok(Some(ev)) if ev.mode == "enforce" => match ev.decision.as_str() {
+                "NO_FACE" => {
+                    user_message = "No logramos detectar tu rostro con claridad. Vuelve a tomar la selfie con luz frontal, sin lentes oscuros ni gorra.";
+                    face_action_hint = Some("RETRY_SELFIE");
+                }
+                "MULTIPLE_FACES" => {
+                    user_message = "Detectamos más de un rostro en la foto. Tómala solo tú frente a la cámara y vuelve a intentarlo.";
+                    face_action_hint = Some("RETRY_SELFIE");
+                }
+                "GRAY_ZONE" | "NO_MATCH" => {
+                    user_message = "Tu verificación quedó en revisión. Te avisamos.";
+                    face_action_hint = Some("WAIT_REVIEW");
+                }
+                _ => {}
+            },
+            Ok(_) => {}
+            Err(err) => {
+                return api_error(
+                    StatusCode::from_u16(err.status).unwrap_or(StatusCode::UNPROCESSABLE_ENTITY),
+                    err.code,
+                    err.message,
+                );
+            }
+        }
+    }
+
+    // CORE-12: nunca auto-aprobar KYC localmente; pasa a IN_REVIEW hasta Didit o revisión Ops.
+    let current_kyc_status = {
+        let st = state.store.read().await;
+        st.kyc_by_merchant
+            .get(&merchant_id)
+            .map(|k| k.status.clone())
+            .unwrap_or_else(|| "IN_REVIEW".into())
+    };
+    let mut resp = json!({
+        "status": "IN_REVIEW",
+        "request_id": request_id,
+        "kyc_status": current_kyc_status,
+        "reniec_verified": false,
+        "message": user_message
+    });
+    if let Some(hint) = face_action_hint {
+        resp["face_action_hint"] = json!(hint);
+    }
+    (StatusCode::CREATED, Json(resp)).into_response()
 }
 
-pub async fn request_account_deletion() -> Json<Value> {
+pub async fn request_account_deletion(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+) -> Response {
+    let now = Utc::now().to_rfc3339();
+    if let Ok(merchant_id) = require_session(&state, &headers, UserRole::Merchant).await {
+        let mut st = state.store.write().await;
+        for c in st.legal_consents.iter_mut() {
+            if c["actor_id"].as_str() == Some(merchant_id.as_str())
+                && c["biometric_face_accepted"].as_bool() == Some(true)
+                && c["biometric_revoked_at"].is_null()
+            {
+                c["biometric_revoked_at"] = json!(now);
+            }
+        }
+        st.audit_chain.append(
+            &state.config.audit_secret,
+            "MERCHANT",
+            &merchant_id,
+            "BIOMETRIC_CONSENT_REVOKED",
+            &merchant_id,
+            now,
+        );
+    }
     Json(json!({
         "request_id": random_id("del", 6),
         "status": "RECEIVED",
-        "retention_note": "Tu solicitud ARCO fue registrada conforme a la Ley N.° 29733."
+        "retention_note": "Tu solicitud ARCO y revocatoria biométrica fueron registradas conforme a la Ley N.° 29733."
     }))
+    .into_response()
+}
+
+pub async fn revoke_biometric_consent(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+) -> Response {
+    let merchant_id = match require_session(&state, &headers, UserRole::Merchant).await {
+        Ok(id) => id,
+        Err(res) => return res,
+    };
+    let now = Utc::now().to_rfc3339();
+    let mut revoked_count = 0usize;
+    {
+        let mut st = state.store.write().await;
+        for c in st.legal_consents.iter_mut() {
+            if c["actor_id"].as_str() == Some(merchant_id.as_str())
+                && c["biometric_face_accepted"].as_bool() == Some(true)
+                && c["biometric_revoked_at"].is_null()
+            {
+                c["biometric_revoked_at"] = json!(now);
+                revoked_count += 1;
+            }
+        }
+        st.audit_chain.append(
+            &state.config.audit_secret,
+            "MERCHANT",
+            &merchant_id,
+            "BIOMETRIC_CONSENT_REVOKED",
+            &merchant_id,
+            now.clone(),
+        );
+    }
+    Json(json!({
+        "revoked": true,
+        "revoked_count": revoked_count,
+        "revoked_at": now
+    }))
+    .into_response()
 }

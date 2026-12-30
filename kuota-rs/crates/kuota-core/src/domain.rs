@@ -219,6 +219,10 @@ pub struct KycCapabilities {
     pub ocr_live: bool,
     pub ocr_provider: String,
     pub didit_live: bool,
+    #[serde(default)]
+    pub face_match_enabled: bool,
+    #[serde(default)]
+    pub face_match_mode: String,
     pub whatsapp_live: bool,
     pub pay360_live: bool,
     pub postgres_live: bool,
@@ -250,6 +254,23 @@ pub struct RucLookupResult {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct FaceSecondOpinionRecord {
+    pub verification_id: String,
+    pub mode: String,
+    pub decision: String,
+    pub distance: Option<f64>,
+    pub threshold_auto: f64,
+    pub threshold_reject: f64,
+    pub model: String,
+    pub detector: String,
+    pub metric: String,
+    pub service_version: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error_code: Option<String>,
+    pub evaluated_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct KycStatusRecord {
     pub merchant_id: String,
     pub status: String,
@@ -259,6 +280,8 @@ pub struct KycStatusRecord {
     pub decision_reason: Option<String>,
     pub verified_dni: Option<String>,
     pub verified_name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub face_second_opinion: Option<FaceSecondOpinionRecord>,
     pub updated_at: String,
 }
 

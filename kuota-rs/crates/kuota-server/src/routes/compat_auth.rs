@@ -343,37 +343,70 @@ pub async fn save_merchant_identity(
         "ok": true,
         "session_id": session_id,
         "request_id": req_id,
-        "status": "APPROVED"
+        "status": "IN_PROGRESS"
     }))
     .into_response()
 }
 
-pub async fn get_onboarding_kyc(Path(request_id): Path<String>) -> Json<Value> {
+pub async fn get_onboarding_kyc(
+    State(state): State<Arc<AppState>>,
+    Path(request_id): Path<String>,
+) -> Json<Value> {
+    let st = state.store.read().await;
+    let matched = st
+        .kyc_by_merchant
+        .values()
+        .find(|k| k.session_id.as_deref() == Some(request_id.as_str()));
+    let status = matched
+        .map(|k| k.status.as_str())
+        .unwrap_or("IN_PROGRESS");
+    let provider = matched
+        .map(|k| k.provider.as_str())
+        .unwrap_or(if state.config.didit_live() { "DIDIT" } else { "DEMO" });
     Json(json!({
         "request_id": request_id,
-        "status": "APPROVED",
-        "provider": "DIDIT"
+        "status": status,
+        "provider": provider
     }))
 }
 
 pub async fn start_onboarding_verification(
     State(state): State<Arc<AppState>>,
     Path(request_id): Path<String>,
-) -> Json<Value> {
+) -> Response {
+    if !state.config.didit_live() && !state.config.sandbox {
+        return api_error(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "KYC_PROVIDER_REQUIRED",
+            "La verificación de identidad no está disponible.",
+        );
+    }
     Json(json!({
         "request_id": request_id,
         "provider": if state.config.didit_live() { "DIDIT" } else { "DEMO" },
         "url": Value::Null,
-        "status": "APPROVED"
+        "status": "IN_PROGRESS"
     }))
+    .into_response()
 }
 
-pub async fn submit_onboarding_kyc_docs(Path(request_id): Path<String>) -> Json<Value> {
+pub async fn submit_onboarding_kyc_docs(
+    State(state): State<Arc<AppState>>,
+    Path(request_id): Path<String>,
+) -> Response {
+    if state.config.didit_live() || !state.config.sandbox {
+        return api_error(
+            StatusCode::CONFLICT,
+            "USE_IDENTITY_PROVIDER",
+            "Verifica tu identidad desde el enlace seguro de verificación.",
+        );
+    }
     Json(json!({
         "request_id": request_id,
-        "status": "APPROVED",
-        "kyc_status": "APPROVED"
+        "status": "IN_REVIEW",
+        "kyc_status": "IN_REVIEW"
     }))
+    .into_response()
 }
 
 pub async fn save_merchant_activity(

@@ -5,6 +5,7 @@ import { verifyAuditChain, verifyAuditChainTail } from '../security/audit.js';
 import { pruneSecurityTables } from '../security/guards.js';
 import { complaintsDigest } from './complaints.js';
 import { runDueDailyCloses } from './dailyClose.service.js';
+import { pruneOldFaceUsageLog } from './faceMatch.service.js';
 import {
   processPendingOutboxJobs,
   reapExpiredAgenticCheckoutsAndOrders,
@@ -41,6 +42,7 @@ export async function runMaintenanceCycle(opts?: { executionId?: string }): Prom
   jobs.agentic_reaper = await runLockedJob('cron:agentic_reaper', () => reapExpiredAgenticCheckoutsAndOrders());
   jobs.daily_close = await runLockedJob('cron:daily_close', () => runDueDailyCloses());
   jobs.security_prune = await runLockedJob('cron:security_prune', () => pruneSecurityTables());
+  jobs.face_usage_prune = await runLockedJob('cron:face_usage_prune', () => pruneOldFaceUsageLog(30));
   jobs.complaints = await runLockedJob('cron:complaints', () => complaintsDigest());
   jobs.audit_chain = await runLockedJob('cron:audit_chain', async () => {
     const r = process.env.KUOTA_AUDIT_FULL_CRON === '1'

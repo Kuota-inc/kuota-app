@@ -353,6 +353,8 @@ export interface KycCapabilities {
   ocr_live: boolean;
   ocr_provider: 'GEMINI_VISION' | 'OPENAI_VISION' | null;
   didit_live: boolean;
+  face_match_enabled?: boolean;
+  face_match_mode?: 'off' | 'shadow' | 'enforce';
   pay360_live: boolean;
   sandbox: boolean;
 }
@@ -433,12 +435,16 @@ export const api = {
     selfie?: string;
     dni_number?: string;
     full_name?: string;
+    reference?: 'DNI_CARD' | 'RENIEC_PHOTO';
+    biometric_face_consent?: boolean;
+    biometric_consent_version?: string;
   }) =>
     apiRequest<{
       status: string;
       request_id: string;
       kyc_status: string;
       reniec_verified?: boolean;
+      face_action_hint?: 'RETRY_SELFIE' | 'WAIT_REVIEW';
       message?: string;
     }>('/merchants/me/kyc/documents', {
       method: 'POST',

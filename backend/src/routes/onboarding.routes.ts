@@ -8,6 +8,7 @@ import { credentialFor, isValidDeviceId, issueIdentityToken, issueRefreshToken, 
 import { clientIp, fail, headerString } from '../security/http.js';
 import { getKycByPublicId, refreshFromProvider, startVerification } from '../services/kyc.service.js';
 import { DiditError, diditEnabled } from '../integrations/didit.js';
+import { faceMatchEnabled, faceMatchMode } from '../integrations/faceVision.js';
 import { pay360Enabled } from '../integrations/pay360.js';
 import { lookupReniecDni, ReniecError, reniecEnabled, reniecProviderName } from '../integrations/reniec.js';
 import { dniOcrCapabilities, scanPeruvianDniImage } from '../services/dniOcr.service.js';
@@ -175,6 +176,8 @@ onboardingRouter.get('/kyc-capabilities', (_req, res) => {
     ocr_live: ocr.live,
     ocr_provider: ocr.provider,
     didit_live: diditEnabled(),
+    face_match_enabled: faceMatchEnabled(),
+    face_match_mode: faceMatchMode(),
     pay360_live: pay360Enabled(),
     sandbox: config.sandboxEnabled
   });

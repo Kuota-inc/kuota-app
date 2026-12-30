@@ -6,6 +6,7 @@ venv/
 .venv/
 __pycache__/
 *.pyc
+.pytest_cache/
 
 # Bases de datos locales (el backend las crea y siembra al arrancar)
 *.db

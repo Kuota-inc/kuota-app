@@ -7,6 +7,7 @@
 import { db } from '../db/database.js';
 import { didit, diditEnabled, type DiditCheck, type DiditDecision } from '../integrations/didit.js';
 import { checkAndLogDiditSession } from '../security/diditGuard.js';
+import { applySecondOpinionToKycOutcome, getLatestFaceVerificationForKyc } from './faceMatch.service.js';
 
 export type KycOutcome = 'APPROVED' | 'REJECTED' | 'IN_REVIEW' | 'IN_PROGRESS';
 
@@ -117,12 +118,20 @@ export async function applyDecision(sessionId: string, status: string, decision:
     reason = 'DOCUMENT_NUMBER_MISSING';
   }
 
+  // Segunda opinión facial (DeepFace): nunca reemplaza a Didit, nunca aprueba sola,
+  // nunca degrada un KYC ya APPROVED (ya protegido arriba por P0-09) y nunca bloquea si falla.
+  const faceSecondOpinion = await getLatestFaceVerificationForKyc(kyc.id, kyc.session_id);
+  const adjusted = applySecondOpinionToKycOutcome(outcome, reason, faceSecondOpinion);
+  outcome = adjusted.outcome;
+  reason = adjusted.reason;
+
   // Solo el resumen: estados y puntajes, sin imágenes ni datos biométricos.
-  const summary = {
+  const summary: Record<string, unknown> = {
     provider_status: status,
     document: doc ? { status: doc.status, number_matches: numberMatches, document_type: doc.document_type ?? null } : null,
     liveness: first(decision?.liveness_checks) ? { status: first(decision?.liveness_checks)!.status, score: first(decision?.liveness_checks)!.score ?? null } : null,
-    face_match: first(decision?.face_matches) ? { status: first(decision?.face_matches)!.status, score: first(decision?.face_matches)!.score ?? null } : null
+    face_match: first(decision?.face_matches) ? { status: first(decision?.face_matches)!.status, score: first(decision?.face_matches)!.score ?? null } : null,
+    ...(faceSecondOpinion ? { face_second_opinion: faceSecondOpinion } : {})
   };
 
   await db.tx(async () => {

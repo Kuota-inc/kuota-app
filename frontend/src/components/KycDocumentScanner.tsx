@@ -59,8 +59,8 @@ const MODE_META: Record<
   },
   selfie: {
     title: 'Selfie de verificación',
-    subtitle: 'Centra tu rostro dentro del óvalo con buena luz',
-    tip: 'Mira de frente · sin lentes oscuros, gorra ni mascarilla',
+    subtitle: 'Centra tu rostro completo dentro del óvalo con luz frontal',
+    tip: 'Mira de frente con buena luz · sin lentes oscuros, gorro ni mascarilla',
     defaultFacing: 'user'
   }
 };
@@ -264,10 +264,8 @@ const KycDocumentScannerDialog: React.FC<Omit<KycDocumentScannerProps, 'open'>> 
     const ctx = out.getContext('2d');
     if (!ctx) return;
 
-    if (facing === 'user') {
-      ctx.translate(dw, 0);
-      ctx.scale(-1, 1);
-    }
+    // El visor <video> se muestra en espejo por comodidad del usuario, pero el archivo enviado
+    // al servidor NO debe ir invertido horizontalmente (requisito de verificación facial KYC).
     ctx.drawImage(video, sx, sy, sw, sh, 0, 0, dw, dh);
 
     const sampleW = 160;

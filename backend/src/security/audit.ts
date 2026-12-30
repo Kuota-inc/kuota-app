@@ -24,7 +24,22 @@ const GENESIS = '0'.repeat(64);
 // Génesis para la cadena HMAC (distinto del SHA-256 para evitar colisión accidental).
 const HMAC_GENESIS = 'h:' + '0'.repeat(62);
 // Nunca deben llegar a la bitácora, aunque un llamador los pase por error.
-const REDACT = new Set(['pin', 'current_pin', 'new_pin', 'access_token', 'step_up_token', 'token', 'secret']);
+const REDACT = new Set([
+  'pin',
+  'current_pin',
+  'new_pin',
+  'access_token',
+  'step_up_token',
+  'token',
+  'secret',
+  'document_image',
+  'selfie_image',
+  'dni_front',
+  'dni_back',
+  'selfie',
+  'embedding',
+  'template_enc'
+]);
 
 function redact(details: Record<string, unknown> | undefined): string | null {
   if (!details) return null;
