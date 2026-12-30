@@ -67,7 +67,10 @@ jobs:
           trap "docker rm -f $CID >/dev/null 2>&1 || true" EXIT
 
           docker exec "$CID" python -c "
-          import json, time, urllib.request, urllib.error
+          import base64, json, time, urllib.request, urllib.error
+          import cv2, numpy as np
+          from app.security import sign_canonical_payload
+
           for _ in range(45):
               try:
                   with urllib.request.urlopen('http://127.0.0.1:8090/readyz', timeout=2) as r:
@@ -82,10 +85,11 @@ jobs:
               assert r.status == 200, r.status
           with urllib.request.urlopen('http://127.0.0.1:8090/version', timeout=2) as r:
               ver = json.loads(r.read().decode())
-              assert ver['default_model'] == 'Facenet512', ver
-              assert ver['default_detector'] == 'yunet', ver
+              assert ver['model'] == 'Facenet512', ver
+              assert ver['detector'] == 'yunet', ver
+              assert ver['ready'] is True, ver
 
-          # Sin firma HMAC debe devolver 401
+          # 1) Sin firma HMAC debe devolver 401
           req = urllib.request.Request(
               'http://127.0.0.1:8090/v1/face/verify',
               data=b'{}',
@@ -97,5 +101,42 @@ jobs:
               raise SystemExit('Se esperaba 401 sin firma HMAC')
           except urllib.error.HTTPError as e:
               assert e.code == 401, e.code
+
+          # 2) Solicitud firmada HMAC-SHA256 con imagen sintética en contenedor --read-only --network none
+          img = np.full((160, 160, 3), 120, dtype=np.uint8)
+          ok, buf = cv2.imencode('.jpg', img)
+          assert ok
+          b64 = base64.b64encode(buf.tobytes()).decode('ascii')
+          body = {
+              'request_id': 'req_ci_offline_smoke_01',
+              'reference': 'DNI_CARD',
+              'document_image': b64,
+              'selfie_image': b64,
+          }
+          ts = str(int(time.time()))
+          sig = sign_canonical_payload('ci-offline-hmac-secret-32chars-minimum', ts, body)
+          headers = {
+              'Content-Type': 'application/json',
+              'X-Timestamp': ts,
+              'X-Signature-V2': sig,
+              'Idempotency-Key': 'req_ci_offline_smoke_01',
+          }
+          req2 = urllib.request.Request(
+              'http://127.0.0.1:8090/v1/face/verify',
+              data=json.dumps(body).encode('utf-8'),
+              headers=headers,
+              method='POST',
+          )
+          with urllib.request.urlopen(req2, timeout=10) as r:
+              assert r.status == 200, r.status
+              res = json.loads(r.read().decode())
+              assert res['decision'] == 'NO_FACE', res
+              assert res['model'] == 'Facenet512', res
+
+          # 3) Replay idempotente
+          with urllib.request.urlopen(req2, timeout=10) as r:
+              assert r.status == 200, r.status
+              assert r.headers.get('Idempotent-Replayed') == 'true', dict(r.headers)
+
           print('DOCKER_OFFLINE_READONLY_SMOKE=OK')
           "
