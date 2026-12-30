@@ -3,14 +3,49 @@
 // Cuando las credenciales no están configuradas (dev/test), opera en modo SANDBOX sin lanzar error.
 import crypto from 'node:crypto';
 import { config } from '../security/config.js';
+import { consumeServiceUsage, UsageCapExceededError } from '../services/usageGuard.service.js';
+import { checkSmsDailyBudget } from '../services/otpGuard.service.js';
 
 export interface MessagingResult {
   delivered: boolean;
   provider: 'META_WHATSAPP' | 'TWILIO_SMS' | 'SANDBOX';
+  error_code?: number | string;
+  simulated: boolean;
   message_id?: string;
   error?: string;
-  error_code?: number;
   raw_error?: string;
+}
+
+export interface MessagingUsageContext {
+  merchantId?: string | null;
+  ownCredentials?: boolean;
+  purpose?: string;
+  ip?: string | null;
+}
+
+/**
+ * Frente 2: códigos de error de configuración/plantilla/ventana de Meta sobre los que
+ * NUNCA se debe caer a SMS ni ocultar el error real.
+ */
+export const NON_FALLBACK_OTP_ERROR_CODES = new Set<number | string>([
+  190,
+  132001,
+  131047,
+  100,
+  '190',
+  '132001',
+  '131047',
+  '100',
+  'PROVIDER_NOT_CONFIGURED',
+  'SIMULATED_SANDBOX',
+  'USAGE_CAP_EXCEEDED',
+  'SMS_BUDGET_EXCEEDED'
+]);
+
+/** En producción un envío simulado jamás cuenta como entrega real. */
+export function isEffectiveDelivery(result: MessagingResult): boolean {
+  if (config.isProd) return result.delivered === true && result.simulated !== true;
+  return result.delivered === true || result.simulated === true;
 }
 
 export interface MetaCloudCredentials {
@@ -148,13 +183,49 @@ export async function verifyMetaCloudCredentials(creds: MetaCloudCredentials): P
   }
 }
 
-async function postMetaMessages(payload: Record<string, unknown>, creds?: Partial<MetaCloudCredentials> | null): Promise<MessagingResult> {
+async function postMetaMessages(
+  payload: Record<string, unknown>,
+  creds?: Partial<MetaCloudCredentials> | null,
+  usage?: MessagingUsageContext
+): Promise<MessagingResult> {
+  const hasOwnCreds =
+    usage?.ownCredentials !== undefined
+      ? usage.ownCredentials
+      : Boolean(creds?.phoneNumberId?.trim() && sanitizeMetaAccessToken(creds?.accessToken || ''));
+
+  // Frente 4: incrementar contador y verificar tope ANTES de salir a la red (lanza 429 si excede).
+  await consumeServiceUsage({
+    service: 'WHATSAPP',
+    merchantId: usage?.merchantId ?? null,
+    ownCredentials: hasOwnCreds
+  });
+
   const resolved = resolveMetaCredentials(creds);
   if (!resolved) {
-    return { delivered: true, provider: 'SANDBOX', message_id: `wamid.sbx_${Date.now()}_${crypto.randomBytes(4).toString('hex')}` };
+    if (config.isProd) {
+      return {
+        delivered: false,
+        provider: 'META_WHATSAPP',
+        simulated: false,
+        error_code: 'PROVIDER_NOT_CONFIGURED',
+        error: 'WhatsApp Cloud API no está configurado en producción.'
+      };
+    }
+    return {
+      delivered: false,
+      provider: 'SANDBOX',
+      simulated: true,
+      error_code: 'SIMULATED_SANDBOX',
+      message_id: `wamid.sbx_${Date.now()}_${crypto.randomBytes(4).toString('hex')}`
+    };
   }
   if (process.env.NODE_ENV === 'test' && resolved.accessToken.startsWith('EAATEST_')) {
-    return { delivered: true, provider: 'META_WHATSAPP', message_id: `wamid.test_${Date.now()}_${crypto.randomBytes(4).toString('hex')}` };
+    return {
+      delivered: true,
+      provider: 'META_WHATSAPP',
+      simulated: false,
+      message_id: `wamid.test_${Date.now()}_${crypto.randomBytes(4).toString('hex')}`
+    };
   }
   try {
     const res = await fetch(`https://graph.facebook.com/${META_GRAPH_VERSION}/${encodeURIComponent(resolved.phoneNumberId)}/messages`, {
@@ -177,14 +248,22 @@ async function postMetaMessages(payload: Record<string, unknown>, creds?: Partia
       return {
         delivered: false,
         provider: 'META_WHATSAPP',
+        simulated: false,
         error: humanizeMetaError(raw, code, subcode),
-        error_code: code,
+        error_code: code ?? `HTTP_${res.status}`,
         raw_error: raw
       };
     }
-    return { delivered: true, provider: 'META_WHATSAPP', message_id: json?.messages?.[0]?.id };
+    return { delivered: true, provider: 'META_WHATSAPP', simulated: false, message_id: json?.messages?.[0]?.id };
   } catch (e: any) {
-    return { delivered: false, provider: 'META_WHATSAPP', error: e?.message || 'Network error' };
+    if (e instanceof UsageCapExceededError) throw e;
+    return {
+      delivered: false,
+      provider: 'META_WHATSAPP',
+      simulated: false,
+      error_code: 'NETWORK_ERROR',
+      error: e?.message || 'Network error'
+    };
   }
 }
 
@@ -193,7 +272,8 @@ export async function sendWhatsAppTemplate(
   toPhone: string,
   templateName = 'hello_world',
   languageCode = 'en_US',
-  creds?: Partial<MetaCloudCredentials> | null
+  creds?: Partial<MetaCloudCredentials> | null,
+  usage?: MessagingUsageContext
 ): Promise<MessagingResult> {
   const to = normalizeE164(toPhone);
   return postMetaMessages(
@@ -205,7 +285,8 @@ export async function sendWhatsAppTemplate(
         language: { code: languageCode }
       }
     },
-    creds
+    creds,
+    usage
   );
 }
 
@@ -213,7 +294,8 @@ export async function sendWhatsAppTemplate(
 export async function sendWhatsAppText(
   toPhone: string,
   body: string,
-  creds?: Partial<MetaCloudCredentials> | null
+  creds?: Partial<MetaCloudCredentials> | null,
+  usage?: MessagingUsageContext
 ): Promise<MessagingResult> {
   const to = normalizeE164(toPhone);
   return postMetaMessages(
@@ -223,7 +305,8 @@ export async function sendWhatsAppText(
       type: 'text',
       text: { preview_url: true, body: body.slice(0, 4000) }
     },
-    creds
+    creds,
+    usage
   );
 }
 
@@ -236,7 +319,8 @@ export async function sendWhatsAppInteractiveButtons(
   body: string,
   buttons: WhatsAppReplyButton[],
   footer?: string,
-  creds?: Partial<MetaCloudCredentials> | null
+  creds?: Partial<MetaCloudCredentials> | null,
+  usage?: MessagingUsageContext
 ): Promise<MessagingResult> {
   const to = normalizeE164(toPhone);
   const validButtons = buttons
@@ -248,7 +332,7 @@ export async function sendWhatsAppInteractiveButtons(
     }));
 
   if (!validButtons.length) {
-    return sendWhatsAppText(toPhone, body, creds);
+    return sendWhatsAppText(toPhone, body, creds, usage);
   }
 
   return postMetaMessages(
@@ -263,7 +347,8 @@ export async function sendWhatsAppInteractiveButtons(
         action: { buttons: validButtons }
       }
     },
-    creds
+    creds,
+    usage
   );
 }
 
@@ -272,10 +357,11 @@ export async function sendWhatsAppImage(
   toPhone: string,
   imageUrl: string,
   caption: string,
-  creds?: Partial<MetaCloudCredentials> | null
+  creds?: Partial<MetaCloudCredentials> | null,
+  usage?: MessagingUsageContext
 ): Promise<MessagingResult> {
   if (!/^https:\/\//i.test(imageUrl)) {
-    return sendWhatsAppText(toPhone, caption, creds);
+    return sendWhatsAppText(toPhone, caption, creds, usage);
   }
   const to = normalizeE164(toPhone);
   return postMetaMessages(
@@ -285,7 +371,8 @@ export async function sendWhatsAppImage(
       type: 'image',
       image: { link: imageUrl, caption: caption.slice(0, 1024) }
     },
-    creds
+    creds,
+    usage
   );
 }
 
@@ -423,11 +510,45 @@ export async function markWhatsAppAsRead(
   }
 }
 
-/** Envía un SMS por Twilio REST API (respaldo OTP). */
-export async function sendSms(toPhone: string, body: string): Promise<MessagingResult> {
+/** Envía un SMS por Twilio REST API (respaldo OTP con presupuesto diario y tope de servicio). */
+export async function sendSms(toPhone: string, body: string, usage?: MessagingUsageContext): Promise<MessagingResult> {
   const to = `+${normalizeE164(toPhone)}`;
+
+  // Frente 2: verificar presupuesto diario de SMS antes de salir a la red.
+  const budget = await checkSmsDailyBudget(to, usage?.purpose || 'SMS', usage?.ip ?? null);
+  if (!budget.allowed) {
+    return {
+      delivered: false,
+      provider: 'TWILIO_SMS',
+      simulated: false,
+      error_code: 'SMS_BUDGET_EXCEEDED',
+      error: 'Presupuesto diario de SMS alcanzado. El envío fue detenido.'
+    };
+  }
+
+  // Frente 4: tope diario de consumo SMS antes de salir a la red (lanza 429 si excede).
+  await consumeServiceUsage({
+    service: 'SMS',
+    merchantId: usage?.merchantId ?? null
+  });
+
   if (!twilioSmsEnabled()) {
-    return { delivered: true, provider: 'SANDBOX', message_id: `sms_sbx_${Date.now()}` };
+    if (config.isProd) {
+      return {
+        delivered: false,
+        provider: 'TWILIO_SMS',
+        simulated: false,
+        error_code: 'PROVIDER_NOT_CONFIGURED',
+        error: 'Twilio SMS no está configurado en producción.'
+      };
+    }
+    return {
+      delivered: false,
+      provider: 'SANDBOX',
+      simulated: true,
+      error_code: 'SIMULATED_SANDBOX',
+      message_id: `sms_sbx_${Date.now()}`
+    };
   }
   try {
     const sid = process.env.TWILIO_ACCOUNT_SID!;
@@ -445,11 +566,24 @@ export async function sendSms(toPhone: string, body: string): Promise<MessagingR
     });
     const json = (await res.json().catch(() => ({}))) as Record<string, any>;
     if (!res.ok) {
-      return { delivered: false, provider: 'TWILIO_SMS', error: json?.message || `HTTP ${res.status}` };
+      return {
+        delivered: false,
+        provider: 'TWILIO_SMS',
+        simulated: false,
+        error_code: json?.code ?? `HTTP_${res.status}`,
+        error: json?.message || `HTTP ${res.status}`
+      };
     }
-    return { delivered: true, provider: 'TWILIO_SMS', message_id: json?.sid };
+    return { delivered: true, provider: 'TWILIO_SMS', simulated: false, message_id: json?.sid };
   } catch (e: any) {
-    return { delivered: false, provider: 'TWILIO_SMS', error: e?.message || 'Network error' };
+    if (e instanceof UsageCapExceededError) throw e;
+    return {
+      delivered: false,
+      provider: 'TWILIO_SMS',
+      simulated: false,
+      error_code: 'NETWORK_ERROR',
+      error: e?.message || 'Network error'
+    };
   }
 }
 
@@ -461,7 +595,8 @@ export async function sendSms(toPhone: string, body: string): Promise<MessagingR
 export async function sendWhatsAppOtpTemplate(
   toPhone: string,
   code: string,
-  creds?: Partial<MetaCloudCredentials> | null
+  creds?: Partial<MetaCloudCredentials> | null,
+  usage?: MessagingUsageContext
 ): Promise<MessagingResult> {
   const to = normalizeE164(toPhone);
   const templateName = (process.env.WHATSAPP_OTP_TEMPLATE_NAME || 'kuota_otp_auth').trim();
@@ -494,36 +629,50 @@ export async function sendWhatsAppOtpTemplate(
         components
       }
     },
-    creds
+    creds,
+    usage
   );
 }
 
-/** Envía código OTP priorizando plantilla AUTHENTICATION oficial en Meta Cloud API (evita #131047) con respaldo automático SMS. */
-export async function sendOtpMessage(phone: string, code: string, channel: 'WHATSAPP' | 'SMS' = 'WHATSAPP'): Promise<MessagingResult> {
+/**
+ * Frente 2: envía código OTP priorizando plantilla AUTHENTICATION oficial en Meta Cloud API.
+ * - El respaldo a SMS está APAGADO por defecto (WHATSAPP_OTP_SMS_FALLBACK=0).
+ * - Solo cae a SMS si WHATSAPP_OTP_SMS_FALLBACK=1 Y el error es de entrega (no de configuración).
+ * - Nunca cae a SMS con error 190 (token), 132001 (plantilla en revisión), 131047 (ventana) ni 100 (parámetro inválido):
+ *   en esos casos devuelve el error real.
+ */
+export async function sendOtpMessage(
+  phone: string,
+  code: string,
+  channel: 'WHATSAPP' | 'SMS' = 'WHATSAPP',
+  usage?: MessagingUsageContext
+): Promise<MessagingResult> {
   const text = `Tu código de verificación Kuota es: ${code}. Válido por 10 minutos. Nunca lo compartas con nadie.`;
 
   const sendViaWhatsApp = async (): Promise<MessagingResult> => {
     const useTemplate = process.env.WHATSAPP_OTP_USE_TEMPLATE !== '0' && whatsappCloudEnabled();
     if (useTemplate) {
-      const tpl = await sendWhatsAppOtpTemplate(phone, code);
-      if (tpl.delivered) return tpl;
-      // Si la plantilla aún está en aprobación (#132001) en sandbox/beta, intenta texto como último recurso WA
-      if (tpl.error_code === 132001) {
-        const fallbackText = await sendWhatsAppText(phone, text);
-        if (fallbackText.delivered) return fallbackText;
-      }
-      return tpl;
+      return sendWhatsAppOtpTemplate(phone, code, undefined, usage);
     }
-    return sendWhatsAppText(phone, text);
+    return sendWhatsAppText(phone, text, undefined, usage);
   };
 
   if (channel === 'SMS') {
-    const sms = await sendSms(phone, text);
-    if (sms.delivered) return sms;
-    return sendViaWhatsApp();
+    return sendSms(phone, text, usage);
   }
 
   const wa = await sendViaWhatsApp();
   if (wa.delivered) return wa;
-  return sendSms(phone, text);
+
+  // Respaldo a SMS apagado por defecto: solo si WHATSAPP_OTP_SMS_FALLBACK=1 y el error es de entrega (no config/Meta).
+  const smsFallbackEnabled = process.env.WHATSAPP_OTP_SMS_FALLBACK === '1';
+  const nonFallbackError =
+    wa.simulated ||
+    (wa.error_code !== undefined && NON_FALLBACK_OTP_ERROR_CODES.has(wa.error_code));
+
+  if (!smsFallbackEnabled || nonFallbackError) {
+    return wa;
+  }
+
+  return sendSms(phone, text, usage);
 }

@@ -163,7 +163,10 @@ agentMetaSignupRouter.post('/whatsapp/quick-connect', agentMsgLimiter, async (re
   let confirmationSent = false;
   if (metaLive && process.env.NODE_ENV !== 'test') {
     const welcome = `¡Hola ${merchant.business_name || 'comercio'}! Tu Agente Kuota ya quedó vinculado a este WhatsApp (${e164}). Responde «Hola» para confirmar el canal.`;
-    const sent = await sendWhatsAppText(e164, welcome, creds).catch(() => ({ delivered: false, provider: 'META_WHATSAPP' as const }));
+    const sent = await sendWhatsAppText(e164, welcome, creds, {
+      merchantId: String(merchant.id),
+      ownCredentials: Boolean(creds)
+    }).catch(() => ({ delivered: false, simulated: false, provider: 'META_WHATSAPP' as const }));
     confirmationSent = Boolean(sent.delivered);
   }
 
@@ -253,6 +256,8 @@ agentMetaSignupRouter.post(['/whatsapp/test', '/test-whatsapp'], agentMsgLimiter
   let result: MessagingResult;
   const metaLive = whatsappCloudEnabled(creds);
 
+  const usage = { merchantId: String(merchant.id), ownCredentials: Boolean(creds) };
+
   if (metaLive && req.body?.mode !== 'text') {
     const sinceIso = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
     const recentInbound = (await db
@@ -266,17 +271,17 @@ agentMetaSignupRouter.post(['/whatsapp/test', '/test-whatsapp'], agentMsgLimiter
       .get(merchant.id, toE164, sinceIso)) as { id: string } | undefined;
 
     if (recentInbound) {
-      result = await sendWhatsAppText(toE164, text, creds);
+      result = await sendWhatsAppText(toE164, text, creds, usage);
     } else {
       usedTemplate = 'hello_world';
-      result = await sendWhatsAppTemplate(toE164, 'hello_world', 'en_US', creds);
+      result = await sendWhatsAppTemplate(toE164, 'hello_world', 'en_US', creds, usage);
       if (!result.delivered && result.error_code === 132001) {
         usedTemplate = null;
-        result = await sendWhatsAppText(toE164, text, creds);
+        result = await sendWhatsAppText(toE164, text, creds, usage);
       }
     }
   } else {
-    result = await sendWhatsAppText(toE164, text, creds);
+    result = await sendWhatsAppText(toE164, text, creds, usage);
   }
 
   const note =
@@ -284,11 +289,14 @@ agentMetaSignupRouter.post(['/whatsapp/test', '/test-whatsapp'], agentMsgLimiter
       ? `Enviamos la plantilla oficial hello_world a ${toE164}. Respóndele «Hola» en WhatsApp para activar la conversación.`
       : result.delivered
         ? `Confirmación enviada a ${toE164}.`
-        : null;
+        : result.simulated
+          ? `Simulación en sandbox (sin credenciales Meta reales) para ${toE164}.`
+          : null;
 
   res.json({
     to: toE164,
     delivered: result.delivered,
+    simulated: result.simulated,
     provider: result.provider,
     message_id: result.message_id ?? null,
     used_template: usedTemplate,

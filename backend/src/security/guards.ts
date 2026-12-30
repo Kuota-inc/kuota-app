@@ -223,8 +223,9 @@ function safeEqualToken(candidate: string, expected: string): boolean {
  */
 export function requireAdmin(adminToken: string) {
   return (req: Request, res: Response, next: NextFunction) => {
-    const header = headerString(req, 'authorization') ?? '';
-    const token = header.startsWith('Bearer ') ? header.slice(7).trim() : '';
+    const authHeader = headerString(req, 'authorization') ?? '';
+    const xAdminToken = (headerString(req, 'x-admin-token') ?? '').trim();
+    const token = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : xAdminToken;
     if (!token) return fail(res, 401, 'ADMIN_REQUIRED', 'Credencial de operaciones requerida.');
 
     const opsToken = process.env.KUOTA_ADMIN_OPS_TOKEN ?? '';

@@ -23,6 +23,7 @@ import {
   verifyIdentityToken
 } from '../../security/auth.js';
 import { sendOtpMessage } from '../../integrations/messaging.js';
+import { checkOtpSendCaps, logOtpSend, smsUnitCostMicros } from '../../services/otpGuard.service.js';
 import { alertMerchant } from '../../security/events.js';
 import { clientIp, fail, headerString } from '../../security/http.js';
 import { addHours, addMinutes, nowIso } from '../../security/time.js';
@@ -145,9 +146,36 @@ biometricRouter.post('/biometric/enroll/start', biometricLimiter, async (req, re
     return fail(res, 422, 'PHONE_NOT_REGISTERED', 'No encontramos un celular verificado asociado a tu cuenta.');
   }
   const phoneE164 = `+51${rawPhone}`;
+
+  const cap = await checkOtpSendCaps(phoneE164);
+  if (!cap.allowed) {
+    if (cap.retryAfterSec) res.setHeader('Retry-After', String(cap.retryAfterSec));
+    return fail(res, cap.status, cap.code, cap.message);
+  }
+
   const code = String(randomInt(100000, 1000000));
   const otpId = randomId('otp', 8);
   const expiresAt = addMinutes(new Date(), 10).toISOString();
+
+  const delivery = await sendOtpMessage(phoneE164, code, channel, { merchantId, purpose: 'BIOMETRIC_ENROLL', ip });
+  const realDelivered = delivery.delivered === true && delivery.simulated !== true;
+  await logOtpSend({
+    phone: phoneE164,
+    ip,
+    purpose: 'BIOMETRIC_ENROLL',
+    provider: delivery.provider,
+    delivered: realDelivered,
+    errorCode: delivery.error_code ?? null,
+    costUsdMicros: delivery.provider === 'TWILIO_SMS' && realDelivered ? smsUnitCostMicros() : 0
+  });
+
+  if (config.isProd && !realDelivered) {
+    await audit({ actorType: 'MERCHANT', actorId: merchantId, action: 'BIOMETRIC_ENROLL_OTP_FAILED', result: 'FAILED', ip, deviceId, details: { channel, provider: delivery.provider, error_code: delivery.error_code ?? null } });
+    return fail(res, 502, 'OTP_DELIVERY_FAILED', 'No pudimos enviar el código de verificación. Inténtalo nuevamente.', {
+      provider: delivery.provider,
+      error_code: delivery.error_code ?? null
+    });
+  }
 
   await coreDb.run(
     `INSERT INTO public.phone_otps (id, phone, purpose, code_hash, attempts, expires_at, created_at)
@@ -159,14 +187,16 @@ biometricRouter.post('/biometric/enroll/start', biometricLimiter, async (req, re
     nowIso()
   );
 
-  const delivery = await sendOtpMessage(phoneE164, code, channel);
-  await audit({ actorType: 'MERCHANT', actorId: merchantId, action: 'BIOMETRIC_ENROLL_OTP_SENT', result: 'OK', ip, deviceId, details: { channel, provider: delivery.provider } });
+  await audit({ actorType: 'MERCHANT', actorId: merchantId, action: 'BIOMETRIC_ENROLL_OTP_SENT', result: 'OK', ip, deviceId, details: { channel, provider: delivery.provider, simulated: delivery.simulated } });
 
   res.status(201).json({
     otp_id: otpId,
     phone_masked: `+51 ••• ••• ${rawPhone.slice(-3)}`,
     channel,
+    delivered: delivery.delivered,
+    simulated: delivery.simulated,
     delivery_provider: delivery.provider,
+    error_code: delivery.error_code ?? null,
     expires_at: expiresAt,
     // CORE-13: dev_code jamás puede viajar en respuestas HTTP de producción (ni siquiera con KUOTA_SANDBOX=1).
     ...(!config.isProd && process.env.NODE_ENV !== 'production' ? { dev_code: code } : {})

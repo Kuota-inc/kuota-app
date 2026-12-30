@@ -5,6 +5,7 @@
 // Se activa con DIDIT_API_KEY y DIDIT_WORKFLOW_ID. Sin ellos, Kuota usa el modo
 // demo (solo fuera de producción).
 import crypto from 'node:crypto';
+import { consumeServiceUsage } from '../services/usageGuard.service.js';
 
 const TIMEOUT_MS = 10_000;
 const base = () => (process.env.DIDIT_BASE_URL || 'https://verification.didit.me').replace(/\/+$/, '');
@@ -78,11 +79,17 @@ export interface DiditDecision {
 
 export const didit = {
   /** Crea la sesión de verificación; el usuario completa el flujo en `url`. */
-  createSession: (input: { vendor_data: string; callback?: string; expected_details?: Record<string, unknown>; language?: string }) =>
-    request<DiditSession>('POST', '/v3/session/', { workflow_id: process.env.DIDIT_WORKFLOW_ID, ...input }),
+  createSession: async (input: { vendor_data: string; callback?: string; expected_details?: Record<string, unknown>; language?: string; merchantId?: string | null }) => {
+    const { merchantId, ...payload } = input;
+    await consumeServiceUsage({ service: 'DIDIT', merchantId: merchantId ?? null });
+    return request<DiditSession>('POST', '/v3/session/', { workflow_id: process.env.DIDIT_WORKFLOW_ID, ...payload });
+  },
   /** Crea sesión solo con prueba de vida (workflow de recuperación de PIN). */
-  createRecoverySession: (input: { vendor_data: string; expected_details?: Record<string, unknown>; language?: string }) =>
-    request<DiditSession>('POST', '/v3/session/', { workflow_id: process.env.DIDIT_RECOVERY_WORKFLOW_ID, ...input }),
+  createRecoverySession: async (input: { vendor_data: string; expected_details?: Record<string, unknown>; language?: string; merchantId?: string | null }) => {
+    const { merchantId, ...payload } = input;
+    await consumeServiceUsage({ service: 'DIDIT', merchantId: merchantId ?? null });
+    return request<DiditSession>('POST', '/v3/session/', { workflow_id: process.env.DIDIT_RECOVERY_WORKFLOW_ID, ...payload });
+  },
   getDecision: (sessionId: string) => request<DiditDecision>('GET', `/v3/session/${encodeURIComponent(sessionId)}/decision/`)
 };
 
