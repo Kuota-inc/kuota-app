@@ -26,12 +26,13 @@ export interface BoletaInput {
 }
 
 export interface BoletaEmissionResult {
-  provider: 'NUBEFACT_OSE' | 'NUBEFACT_OSE_MERCHANT' | 'SANDBOX';
+  provider: 'NUBEFACT_OSE' | 'NUBEFACT_OSE_MERCHANT' | 'INTERNAL' | 'SANDBOX';
+  is_internal: boolean;
   sunat_accepted: boolean;
   sunat_hash: string;
   pdf_url: string | null;
   xml_url: string | null;
-  status: 'EMITIDA_SUNAT' | 'SIMULADA_SANDBOX';
+  status: 'EMITIDA_SUNAT' | 'COMPROBANTE_INTERNO' | 'SIMULADA_SANDBOX';
   error?: string;
 }
 
@@ -101,13 +102,16 @@ export async function emitElectronicBoleta(input: BoletaInput): Promise<BoletaEm
 
   const ose = resolveOseCredentials(input.merchantOse);
   if (!ose) {
+    // Frente 5: si NUBEFACT_API_URL está vacío, emitir comprobante interno y marcarlo como tal
+    // sin romper la boleta ni la numeración correlativa.
     return {
-      provider: 'SANDBOX',
+      provider: 'INTERNAL',
+      is_internal: true,
       sunat_accepted: false,
       sunat_hash: localHash,
       pdf_url: null,
       xml_url: null,
-      status: 'SIMULADA_SANDBOX'
+      status: 'COMPROBANTE_INTERNO'
     };
   }
 
@@ -162,31 +166,35 @@ export async function emitElectronicBoleta(input: BoletaInput): Promise<BoletaEm
     if (!res.ok || json.errors) {
       return {
         provider: ose.provider,
+        is_internal: true,
         sunat_accepted: false,
         sunat_hash: localHash,
         pdf_url: null,
         xml_url: null,
-        status: 'SIMULADA_SANDBOX',
+        status: 'COMPROBANTE_INTERNO',
         error: String(json.errors || `HTTP ${res.status}`)
       };
     }
 
+    const accepted = Boolean(json.aceptada_por_sunat);
     return {
       provider: ose.provider,
-      sunat_accepted: Boolean(json.aceptada_por_sunat),
+      is_internal: !accepted,
+      sunat_accepted: accepted,
       sunat_hash: String(json.codigo_hash || localHash),
       pdf_url: json.enlace_del_pdf ? String(json.enlace_del_pdf) : null,
       xml_url: json.enlace_del_xml ? String(json.enlace_del_xml) : null,
-      status: 'EMITIDA_SUNAT'
+      status: accepted ? 'EMITIDA_SUNAT' : 'COMPROBANTE_INTERNO'
     };
   } catch (e: any) {
     return {
       provider: ose.provider,
+      is_internal: true,
       sunat_accepted: false,
       sunat_hash: localHash,
       pdf_url: null,
       xml_url: null,
-      status: 'SIMULADA_SANDBOX',
+      status: 'COMPROBANTE_INTERNO',
       error: e?.message || 'OSE network error'
     };
   }

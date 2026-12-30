@@ -33,6 +33,7 @@ import { MCP_TOOLS } from './routes/agent/mcpTools.js';
 import { mcpOAuthRouter, mcpOAuthWellKnownRouter } from './routes/mcpOAuth.routes.js';
 import { phase4Router } from './routes/phase4.routes.js';
 import { assertProductionEnv, config, isAllowedOrigin } from './security/config.js';
+import { featureOffHandler, isLaunchFeatureEnabled } from './security/launchFeatures.js';
 import { getRateLimiterBackend, rateLimit } from './security/guards.js';
 import { httpCompression } from './security/compression.js';
 import { requestTracing } from './security/observability.js';
@@ -42,12 +43,68 @@ import { getRealtimeBusStatus, getSseStats } from './services/paymentEventsBus.j
 import { getMediaStorageProvider } from './services/mediaStorage.service.js';
 import { getOutboxMetrics } from './services/resilience.service.js';
 import { isFcmConfigured } from './services/pushNotification.service.js';
+import { getTodayUsageSnapshot } from './services/usageGuard.service.js';
+import { isPay360Production, pay360Enabled } from './integrations/pay360.js';
 import { redisPing, upstashRedisEnabled } from './integrations/upstashRedis.js';
 import { getAssetLinksCertFingerprints } from './integrations/playIntegrity.js';
 import { KUOTA_API_VERSION, KUOTA_LATEST_APP_VERSION_CODE } from './version.js';
 
+/**
+ * Frente 6: Una sola fuente de verdad.
+ * Express atiende únicamente Kuota Studio y portales web contra Supabase, SIN escrituras de dinero.
+ * La app móvil (APK / WebApp) apunta al backend 100 % Rust en Railway (PostgreSQL 18).
+ */
+export function isExpressPortalOnlyMode(env: NodeJS.ProcessEnv = process.env): boolean {
+  if (env.KUOTA_EXPRESS_PORTAL_ONLY === '1') return true;
+  if (env.KUOTA_EXPRESS_PORTAL_ONLY === '0') return false;
+  if (env.NODE_ENV !== 'production') return false;
+  if (env.KUOTA_EXPRESS_ALLOW_MONEY_WRITES === '1') return false;
+  return Boolean(env.VERCEL) || /supabase\.(co|com)/i.test(env.DATABASE_URL || '');
+}
+
+function logStartupExpressMobileWarning(): void {
+  const mobileBase = (process.env.KUOTA_MOBILE_API_BASE || process.env.VITE_API_BASE || '').trim();
+  const expressOrigin = (process.env.KUOTA_EXPRESS_ORIGIN || process.env.VERCEL_URL || '').trim();
+  const apkAllowedOnExpressProd =
+    config.isProd &&
+    isExpressPortalOnlyMode() &&
+    process.env.KUOTA_ALLOW_APK_ORIGIN === '1';
+  const pointsToExpress =
+    Boolean(mobileBase && expressOrigin && mobileBase.includes(expressOrigin)) ||
+    Boolean(mobileBase && /kuota-studio\.vercel\.app/i.test(mobileBase));
+
+  if (pointsToExpress || apkAllowedOnExpressProd) {
+    console.error(
+      JSON.stringify({
+        ts: new Date().toISOString(),
+        level: 'critical',
+        event: 'express_mobile_app_misrouted',
+        mobile_api_base: mobileBase || null,
+        express_origin: expressOrigin || null,
+        expected_mobile_backend: 'https://kuota-app-production.up.railway.app/api/v1',
+        message:
+          '[CRITICAL] Se detectó configuración de la app móvil apuntando al backend Express. La app debe apuntar al backend Rust en Railway (PostgreSQL 18); Express solo sirve Studio y portales web sin escrituras de dinero.'
+      })
+    );
+  }
+}
+
+const EXPRESS_MONEY_WRITE_PREFIXES = [
+  '/api/v1/payment-links',
+  '/api/v1/webhooks/360pay',
+  '/api/v1/webhooks/openpay',
+  '/api/v1/sandbox/360pay',
+  '/api/v1/sandbox/openpay',
+  '/api/v1/credit/purchases',
+  '/api/v1/credit/installments',
+  '/api/v1/merchants/me/cashback/withdraw',
+  '/api/v1/merchants/me/bnpl/orders',
+  '/api/v1/merchants/me/sales'
+];
+
 export async function createApp() {
   assertProductionEnv(); // P0-9: falla antes de aceptar tráfico si faltan vars críticas
+  logStartupExpressMobileWarning(); // Frente 6: advierte si la app móvil apunta a Express
   await initDatabase();
   const app = express();
   app.disable('x-powered-by');
@@ -121,8 +178,48 @@ export async function createApp() {
     (process.env.KUOTA_APK_DOWNLOAD_URL || '').trim() || 'https://github.com/Kuota-inc/kuota-app/releases/latest';
 
   app.use('/api/v1', (req: Request, res: Response, next: NextFunction) => {
-    const minCode = Number(process.env.KUOTA_MIN_APP_VERSION_CODE || 0);
+    // Frente 6: detectar en tiempo de ejecución si la app móvil apunta a Express y registrar advertencia crítica.
+    const originHdr = String(req.headers.origin || '').toLowerCase();
     const clientKind = String(req.headers['x-kuota-client'] || '').toLowerCase();
+    const hasApkVersionHeader = Boolean(req.headers['x-app-version-code']);
+    const looksLikeMobileApp =
+      clientKind === 'android' ||
+      clientKind === 'mobile' ||
+      originHdr === 'capacitor://localhost' ||
+      originHdr === 'https://localhost' ||
+      (hasApkVersionHeader && clientKind !== 'studio');
+    if (looksLikeMobileApp && (config.isProd || isExpressPortalOnlyMode())) {
+      console.error(
+        JSON.stringify({
+          ts: new Date().toISOString(),
+          level: 'critical',
+          event: 'express_mobile_app_traffic_detected',
+          path: req.originalUrl,
+          method: req.method,
+          origin: originHdr || null,
+          expected_mobile_backend: 'https://kuota-app-production.up.railway.app/api/v1',
+          message:
+            '[CRITICAL] Tráfico de la app móvil detectado en el backend Express. Redirige el cliente hacia el backend Rust en Railway (https://kuota-app-production.up.railway.app/api/v1).'
+        })
+      );
+    }
+
+    // Frente 6: bloquear escrituras cruzadas de dinero cuando Express opera en modo portal/Studio (Supabase).
+    if (
+      isExpressPortalOnlyMode() &&
+      ['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method.toUpperCase()) &&
+      EXPRESS_MONEY_WRITE_PREFIXES.some((prefix) => req.originalUrl.startsWith(prefix))
+    ) {
+      return res.status(503).json({
+        error: {
+          code: 'EXPRESS_MONEY_WRITE_BLOCKED',
+          message:
+            'El backend Express solo atiende Studio y portales web (Supabase) y bloquea escrituras de dinero. Usa el backend Rust de producción en Railway.'
+        }
+      });
+    }
+
+    const minCode = Number(process.env.KUOTA_MIN_APP_VERSION_CODE || 0);
     // Kuota Studio web siempre se sirve actualizado desde el backend: no bloquearlo con KUOTA_MIN_APP_VERSION_CODE (solo APK).
     if (minCode > 0 && clientKind !== 'studio' && req.path !== '/health' && req.path !== '/health/deep') {
       const clientCode = Number(req.headers['x-app-version-code']);
@@ -155,13 +252,48 @@ export async function createApp() {
   app.use('/api/v1/merchants/me', fiadoExpensesRouter);
   app.use('/api/v1/merchants/me', merchantErpRouter);
   app.use('/api/v1/merchants/me/reconciliation', reconciliationRouter);
+  if (!isLaunchFeatureEnabled('credit')) {
+    app.use('/api/v1/merchants/me/bnpl', featureOffHandler('credit'));
+  }
   app.use('/api/v1/merchants/me', phase4Router);
+  // Agentic Commerce permanece encendido en lanzamiento (no cuesta y es argumento de venta).
   app.use('/api/v1/store', storeRouter);
   app.use('/api/v1/ucp', ucpRouter);
   app.use('/api/v1/mcp', mcpRouter);
   app.use('/api/v1/agent', agentRouter);
   app.use('/api/v1/buyer', buyerRouter);
-  app.use('/api/v1/credit', creditRouter);
+  // Frente 5: módulos fuera de lanzamiento no se montan cuando su bandera está en 0; responden 503 FEATURE_OFF.
+  if (isLaunchFeatureEnabled('credit')) {
+    app.use('/api/v1/credit', creditRouter);
+  } else {
+    app.use('/api/v1/credit', featureOffHandler('credit'));
+  }
+  if (!isLaunchFeatureEnabled('cx_voice')) {
+    app.use('/api/v1/cx', featureOffHandler('cx_voice'));
+    app.use('/api/v1/cx-voice', featureOffHandler('cx_voice'));
+  }
+  if (!isLaunchFeatureEnabled('openpay')) {
+    app.use('/api/v1/openpay', featureOffHandler('openpay'));
+    app.use('/api/v1/webhooks/openpay', featureOffHandler('openpay'));
+    app.use('/api/v1/sandbox/openpay', featureOffHandler('openpay'));
+  }
+  if (!isLaunchFeatureEnabled('openwa')) {
+    app.use('/api/v1/openwa', featureOffHandler('openwa'));
+    app.use('/api/v1/agent/openwa', featureOffHandler('openwa'));
+  }
+  if (!isLaunchFeatureEnabled('face_match')) {
+    app.use('/api/v1/face-match', featureOffHandler('face_match'));
+  }
+  if (!isLaunchFeatureEnabled('tiktok')) {
+    app.use('/api/v1/tiktok', featureOffHandler('tiktok'));
+  }
+  if (!isLaunchFeatureEnabled('office')) {
+    app.use('/api/v1/office', featureOffHandler('office'));
+    app.use('/office', featureOffHandler('office'));
+  }
+  if (!isLaunchFeatureEnabled('archify')) {
+    app.use('/api/v1/archify', featureOffHandler('archify'));
+  }
   app.use('/api/v1/payment-links', paymentLinkRouter);
   app.use('/api/v1/webhooks', webhookRouter);
   app.use('/api/v1/sandbox', sandboxRouter);
@@ -184,8 +316,10 @@ export async function createApp() {
       dbOk = false;
     }
     const dbLatencyMs = Date.now() - t0;
-    const status = dbOk ? 'ok' : 'degraded';
-    res.status(dbOk ? 200 : 503).json({
+    const sandboxBlocked = config.sandboxBlocked;
+    const healthy = dbOk && !sandboxBlocked;
+    const status = healthy ? 'ok' : 'degraded';
+    res.status(healthy ? 200 : 503).json({
       status,
       app: 'Kuota Backend API',
       version: KUOTA_API_VERSION,
@@ -197,6 +331,8 @@ export async function createApp() {
       db_latency_ms: dbLatencyMs,
       currency: 'PEN',
       sandbox: config.sandboxEnabled,
+      sandbox_blocked: sandboxBlocked,
+      payments_live: pay360Enabled() && isPay360Production(),
       fee_bps: config.feeBps,
       timestamp: new Date().toISOString()
     });
@@ -221,11 +357,19 @@ export async function createApp() {
     const payDbLatencyMs = Date.now() - tp0;
     const metaWaConfigured = Boolean(process.env.WHATSAPP_PHONE_NUMBER_ID && process.env.WHATSAPP_ACCESS_TOKEN);
     const allDbOk = dbOk && payDbOk;
+    const sandboxBlocked = config.sandboxBlocked;
+    const paymentsLive = pay360Enabled() && isPay360Production();
+    const healthy = allDbOk && !sandboxBlocked;
     const outbox = dbOk ? await getOutboxMetrics() : { pending: 0, processing: 0, dead: 0, completed_total: 0 };
+    const usageToday = await getTodayUsageSnapshot();
     const redis = await redisPing();
-    res.status(allDbOk ? 200 : 503).json({
-      status: allDbOk ? 'ok' : 'degraded',
+    res.status(healthy ? 200 : 503).json({
+      status: healthy ? 'ok' : 'degraded',
       version: KUOTA_API_VERSION,
+      payments_live: paymentsLive,
+      sandbox: config.sandboxEnabled,
+      sandbox_blocked: sandboxBlocked,
+      usage_today: usageToday,
       checks: {
         postgres: { status: dbOk ? 'ok' : 'down', latency_ms: dbLatencyMs, pooler: isPoolerActive() },
         postgres_payments: { status: payDbOk ? 'ok' : 'down', latency_ms: payDbLatencyMs },
