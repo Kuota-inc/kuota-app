@@ -19,7 +19,7 @@ use kuota_core::{
     identity::{normalize_pe_phone, validate_dni, validate_ruc},
     pin_policy::pin_problem,
 };
-use kuota_crypto::{hash_pin, random_id, sha256_hex, verify_pin};
+use kuota_crypto::{hash_pin, random_id, random_otp_6, safe_equal, sha256_hex, verify_pin};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::collections::HashMap;
@@ -221,8 +221,18 @@ pub struct SendOtpPayload {
     pub channel: Option<String>,
 }
 
+fn extract_client_ip(headers: &HeaderMap) -> Option<String> {
+    headers
+        .get("x-forwarded-for")
+        .and_then(|v| v.to_str().ok())
+        .and_then(|s| s.split(',').next())
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+}
+
 pub async fn send_otp(
     State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
     Json(body): Json<SendOtpPayload>,
 ) -> Response {
     let Some(phone) = normalize_phone_any(&body.phone) else {
@@ -232,26 +242,108 @@ pub async fn send_otp(
             "Ingresa un celular peruano de 9 dígitos que empiece con 9.",
         );
     };
+
+    if let Err(cap) = crate::otp::check_otp_caps(&state, &phone).await {
+        let mut resp = (
+            StatusCode::TOO_MANY_REQUESTS,
+            Json(json!({
+                "delivered": false,
+                "retry_after_seconds": cap.retry_after_secs,
+                "error": {
+                    "code": cap.code,
+                    "message": cap.message
+                }
+            })),
+        )
+            .into_response();
+        if let Ok(val) = axum::http::HeaderValue::from_str(&cap.retry_after_secs.to_string()) {
+            resp.headers_mut()
+                .insert(axum::http::header::RETRY_AFTER, val);
+        }
+        return resp;
+    }
+
+    let purpose = body
+        .purpose
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("REGISTER")
+        .to_string();
+    let channel = if body
+        .channel
+        .as_deref()
+        .is_some_and(|c| c.eq_ignore_ascii_case("SMS"))
+    {
+        "SMS".to_string()
+    } else {
+        "WHATSAPP".to_string()
+    };
+    let client_ip = extract_client_ip(&headers);
+
+    let code = random_otp_6();
+    let delivery = crate::otp::send_otp_message(&state, &phone, &code, &channel).await;
+    crate::otp::record_otp_send(&state, &phone, client_ip.as_deref(), &purpose, &delivery).await;
+
+    let simulated_allowed = !state.config.is_prod && state.config.sandbox && delivery.simulated;
+    if !delivery.delivered && !simulated_allowed {
+        return (
+            StatusCode::BAD_GATEWAY,
+            Json(json!({
+                "delivered": false,
+                "simulated": delivery.simulated,
+                "provider": delivery.provider,
+                "error_code": delivery.error_code,
+                "error": {
+                    "code": "OTP_DELIVERY_FAILED",
+                    "message": "No pudimos entregar el código de verificación. Intenta nuevamente en unos minutos."
+                }
+            })),
+        )
+            .into_response();
+    }
+
     let otp_id = random_id("otp", 6);
-    let code = format!("{:06}", (Utc::now().timestamp_subsec_micros() % 900_000) + 100_000);
     let expires_at = (Utc::now() + Duration::minutes(10)).to_rfc3339();
     let rec = json!({
         "otp_id": otp_id,
         "phone": phone,
         "code": code,
-        "purpose": body.purpose.unwrap_or_else(|| "REGISTER".into()),
-        "channel": body.channel.clone().unwrap_or_else(|| "WHATSAPP".into()),
+        "purpose": purpose,
+        "channel": channel,
+        "provider": delivery.provider,
+        "delivered": delivery.delivered,
+        "simulated": delivery.simulated,
         "verified": false,
+        "attempts": 0,
         "expires_at": expires_at
     });
-    state.store.write().await.otps.insert(otp_id.clone(), rec);
+    state
+        .store
+        .write()
+        .await
+        .otps
+        .insert(otp_id.clone(), rec.clone());
+    if delivery.delivered {
+        state.persist_doc("otps", &otp_id, &rec).await;
+    }
+
     let mut out = json!({
         "otp_id": otp_id,
         "phone_masked": mask_phone(&phone),
-        "channel": body.channel.unwrap_or_else(|| "WHATSAPP".into()),
-        "expires_at": expires_at
+        "channel": channel,
+        "expires_at": expires_at,
+        "delivered": delivery.delivered,
+        "simulated": delivery.simulated,
+        "provider": delivery.provider
     });
-    if state.config.sandbox || !state.config.whatsapp_live() {
+    if let Some(ref mid) = delivery.message_id {
+        out["message_id"] = json!(mid);
+    }
+    if let Some(ref ec) = delivery.error_code {
+        out["error_code"] = json!(ec);
+    }
+    if simulated_allowed {
         out["dev_code"] = json!(code);
     }
     Json(out).into_response()
@@ -262,6 +354,8 @@ pub struct VerifyOtpPayload {
     pub otp_id: String,
     pub code: String,
 }
+
+const OTP_MAX_VERIFY_ATTEMPTS: u64 = 5;
 
 pub async fn verify_otp(
     State(state): State<Arc<AppState>>,
@@ -275,15 +369,47 @@ pub async fn verify_otp(
             "El código expiró. Solicita uno nuevo.",
         );
     };
+
+    if let Some(exp) = rec["expires_at"].as_str()
+        && let Ok(dt) = chrono::DateTime::parse_from_rfc3339(exp)
+        && dt.with_timezone(&Utc) <= Utc::now()
+    {
+        st.otps.remove(&body.otp_id);
+        return api_error(
+            StatusCode::GONE,
+            "OTP_EXPIRED",
+            "El código expiró. Solicita uno nuevo.",
+        );
+    }
+
+    if rec["verified"].as_bool().unwrap_or(false) {
+        return api_error(
+            StatusCode::CONFLICT,
+            "OTP_ALREADY_USED",
+            "Este código ya fue utilizado. Solicita uno nuevo si lo necesitas.",
+        );
+    }
+
     let expected = rec["code"].as_str().unwrap_or("");
     let submitted = body.code.trim();
-    if submitted != expected && !(state.config.sandbox && submitted == "123456") {
+    if expected.is_empty() || !safe_equal(submitted, expected) {
+        let attempts = rec["attempts"].as_u64().unwrap_or(0) + 1;
+        rec["attempts"] = json!(attempts);
+        if attempts >= OTP_MAX_VERIFY_ATTEMPTS {
+            st.otps.remove(&body.otp_id);
+            return api_error(
+                StatusCode::TOO_MANY_REQUESTS,
+                "OTP_MAX_ATTEMPTS",
+                "Demasiados intentos fallidos. Solicita un nuevo código.",
+            );
+        }
         return api_error(
             StatusCode::UNPROCESSABLE_ENTITY,
             "OTP_INVALID",
             "Código incorrecto. Revisa los 6 dígitos e inténtalo otra vez.",
         );
     }
+
     rec["verified"] = json!(true);
     let phone = rec["phone"].as_str().unwrap_or("").to_string();
     Json(json!({
@@ -1460,9 +1586,13 @@ pub async fn change_merchant_pin(
 
 pub async fn start_otp_pin_recovery(
     State(state): State<Arc<AppState>>,
-    Json(body): Json<SendOtpPayload>,
+    headers: HeaderMap,
+    Json(mut body): Json<SendOtpPayload>,
 ) -> Response {
-    send_otp(State(state), Json(body)).await
+    if body.purpose.as_deref().map(str::trim).unwrap_or("").is_empty() {
+        body.purpose = Some("PIN_RECOVERY".into());
+    }
+    send_otp(State(state), headers, Json(body)).await
 }
 
 #[derive(Debug, Deserialize)]
@@ -1480,13 +1610,32 @@ pub async fn complete_otp_pin_recovery(
         return api_error(StatusCode::UNPROCESSABLE_ENTITY, "PIN_WEAK", msg);
     }
     let mut st = state.store.write().await;
-    let Some(rec) = st.otps.get(&body.otp_id).cloned() else {
+    let Some(rec) = st.otps.get_mut(&body.otp_id) else {
         return api_error(StatusCode::NOT_FOUND, "OTP_NOT_FOUND", "El código expiró.");
     };
-    if rec["code"].as_str().unwrap_or("") != body.code.trim() {
+    if let Some(exp) = rec["expires_at"].as_str()
+        && let Ok(dt) = chrono::DateTime::parse_from_rfc3339(exp)
+        && dt.with_timezone(&Utc) <= Utc::now()
+    {
+        st.otps.remove(&body.otp_id);
+        return api_error(StatusCode::GONE, "OTP_EXPIRED", "El código expiró.");
+    }
+    let expected = rec["code"].as_str().unwrap_or("");
+    if expected.is_empty() || !safe_equal(body.code.trim(), expected) {
+        let attempts = rec["attempts"].as_u64().unwrap_or(0) + 1;
+        rec["attempts"] = json!(attempts);
+        if attempts >= OTP_MAX_VERIFY_ATTEMPTS {
+            st.otps.remove(&body.otp_id);
+            return api_error(
+                StatusCode::TOO_MANY_REQUESTS,
+                "OTP_MAX_ATTEMPTS",
+                "Demasiados intentos fallidos. Solicita un nuevo código.",
+            );
+        }
         return api_error(StatusCode::UNPROCESSABLE_ENTITY, "OTP_INVALID", "Código incorrecto.");
     }
     let phone = rec["phone"].as_str().unwrap_or("").to_string();
+    st.otps.remove(&body.otp_id);
     let new_hash = hash_pin(&state.config.pin_pepper, &body.new_pin).unwrap_or_default();
     let mut saved_m: Option<MerchantEntity> = None;
     for m in st.merchants.values_mut() {

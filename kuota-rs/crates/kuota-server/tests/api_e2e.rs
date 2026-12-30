@@ -54,6 +54,18 @@ async fn test_app_custom(
         whatsapp_app_secret: Some("test-meta-app-secret".into()),
         whatsapp_phone_number_id: None,
         whatsapp_access_token: None,
+        whatsapp_graph_base_url: "https://graph.facebook.com/v21.0".into(),
+        whatsapp_otp_template_name: "kuota_otp_auth".into(),
+        whatsapp_otp_template_lang: "es".into(),
+        whatsapp_otp_use_template: true,
+        whatsapp_otp_template_has_button: true,
+        whatsapp_otp_sms_fallback: false,
+        twilio_account_sid: None,
+        twilio_auth_token: None,
+        twilio_from_number: None,
+        twilio_api_base_url: "https://api.twilio.com/2010-04-01".into(),
+        otp_global_daily_cap: 2_000,
+        sms_daily_budget_usd_micros: 5_000_000,
         gemini_api_key: None,
         pay360_api_key: None,
         pay360_base_url: "https://sandbox.api.360pay.pe/v1".into(),
@@ -779,6 +791,9 @@ async fn frontend_original_v2_v3_full_parity_e2e() {
 
     let (st, _, otp) = json_call(&app, Method::POST, "/api/v1/onboarding/otp/send", None, Some(json!({ "phone": "988776655", "purpose": "REGISTER_MERCHANT" }))).await;
     assert_eq!(st, StatusCode::OK);
+    assert_eq!(otp["delivered"], false);
+    assert_eq!(otp["simulated"], true);
+    assert_eq!(otp["provider"], "SANDBOX");
     let (st, _, ver) = json_call(
         &app,
         Method::POST,
@@ -1578,6 +1593,18 @@ async fn launch_frentes_1_and_5_guards_e2e() {
         whatsapp_app_secret: None,
         whatsapp_phone_number_id: None,
         whatsapp_access_token: None,
+        whatsapp_graph_base_url: "https://graph.facebook.com/v21.0".into(),
+        whatsapp_otp_template_name: "kuota_otp_auth".into(),
+        whatsapp_otp_template_lang: "es".into(),
+        whatsapp_otp_use_template: true,
+        whatsapp_otp_template_has_button: true,
+        whatsapp_otp_sms_fallback: false,
+        twilio_account_sid: None,
+        twilio_auth_token: None,
+        twilio_from_number: None,
+        twilio_api_base_url: "https://api.twilio.com/2010-04-01".into(),
+        otp_global_daily_cap: 2_000,
+        sms_daily_budget_usd_micros: 5_000_000,
         gemini_api_key: None,
         pay360_api_key: None,
         pay360_base_url: "https://api.360pay.pe/v1".into(),
@@ -1742,4 +1769,260 @@ async fn rust_prod_sandbox_off_by_default_and_health_fails_visibly_without_db() 
     assert_eq!(deep_bad["storage_mode"], "DATABASE_UNREACHABLE");
     assert_eq!(deep_bad["database_connected"], false);
     assert!(deep_bad["database_error"].as_str().unwrap_or("").contains("No se pudo conectar"));
+}
+
+#[tokio::test]
+async fn rust_otp_real_delivery_no_123456_simulated_honest_and_phone_caps_e2e() {
+    use axum::{routing::post, Json as AxJson, Router};
+    use chrono::{Duration, Utc};
+    use kuota_server::state::OtpSendLogEntry;
+    use std::collections::HashMap;
+    use std::sync::Mutex;
+
+    // 1. Sandbox: envío simulado reporta delivered:false, simulated:true, y 123456 SIEMPRE falla
+    let sbx_app = test_app().await;
+    let (st, _, sbx_otp) = json_call(
+        &sbx_app,
+        Method::POST,
+        "/api/v1/onboarding/otp/send",
+        None,
+        Some(json!({ "phone": "987001122", "purpose": "REGISTER_MERCHANT" })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(sbx_otp["delivered"], false);
+    assert_eq!(sbx_otp["simulated"], true);
+    assert_eq!(sbx_otp["provider"], "SANDBOX");
+    let dev_code = sbx_otp["dev_code"].as_str().unwrap().to_string();
+    assert_ne!(dev_code, "123456");
+
+    // Código fijo 123456 rechazado incluso en sandbox
+    let (st_fixed, _, err_fixed) = json_call(
+        &sbx_app,
+        Method::POST,
+        "/api/v1/onboarding/otp/verify",
+        None,
+        Some(json!({ "otp_id": sbx_otp["otp_id"], "code": "123456" })),
+    )
+    .await;
+    assert_eq!(st_fixed, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(err_fixed["error"]["code"], "OTP_INVALID");
+
+    // Cooldown 60 s inmediato al mismo teléfono -> 429 OTP_COOLDOWN con Retry-After
+    let (st_cool, hdrs_cool, err_cool) = json_call(
+        &sbx_app,
+        Method::POST,
+        "/api/v1/onboarding/otp/send",
+        None,
+        Some(json!({ "phone": "987001122", "purpose": "REGISTER_MERCHANT" })),
+    )
+    .await;
+    assert_eq!(st_cool, StatusCode::TOO_MANY_REQUESTS);
+    assert_eq!(err_cool["error"]["code"], "OTP_COOLDOWN");
+    assert!(hdrs_cool.contains_key(header::RETRY_AFTER));
+
+    // Código real generado sí verifica correctamente
+    let (st_ok, _, ok_ver) = json_call(
+        &sbx_app,
+        Method::POST,
+        "/api/v1/onboarding/otp/verify",
+        None,
+        Some(json!({ "otp_id": sbx_otp["otp_id"], "code": dev_code })),
+    )
+    .await;
+    assert_eq!(st_ok, StatusCode::OK);
+    assert_eq!(ok_ver["verified"], true);
+
+    // 2. Producción sin Meta ni Twilio -> 502 OTP_DELIVERY_FAILED, sin dev_code, sin OTP guardado
+    let prod_env: HashMap<String, String> =
+        [("RAILWAY_ENVIRONMENT".to_string(), "production".to_string())]
+            .into_iter()
+            .collect();
+    let prod_state = Arc::new(AppState::initialize(AppConfig::from_lookup(|k| prod_env.get(k).cloned(), true)).await);
+    let prod_app = build_app(prod_state.clone());
+
+    let (st_pfail, _, pfail) = json_call(
+        &prod_app,
+        Method::POST,
+        "/api/v1/onboarding/otp/send",
+        None,
+        Some(json!({ "phone": "987002233", "purpose": "REGISTER_MERCHANT" })),
+    )
+    .await;
+    assert_eq!(st_pfail, StatusCode::BAD_GATEWAY);
+    assert_eq!(pfail["delivered"], false);
+    assert_eq!(pfail["simulated"], false);
+    assert_eq!(pfail["error"]["code"], "OTP_DELIVERY_FAILED");
+    assert!(pfail.get("dev_code").is_none());
+    assert!(prod_state.store.read().await.otps.is_empty());
+
+    // 3. Topes 5/hora y 10/día por teléfono en HTTP real (inyectando timestamps pasados en otp_send_log)
+    {
+        let now = Utc::now();
+        let mut st_w = prod_state.store.write().await;
+        for mins_ago in [50, 40, 30, 20, 10] {
+            st_w.otp_send_log.push(OtpSendLogEntry {
+                id: format!("osl_h_{mins_ago}"),
+                phone: "987003344".into(),
+                ip: None,
+                purpose: "REGISTER".into(),
+                provider: "META_WHATSAPP".into(),
+                delivered: true,
+                error_code: None,
+                cost_usd_micros: 0,
+                created_at: now - Duration::minutes(mins_ago),
+            });
+        }
+        for hrs_ago in [14, 13, 12, 11, 10, 9, 8, 7, 6, 5] {
+            st_w.otp_send_log.push(OtpSendLogEntry {
+                id: format!("osl_d_{hrs_ago}"),
+                phone: "987004455".into(),
+                ip: None,
+                purpose: "REGISTER".into(),
+                provider: "META_WHATSAPP".into(),
+                delivered: true,
+                error_code: None,
+                cost_usd_micros: 0,
+                created_at: now - Duration::hours(hrs_ago),
+            });
+        }
+    }
+    let (st_hr, _, err_hr) = json_call(
+        &prod_app,
+        Method::POST,
+        "/api/v1/onboarding/otp/send",
+        None,
+        Some(json!({ "phone": "987003344" })),
+    )
+    .await;
+    assert_eq!(st_hr, StatusCode::TOO_MANY_REQUESTS);
+    assert_eq!(err_hr["error"]["code"], "OTP_HOURLY_CAP");
+
+    let (st_day, _, err_day) = json_call(
+        &prod_app,
+        Method::POST,
+        "/api/v1/onboarding/otp/send",
+        None,
+        Some(json!({ "phone": "987004455" })),
+    )
+    .await;
+    assert_eq!(st_day, StatusCode::TOO_MANY_REQUESTS);
+    assert_eq!(err_day["error"]["code"], "OTP_DAILY_CAP");
+
+    // 4. Envío REAL a Meta WhatsApp Cloud API (mock HTTP local) + no fallback a SMS en error Meta 132001
+    let captured_wa: Arc<Mutex<Vec<Value>>> = Arc::new(Mutex::new(Vec::new()));
+    let wa_mode: Arc<Mutex<String>> = Arc::new(Mutex::new("OK".into()));
+    let sms_calls: Arc<Mutex<usize>> = Arc::new(Mutex::new(0));
+
+    let wa_cap_c = captured_wa.clone();
+    let wa_mode_c = wa_mode.clone();
+    let sms_calls_c = sms_calls.clone();
+    let mock_router = Router::new()
+        .route(
+            "/v21.0/{pid}/messages",
+            post(move |AxJson(body): AxJson<Value>| {
+                let cap = wa_cap_c.clone();
+                let mode = wa_mode_c.clone();
+                async move {
+                    cap.lock().unwrap().push(body);
+                    let m = mode.lock().unwrap().clone();
+                    if m == "META_132001" {
+                        (
+                            StatusCode::BAD_REQUEST,
+                            AxJson(json!({ "error": { "code": 132001, "message": "Template name does not exist" } })),
+                        )
+                    } else {
+                        (
+                            StatusCode::OK,
+                            AxJson(json!({ "messages": [{ "id": "wamid.real_test_001" }] })),
+                        )
+                    }
+                }
+            }),
+        )
+        .route(
+            "/2010-04-01/Accounts/{sid}/Messages.json",
+            post(move || {
+                let cnt = sms_calls_c.clone();
+                async move {
+                    *cnt.lock().unwrap() += 1;
+                    (StatusCode::CREATED, AxJson(json!({ "sid": "SM_TEST_001" })))
+                }
+            }),
+        );
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(async move {
+        let _ = axum::serve(listener, mock_router).await;
+    });
+
+    let live_env: HashMap<String, String> = [
+        ("RAILWAY_ENVIRONMENT".to_string(), "production".to_string()),
+        ("WHATSAPP_PHONE_NUMBER_ID".to_string(), "10987654321".to_string()),
+        ("WHATSAPP_ACCESS_TOKEN".to_string(), "EAATEST_LIVE_TOKEN".to_string()),
+        ("WHATSAPP_GRAPH_BASE_URL".to_string(), format!("http://{addr}/v21.0")),
+        ("WHATSAPP_OTP_SMS_FALLBACK".to_string(), "1".to_string()),
+        ("TWILIO_ACCOUNT_SID".to_string(), "AC_TEST".to_string()),
+        ("TWILIO_AUTH_TOKEN".to_string(), "AUTH_TEST".to_string()),
+        ("TWILIO_FROM_NUMBER".to_string(), "+15005550006".to_string()),
+        ("TWILIO_API_BASE_URL".to_string(), format!("http://{addr}/2010-04-01")),
+    ]
+    .into_iter()
+    .collect();
+    let live_app = build_app(Arc::new(
+        AppState::initialize(AppConfig::from_lookup(|k| live_env.get(k).cloned(), true)).await,
+    ));
+
+    // 4a. Meta responde 200 -> delivered: true, simulated: false, sin dev_code, código real enviado por HTTP
+    let (st_live, _, live_otp) = json_call(
+        &live_app,
+        Method::POST,
+        "/api/v1/onboarding/otp/send",
+        None,
+        Some(json!({ "phone": "987005566", "purpose": "REGISTER_MERCHANT" })),
+    )
+    .await;
+    assert_eq!(st_live, StatusCode::OK);
+    assert_eq!(live_otp["delivered"], true);
+    assert_eq!(live_otp["simulated"], false);
+    assert_eq!(live_otp["provider"], "META_WHATSAPP");
+    assert_eq!(live_otp["message_id"], "wamid.real_test_001");
+    assert!(live_otp.get("dev_code").is_none());
+
+    let sent_payload = captured_wa.lock().unwrap()[0].clone();
+    assert_eq!(sent_payload["to"], "51987005566");
+    assert_eq!(sent_payload["type"], "template");
+    let sent_code = sent_payload["template"]["components"][0]["parameters"][0]["text"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    assert_eq!(sent_code.len(), 6);
+
+    let (st_lv, _, lv) = json_call(
+        &live_app,
+        Method::POST,
+        "/api/v1/onboarding/otp/verify",
+        None,
+        Some(json!({ "otp_id": live_otp["otp_id"], "code": sent_code })),
+    )
+    .await;
+    assert_eq!(st_lv, StatusCode::OK);
+    assert_eq!(lv["verified"], true);
+
+    // 4b. Meta devuelve 132001 -> NO cae a SMS ni con WHATSAPP_OTP_SMS_FALLBACK=1, responde 502 con error real
+    *wa_mode.lock().unwrap() = "META_132001".into();
+    let (st_merr, _, merr) = json_call(
+        &live_app,
+        Method::POST,
+        "/api/v1/onboarding/otp/send",
+        None,
+        Some(json!({ "phone": "987006677", "purpose": "REGISTER_MERCHANT" })),
+    )
+    .await;
+    assert_eq!(st_merr, StatusCode::BAD_GATEWAY);
+    assert_eq!(merr["delivered"], false);
+    assert_eq!(merr["error_code"], "132001");
+    assert_eq!(merr["error"]["code"], "OTP_DELIVERY_FAILED");
+    assert_eq!(*sms_calls.lock().unwrap(), 0, "132001 jamás debe caer a Twilio SMS");
 }

@@ -196,6 +196,18 @@ pub struct AppConfig {
     pub whatsapp_app_secret: Option<String>,
     pub whatsapp_phone_number_id: Option<String>,
     pub whatsapp_access_token: Option<String>,
+    pub whatsapp_graph_base_url: String,
+    pub whatsapp_otp_template_name: String,
+    pub whatsapp_otp_template_lang: String,
+    pub whatsapp_otp_use_template: bool,
+    pub whatsapp_otp_template_has_button: bool,
+    pub whatsapp_otp_sms_fallback: bool,
+    pub twilio_account_sid: Option<String>,
+    pub twilio_auth_token: Option<String>,
+    pub twilio_from_number: Option<String>,
+    pub twilio_api_base_url: String,
+    pub otp_global_daily_cap: u32,
+    pub sms_daily_budget_usd_micros: i64,
     pub gemini_api_key: Option<String>,
     pub pay360_api_key: Option<String>,
     pub pay360_base_url: String,
@@ -335,6 +347,35 @@ impl AppConfig {
                 .or_else(|| opt_lookup(&lookup, "META_APP_SECRET")),
             whatsapp_phone_number_id: opt_lookup(&lookup, "WHATSAPP_PHONE_NUMBER_ID"),
             whatsapp_access_token: opt_lookup(&lookup, "WHATSAPP_ACCESS_TOKEN"),
+            whatsapp_graph_base_url: opt_lookup(&lookup, "WHATSAPP_GRAPH_BASE_URL")
+                .unwrap_or_else(|| "https://graph.facebook.com/v21.0".into()),
+            whatsapp_otp_template_name: opt_lookup(&lookup, "WHATSAPP_OTP_TEMPLATE_NAME")
+                .unwrap_or_else(|| "kuota_otp_auth".into()),
+            whatsapp_otp_template_lang: opt_lookup(&lookup, "WHATSAPP_OTP_TEMPLATE_LANG")
+                .unwrap_or_else(|| "es".into()),
+            whatsapp_otp_use_template: opt_lookup(&lookup, "WHATSAPP_OTP_USE_TEMPLATE")
+                .map(|v| v != "0" && !v.eq_ignore_ascii_case("false"))
+                .unwrap_or(true),
+            whatsapp_otp_template_has_button: opt_lookup(&lookup, "WHATSAPP_OTP_TEMPLATE_HAS_BUTTON")
+                .map(|v| v != "0" && !v.eq_ignore_ascii_case("false"))
+                .unwrap_or(true),
+            whatsapp_otp_sms_fallback: opt_lookup(&lookup, "WHATSAPP_OTP_SMS_FALLBACK")
+                .as_deref()
+                .map(is_truthy)
+                .unwrap_or(false),
+            twilio_account_sid: opt_lookup(&lookup, "TWILIO_ACCOUNT_SID"),
+            twilio_auth_token: opt_lookup(&lookup, "TWILIO_AUTH_TOKEN"),
+            twilio_from_number: opt_lookup(&lookup, "TWILIO_FROM_NUMBER"),
+            twilio_api_base_url: opt_lookup(&lookup, "TWILIO_API_BASE_URL")
+                .unwrap_or_else(|| "https://api.twilio.com/2010-04-01".into()),
+            otp_global_daily_cap: opt_lookup(&lookup, "KUOTA_OTP_GLOBAL_DAILY_CAP")
+                .and_then(|v| v.parse().ok())
+                .unwrap_or(2_000),
+            sms_daily_budget_usd_micros: opt_lookup(&lookup, "KUOTA_SMS_DAILY_BUDGET_USD")
+                .and_then(|v| v.parse::<f64>().ok())
+                .filter(|v| v.is_finite() && *v >= 0.0)
+                .map(|v| (v * 1_000_000.0).round() as i64)
+                .unwrap_or(5_000_000),
             gemini_api_key: opt_lookup(&lookup, "GEMINI_API_KEY"),
             pay360_api_key: opt_lookup(&lookup, "KUOTA_360PAY_API_KEY"),
             pay360_base_url: opt_lookup(&lookup, "KUOTA_360PAY_BASE_URL")
@@ -364,6 +405,12 @@ impl AppConfig {
 
     pub fn whatsapp_live(&self) -> bool {
         self.whatsapp_phone_number_id.is_some() && self.whatsapp_access_token.is_some()
+    }
+
+    pub fn twilio_live(&self) -> bool {
+        self.twilio_account_sid.is_some()
+            && self.twilio_auth_token.is_some()
+            && self.twilio_from_number.is_some()
     }
 
     pub fn livekit_live(&self) -> bool {

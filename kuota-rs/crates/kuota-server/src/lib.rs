@@ -3,6 +3,7 @@
 
 pub mod config;
 pub mod db;
+pub mod otp;
 pub mod routes;
 pub mod security;
 pub mod state;

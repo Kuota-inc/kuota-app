@@ -39,6 +39,19 @@ pub struct IdempotencyEntry {
     pub expires_at: chrono::DateTime<Utc>,
 }
 
+#[derive(Debug, Clone)]
+pub struct OtpSendLogEntry {
+    pub id: String,
+    pub phone: String,
+    pub ip: Option<String>,
+    pub purpose: String,
+    pub provider: String,
+    pub delivered: bool,
+    pub error_code: Option<String>,
+    pub cost_usd_micros: i64,
+    pub created_at: chrono::DateTime<Utc>,
+}
+
 #[derive(Debug, Default)]
 pub struct MemoryStore {
     pub merchants: HashMap<String, MerchantEntity>,
@@ -80,6 +93,7 @@ pub struct MemoryStore {
     // Paridad 1:1 completa con frontend/src/ (Onboarding, OTP, ERP, POS, Agente, Comprador, Fase 4)
     pub onboarding_sessions: HashMap<String, serde_json::Value>,
     pub otps: HashMap<String, serde_json::Value>,
+    pub otp_send_log: Vec<OtpSendLogEntry>,
     pub merchant_extras: HashMap<String, serde_json::Value>,
     pub buyer_extras: HashMap<String, serde_json::Value>,
     pub payment_link_extras: HashMap<String, serde_json::Value>,

@@ -783,6 +783,114 @@ pub async fn persist_bank_entry(pool: &PgPool, e: &BankEntryRecord, dedupe_hash:
     .await;
 }
 
+/// Persiste un intento de envío OTP en `public.otp_send_log` (migración 0070).
+pub async fn insert_otp_send_log(pool: &PgPool, entry: &crate::state::OtpSendLogEntry) {
+    let _ = sqlx::query(
+        "INSERT INTO public.otp_send_log
+         (id, phone, ip, purpose, provider, delivered, error_code, cost_usd_micros, created_at)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)
+         ON CONFLICT (id) DO NOTHING",
+    )
+    .bind(&entry.id)
+    .bind(&entry.phone)
+    .bind(&entry.ip)
+    .bind(&entry.purpose)
+    .bind(&entry.provider)
+    .bind(entry.delivered)
+    .bind(&entry.error_code)
+    .bind(entry.cost_usd_micros)
+    .bind(entry.created_at.to_rfc3339())
+    .execute(pool)
+    .await;
+}
+
+/// Consulta en `public.otp_send_log` los conteos por teléfono (última hora, últimas 24 h),
+/// conteo global del día UTC y último envío al teléfono.
+pub async fn query_otp_cap_counts(
+    pool: &PgPool,
+    phone: &str,
+    now: chrono::DateTime<Utc>,
+) -> Option<(usize, usize, usize, Option<chrono::DateTime<Utc>>)> {
+    let since_hour = (now - Duration::hours(1)).to_rfc3339();
+    let since_day_rolling = (now - Duration::hours(24)).to_rfc3339();
+    let since_utc_day = now
+        .date_naive()
+        .and_hms_opt(0, 0, 0)?
+        .and_utc()
+        .to_rfc3339();
+
+    let hour_cnt: i64 = sqlx::query(
+        "SELECT COUNT(*)::BIGINT AS cnt FROM public.otp_send_log WHERE phone = $1 AND created_at >= $2",
+    )
+    .bind(phone)
+    .bind(&since_hour)
+    .fetch_one(pool)
+    .await
+    .ok()?
+    .try_get("cnt")
+    .unwrap_or(0);
+
+    let day_cnt: i64 = sqlx::query(
+        "SELECT COUNT(*)::BIGINT AS cnt FROM public.otp_send_log WHERE phone = $1 AND created_at >= $2",
+    )
+    .bind(phone)
+    .bind(&since_day_rolling)
+    .fetch_one(pool)
+    .await
+    .ok()?
+    .try_get("cnt")
+    .unwrap_or(0);
+
+    let global_cnt: i64 = sqlx::query(
+        "SELECT COUNT(*)::BIGINT AS cnt FROM public.otp_send_log WHERE created_at >= $1",
+    )
+    .bind(&since_utc_day)
+    .fetch_one(pool)
+    .await
+    .ok()?
+    .try_get("cnt")
+    .unwrap_or(0);
+
+    let latest_raw: Option<String> = sqlx::query(
+        "SELECT created_at FROM public.otp_send_log WHERE phone = $1 ORDER BY created_at DESC LIMIT 1",
+    )
+    .bind(phone)
+    .fetch_optional(pool)
+    .await
+    .ok()
+    .flatten()
+    .and_then(|r| r.try_get::<String, _>("created_at").ok());
+
+    let latest = latest_raw
+        .as_deref()
+        .and_then(|s| chrono::DateTime::parse_from_rfc3339(s).ok())
+        .map(|dt| dt.with_timezone(&Utc));
+
+    Some((
+        hour_cnt.max(0) as usize,
+        day_cnt.max(0) as usize,
+        global_cnt.max(0) as usize,
+        latest,
+    ))
+}
+
+/// Gasto acumulado de SMS hoy (UTC) en microdólares en `public.otp_send_log`.
+pub async fn query_sms_daily_spent_micros(
+    pool: &PgPool,
+    since_utc_day: chrono::DateTime<Utc>,
+) -> Option<i64> {
+    let row = sqlx::query(
+        "SELECT COALESCE(SUM(cost_usd_micros), 0)::BIGINT AS spent
+         FROM public.otp_send_log
+         WHERE provider = 'TWILIO_SMS' AND created_at >= $1",
+    )
+    .bind(since_utc_day.to_rfc3339())
+    .fetch_one(pool)
+    .await
+    .ok()?;
+    Some(row.try_get::<i64, _>("spent").unwrap_or(0).max(0))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
