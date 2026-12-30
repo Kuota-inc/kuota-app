@@ -35,7 +35,7 @@ process.env.DIDIT_BASE_URL = `http://127.0.0.1:${(diditMock.address() as Address
 const { useTestDatabase } = await import('./helpers.js');
 const dropTestDatabase = await useTestDatabase();
 const { createApp } = await import('../src/app.js');
-const { closeDatabases } = await import('../src/db/database.js');
+const { db, closeDatabases } = await import('../src/db/database.js');
 const { resetRateLimits } = await import('../src/security/guards.js');
 
 let base = '';
@@ -120,6 +120,8 @@ describe('Crédito: dueño y validación', () => {
   test('pagar cuota o liquidar compra de otro comercio o inexistente es 404 y no mueve la línea', async () => {
     const victim = await register('930000003', '73000003', '739164');
     const attacker = await register('930000004', '73000004', '739164');
+    // Frente 3: crédito exige identidad Nivel 2 verificada.
+    await db.prepare('UPDATE merchant_profiles SET identity_level = 2 WHERE id IN (?, ?)').run(victim.merchantId, attacker.merchantId);
     const v = { 'X-Merchant-Id': victim.merchantId };
     const att = { 'X-Merchant-Id': attacker.merchantId };
 
@@ -144,6 +146,7 @@ describe('Crédito: dueño y validación', () => {
 
   test('compras simultáneas no superan el límite ni la regla de una compra activa', async () => {
     const m = await register('930000005', '73000005', '739164');
+    await db.prepare('UPDATE merchant_profiles SET identity_level = 2 WHERE id = ?').run(m.merchantId);
     const h = { 'X-Merchant-Id': m.merchantId };
     const results = await Promise.all(
       Array.from({ length: 6 }, (_, i) =>
@@ -696,6 +699,7 @@ describe('Remediación P1: PIN reforzado, congelación de cuenta, idempotencia c
   test('P1-10: dos peticiones simultáneas con el mismo Idempotency-Key reciben la misma respuesta', async () => {
     await resetRateLimits();
     const m = await register('930000052', '73000052', '739164');
+    await db.prepare('UPDATE merchant_profiles SET identity_level = 1 WHERE id = ?').run(m.merchantId);
     const login = await call('POST', '/auth/sessions', { pin: '739164', phone: '+51930000052', device_id: DEVICE });
     const hdr = { Authorization: `Bearer ${login.body.access_token}`, 'X-Device-Id': DEVICE, 'Idempotency-Key': 'idem-concurrent-limits-001' };
     const body = { per_tx_cents: 20000, daily_cents: 80000, daily_count: 10 };

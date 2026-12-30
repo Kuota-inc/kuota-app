@@ -21,7 +21,7 @@ process.env.NODE_ENV = 'test';
 const { useTestDatabase } = await import('./helpers.js');
 const dropTestDatabase = await useTestDatabase();
 const { createApp } = await import('../src/app.js');
-const { closeDatabases } = await import('../src/db/database.js');
+const { db, closeDatabases } = await import('../src/db/database.js');
 const { secrets } = await import('../src/security/config.js');
 
 let base = '';
@@ -65,9 +65,11 @@ describe('Kuota App v2 — Comercio unificado, Agente, Boletas y Comprador', () 
   let buyerHeaders: Record<string, string> = {};
 
   test('A4 OTP: envía y verifica código de 6 dígitos por celular', async () => {
-    const sent = await call('POST', '/onboarding/otp/send', { phone: '988112233', purpose: 'REGISTER_MERCHANT', channel: 'WHATSAPP' });
+    const sent = await call('POST', '/onboarding/otp/send', { phone: '988112234', purpose: 'REGISTER_MERCHANT', channel: 'WHATSAPP' });
     assert.equal(sent.status, 201);
     assert.ok(sent.body.otp_id);
+    assert.equal(sent.body.simulated, true);
+    assert.equal(sent.body.delivered, false);
     assert.match(sent.body.dev_code, /^\d{6}$/);
 
     const wrong = await call('POST', '/onboarding/otp/verify', { otp_id: sent.body.otp_id, code: '000000' });
@@ -268,7 +270,8 @@ describe('Kuota App v2 — Comercio unificado, Agente, Boletas y Comprador', () 
     assert.equal(posSub.status, 201);
     assert.equal(posSub.body.payment_method, 'CARD');
 
-    // Configurar serie de facturación en P3
+    // Configurar serie de facturación en P3 y elevar identidad a Nivel 1 (Frente 3: Nivel 0 no cobra)
+    await db.prepare('UPDATE merchant_profiles SET identity_level = 1 WHERE id = ?').run(merchantId);
     const bill = await call('PUT', '/merchants/me/billing', { billing_series: 'B002', billing_email: 'ventas@modasmaria.pe', billing_enabled: true }, merchantHeaders);
     assert.equal(bill.status, 200);
     assert.equal(bill.body.billing_series, 'B002');
@@ -681,6 +684,7 @@ describe('Kuota App v2 — Comercio unificado, Agente, Boletas y Comprador', () 
     assert.equal(sub2.status, 201);
     const bill2 = await call('PUT', '/merchants/me/billing', { billing_series: 'B002', billing_email: 'ventas@modassur.pe', billing_enabled: true }, m2Headers);
     assert.equal(bill2.status, 200);
+    await db.prepare('UPDATE merchant_profiles SET identity_level = 1 WHERE id = ?').run(m2Headers['X-Merchant-Id']);
     const sess2 = await call('POST', '/auth/sessions', { pin: '582914', phone: '+51988776655', device_id: DEV2 }, m2Headers);
     assert.equal(sess2.status, 201);
     m2Headers['X-Merchant-Token'] = sess2.body.identity_token;
