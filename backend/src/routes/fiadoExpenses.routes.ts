@@ -71,7 +71,9 @@ fiadoExpensesRouter.post('/expenses', async (req, res) => {
     description: req.body?.description,
     amount_cents: Number(req.body?.amount_cents),
     channel: req.body?.channel,
-    occurred_at: req.body?.occurred_at
+    occurred_at: req.body?.occurred_at,
+    tags: req.body?.tags,
+    note: req.body?.note
   });
   res.status(201).json({ expense: item });
 });

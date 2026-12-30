@@ -1180,7 +1180,11 @@ export const SalesScreen: React.FC<SalesScreenProps> = ({
       />
       <CounterModeSheet open={counterOpen} onClose={() => setCounterOpen(false)} />
       <FiadoSheet open={fiadoOpen} onClose={() => setFiadoOpen(false)} onDataChanged={loadSummary} />
-      <ExpensesSheet open={expensesOpen} onClose={() => setExpensesOpen(false)} />
+      <ExpensesSheet
+        open={expensesOpen}
+        onClose={() => setExpensesOpen(false)}
+        onOpen={() => setExpensesOpen(true)}
+      />
       <CustomerCrmSheet open={crmOpen} onClose={() => setCrmOpen(false)} />
       <AccountingMonthlySheet open={accountingOpen} onClose={() => setAccountingOpen(false)} />
       <BarcodeQuickPosSheet

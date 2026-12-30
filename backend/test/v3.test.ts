@@ -1617,18 +1617,48 @@ describe('Kuota App v3 — Fases 3 y 4 completas', () => {
     assert.equal(payPart.body.remaining_cents, 7_000);
     assert.ok(payPart.body.sale_id);
 
-    // 3. Gastos diarios + impacto en Utilidad Neta del Cierre de Caja
+    // 3. Gastos diarios + etiquetas/nota/fecha + impacto en Utilidad Neta del Cierre de Caja
+    const badExpDesc = await call(
+      'POST',
+      '/merchants/me/expenses',
+      { category: 'MERCADERIA', description: 'a', amount_cents: 500, channel: 'CASH' },
+      merchantA.headers
+    );
+    assert.equal(badExpDesc.status, 422);
+    assert.equal(badExpDesc.body?.error?.code, 'DESCRIPTION_REQUIRED');
+
+    const badExpAmt = await call(
+      'POST',
+      '/merchants/me/expenses',
+      { category: 'MERCADERIA', description: 'Café', amount_cents: 9, channel: 'CASH' },
+      merchantA.headers
+    );
+    assert.equal(badExpAmt.status, 422);
+    assert.equal(badExpAmt.body?.error?.code, 'AMOUNT_INVALID');
+
     const exp = await call(
       'POST',
       '/merchants/me/expenses',
-      { category: 'PROVEEDOR', description: 'Pago distribuidor gaseosas', amount_cents: 3_500, channel: 'CASH' },
+      {
+        category: 'PROVEEDOR',
+        description: 'Pago distribuidor gaseosas',
+        amount_cents: 3_500,
+        channel: 'CASH',
+        tags: ['mayorista', 'Urgente', 'mayorista'],
+        note: 'Factura F001-123'
+      },
       merchantA.headers
     );
     assert.equal(exp.status, 201);
+    assert.deepEqual(exp.body.expense.tags, ['mayorista', 'Urgente']);
+    assert.equal(exp.body.expense.note, 'Factura F001-123');
 
     const expList = await call('GET', '/merchants/me/expenses?period=today', undefined, merchantA.headers);
     assert.equal(expList.status, 200);
     assert.ok(expList.body.total_cents >= 3_500);
+    const savedExp = (expList.body.items as Array<Record<string, any>>).find((x) => x.id === exp.body.expense.id);
+    assert.deepEqual(savedExp?.tags, ['mayorista', 'Urgente']);
+    assert.equal(savedExp?.note, 'Factura F001-123');
 
     const closeWithNet = await call('GET', '/merchants/me/daily-close', undefined, merchantA.headers);
     assert.equal(closeWithNet.status, 200);

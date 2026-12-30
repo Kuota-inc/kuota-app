@@ -754,6 +754,9 @@ export const v2Api = {
     description: string;
     amount_cents: number;
     channel?: 'CASH' | 'YAPE' | 'PLIN' | 'BANK';
+    occurred_at?: string;
+    tags?: string[];
+    note?: string;
   }) =>
     apiRequest<{ expense: ExpenseItem }>('/merchants/me/expenses', {
       method: 'POST',
@@ -878,6 +881,8 @@ export interface ExpenseItem {
   description: string;
   amount_cents: number;
   channel: string;
+  tags?: string[];
+  note?: string | null;
   occurred_at: string;
 }
 

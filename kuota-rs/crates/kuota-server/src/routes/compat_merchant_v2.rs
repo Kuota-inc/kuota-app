@@ -1541,23 +1541,154 @@ pub async fn delete_receivable(
     Json(json!({ "cancelled": true })).into_response()
 }
 
+const EXPENSE_CATEGORIES: &[&str] = &[
+    "MERCADERIA",
+    "PROVEEDOR",
+    "SERVICIOS",
+    "PERSONAL",
+    "ALQUILER",
+    "OTROS",
+];
+const EXPENSE_CHANNELS: &[&str] = &["CASH", "YAPE", "PLIN", "BANK"];
+const MAX_EXPENSE_CENTS: i64 = 999_999_999;
+
+fn sanitize_expense_tags(val: Option<&Value>) -> Vec<String> {
+    let Some(arr) = val.and_then(Value::as_array) else {
+        return Vec::new();
+    };
+    let mut seen = std::collections::HashSet::new();
+    let mut out = Vec::new();
+    for item in arr {
+        let Some(raw) = item.as_str() else {
+            continue;
+        };
+        let cleaned: String = raw
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ")
+            .chars()
+            .take(24)
+            .collect();
+        if cleaned.is_empty() {
+            continue;
+        }
+        let key = cleaned.to_lowercase();
+        if seen.insert(key) {
+            out.push(cleaned);
+            if out.len() >= 5 {
+                break;
+            }
+        }
+    }
+    out
+}
+
+fn normalize_expense_occurred_at(raw: Option<&str>, fallback: chrono::DateTime<Utc>) -> chrono::DateTime<Utc> {
+    let Some(s) = raw.map(str::trim).filter(|v| !v.is_empty()) else {
+        return fallback;
+    };
+    if let Ok(dt) = chrono::DateTime::parse_from_rfc3339(s) {
+        return dt.with_timezone(&Utc);
+    }
+    if let Ok(nd) = chrono::NaiveDate::parse_from_str(s, "%Y-%m-%d") {
+        if let Some(ndt) = nd.and_hms_opt(17, 0, 0) {
+            return chrono::DateTime::from_naive_utc_and_offset(ndt, Utc);
+        }
+    }
+    fallback
+}
+
 pub async fn get_expenses(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
+    Query(q): Query<HashMap<String, String>>,
 ) -> Response {
     let mid = match require_session(&state, &headers, UserRole::Merchant).await {
         Ok(id) => id,
         Err(r) => return r,
     };
+    let period = match q.get("period").map(|s| s.to_lowercase()).as_deref() {
+        Some("week") => "week",
+        Some("month") => "month",
+        _ => "today",
+    };
+    let now_lima = Utc::now() - Duration::hours(5);
+    let base_date = q
+        .get("date")
+        .and_then(|s| chrono::NaiveDate::parse_from_str(s.trim(), "%Y-%m-%d").ok())
+        .unwrap_or_else(|| now_lima.date_naive());
+    let days_back: i64 = match period {
+        "month" => 29,
+        "week" => 6,
+        _ => 0,
+    };
+    let start_naive = (base_date - Duration::days(days_back))
+        .and_hms_opt(5, 0, 0)
+        .unwrap();
+    let end_naive = (base_date + Duration::days(1))
+        .and_hms_opt(5, 0, 0)
+        .unwrap();
+    let start_utc = chrono::DateTime::<Utc>::from_naive_utc_and_offset(start_naive, Utc);
+    let end_utc = chrono::DateTime::<Utc>::from_naive_utc_and_offset(end_naive, Utc);
+
     let st = state.store.read().await;
-    let items = st
+    let raw_items = st
         .merchant_extras
         .get(&mid)
         .and_then(|e| e["expenses"].as_array())
         .cloned()
         .unwrap_or_default();
-    let total: i64 = items.iter().filter_map(|e| e["amount_cents"].as_i64()).sum();
-    Json(json!({ "total_cents": total, "count": items.len(), "items": items })).into_response()
+
+    let mut items: Vec<(chrono::DateTime<Utc>, Value)> = Vec::new();
+    for item in raw_items {
+        let ts_str = item["occurred_at"]
+            .as_str()
+            .or_else(|| item["created_at"].as_str());
+        let dt = ts_str
+            .and_then(|s| chrono::DateTime::parse_from_rfc3339(s).ok())
+            .map(|d| d.with_timezone(&Utc))
+            .unwrap_or_else(Utc::now);
+        if dt >= start_utc && dt < end_utc {
+            let mut normalized = item.clone();
+            if let Some(obj) = normalized.as_object_mut() {
+                if obj.get("occurred_at").and_then(Value::as_str).is_none() {
+                    obj.insert("occurred_at".into(), json!(dt.to_rfc3339()));
+                }
+                if !obj.contains_key("tags") {
+                    obj.insert("tags".into(), json!([]));
+                }
+                if !obj.contains_key("note") {
+                    obj.insert("note".into(), Value::Null);
+                }
+            }
+            items.push((dt, normalized));
+        }
+    }
+    items.sort_by(|a, b| b.0.cmp(&a.0));
+    items.truncate(100);
+
+    let mut total: i64 = 0;
+    let mut by_category: HashMap<String, i64> = HashMap::new();
+    let out_items: Vec<Value> = items
+        .into_iter()
+        .map(|(_, it)| {
+            let c = it["amount_cents"].as_i64().unwrap_or(0).max(0);
+            total = total.saturating_add(c);
+            let cat = it["category"].as_str().unwrap_or("OTROS").to_string();
+            *by_category.entry(cat).or_insert(0) += c;
+            it
+        })
+        .collect();
+
+    Json(json!({
+        "period": period,
+        "date": base_date.format("%Y-%m-%d").to_string(),
+        "total_cents": total,
+        "count": out_items.len(),
+        "by_category": by_category,
+        "items": out_items
+    }))
+    .into_response()
 }
 
 pub async fn create_expense(
@@ -1569,13 +1700,61 @@ pub async fn create_expense(
         Ok(id) => id,
         Err(r) => return r,
     };
+    let desc: String = body["description"]
+        .as_str()
+        .unwrap_or("")
+        .trim()
+        .chars()
+        .take(140)
+        .collect();
+    if desc.chars().count() < 2 {
+        return api_error(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "DESCRIPTION_REQUIRED",
+            "Describe brevemente el gasto (ej. Panadero, Luz, Mercadería).",
+        );
+    }
+    let amount_cents = body["amount_cents"].as_i64().unwrap_or(0);
+    if !(10..=MAX_EXPENSE_CENTS).contains(&amount_cents) {
+        return api_error(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "AMOUNT_INVALID",
+            "Ingresa un monto de gasto válido (entre S/ 0.10 y S/ 9,999,999.99).",
+        );
+    }
+    let raw_cat = body["category"]
+        .as_str()
+        .unwrap_or("MERCADERIA")
+        .to_uppercase();
+    let category = if EXPENSE_CATEGORIES.contains(&raw_cat.as_str()) {
+        raw_cat
+    } else {
+        "OTROS".to_string()
+    };
+    let raw_ch = body["channel"].as_str().unwrap_or("CASH").to_uppercase();
+    let channel = if EXPENSE_CHANNELS.contains(&raw_ch.as_str()) {
+        raw_ch
+    } else {
+        "CASH".to_string()
+    };
+    let tags = sanitize_expense_tags(body.get("tags"));
+    let note: Option<String> = body["note"]
+        .as_str()
+        .map(|s| s.trim().chars().take(200).collect::<String>())
+        .filter(|s| !s.is_empty());
+    let now = Utc::now();
+    let occurred_at = normalize_expense_occurred_at(body["occurred_at"].as_str(), now);
+
     let item = json!({
         "id": random_id("exp", 6),
-        "category": body["category"].as_str().unwrap_or("OTROS"),
-        "description": body["description"].as_str().unwrap_or("Gasto diario"),
-        "amount_cents": body["amount_cents"].as_i64().unwrap_or(0),
-        "channel": body["channel"].as_str().unwrap_or("CASH"),
-        "created_at": Utc::now().to_rfc3339()
+        "category": category,
+        "description": desc,
+        "amount_cents": amount_cents,
+        "channel": channel,
+        "tags": tags,
+        "note": note,
+        "occurred_at": occurred_at.to_rfc3339(),
+        "created_at": now.to_rfc3339()
     });
     let saved_ex = {
         let mut st = state.store.write().await;
