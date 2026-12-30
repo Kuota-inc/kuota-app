@@ -1,3 +1,0 @@
-pair_id,subject_id_doc,subject_id_selfie,doc_image_path,selfie_image_path,is_same_person,reference_type,didit_face_match_score,didit_face_match_status,document_type,glasses,age_band,sex,skin_tone,quality_bucket
-pair_0001,subj_001,subj_001,/ruta/privada/fuera_de_git/subj_001_dni.jpg,/ruta/privada/fuera_de_git/subj_001_selfie.jpg,1,DNI_CARD,0.93,Approved,DNI_AZUL,NO,25_39,F,MEDIUM,GOOD
-pair_0002,subj_001,subj_002,/ruta/privada/fuera_de_git/subj_001_dni.jpg,/ruta/privada/fuera_de_git/subj_002_selfie.jpg,0,DNI_CARD,0.41,Declined,DNI_AZUL,YES,25_39,M,DARK,GLARE

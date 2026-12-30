@@ -19,14 +19,14 @@ const KUOTA_LEGAL_VERSION = '2026.3';
 
 const CROSS_BORDER_PROCESSORS = [
   {
-    entity: 'Vercel Inc.',
-    country: 'Estados Unidos (US-East)',
-    purpose: 'Cómputo serverless de la API, Kuota Studio y distribución web cifrada TLS 1.3'
+    entity: 'Railway Corp.',
+    country: 'Estados Unidos (US-East · iad)',
+    purpose: 'Servidor API principal 100 % Rust (kuota-server), base de datos PostgreSQL 18 cifrada AES-256 (sin fotos ni plantillas biométricas), bucket S3 kuota-media, servicio privado opcional kuota-face-worker (solo RAM) y webhooks TLS 1.3'
   },
   {
-    entity: 'Supabase Inc. / AWS',
-    country: 'Estados Unidos (AWS US-East)',
-    purpose: 'Alojamiento de base de datos relacional PostgreSQL con cifrado AES-256 en reposo'
+    entity: 'Vercel Inc.',
+    country: 'Estados Unidos (US-East)',
+    purpose: 'Alojamiento web de portales (kuota.pro, Kuota Studio) y distribución HTTPS cifrada TLS 1.3'
   },
   {
     entity: 'Google LLC (Google Cloud, Gemini AI y Play Integrity)',
@@ -42,11 +42,6 @@ const CROSS_BORDER_PROCESSORS = [
     entity: 'Didit Identity',
     country: 'Unión Europea / Estados Unidos',
     purpose: 'Verificación biométrica KYC, validación documental y prueba de vida antifraude'
-  },
-  {
-    entity: 'Railway Corp. (kuota-face-vision · opcional)',
-    country: 'Estados Unidos (US-East · iad)',
-    purpose: 'Segunda opinión facial 1:1 en memoria RAM sin disco, sin base de datos ni almacenamiento de fotos o plantillas (solo con consentimiento biométrico expreso)'
   },
   {
     entity: 'Resend, Inc.',
@@ -76,8 +71,8 @@ const RNPDP_DATA_BANKS = [
   {
     code: 'BD-KUOTA-03',
     name: 'Verificación Biométrica e Identidad (KYC)',
-    purpose: 'Prevención de suplantación, validación RENIEC/SUNAT, prueba de vida (Didit) y segunda opinión facial efímera en RAM (sin guardar fotos ni plantillas)',
-    retention: 'Imágenes: 0 s (solo RAM) · Topes: 30 días · Evidencia técnica de decisión: relación comercial + 5 años bloqueados'
+    purpose: 'Prevención de suplantación, validación RENIEC/SUNAT, prueba de vida 3D (Didit) y pre-filtro facial efímero 1:1 en RAM (kuota-face-worker, sin guardar fotos ni plantillas)',
+    retention: 'Imágenes: 0 s (solo RAM) · Evaluaciones técnicas: máx. 180 días · Estado KYC y auditoría antifraude: relación comercial + 5 años bloqueados'
   },
   {
     code: 'BD-KUOTA-04',

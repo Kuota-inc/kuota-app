@@ -55,9 +55,10 @@ pub struct MemoryStore {
     // Fase 2: KYC Didit/RENIEC + Segunda opinión facial + WhatsApp Cloud API + Kuota Lens GTIN + Conciliación
     pub kyc_by_merchant: HashMap<String, KycStatusRecord>,
     pub kyc_webhook_events: HashSet<String>,
-    pub didit_usage_log: Vec<(String, chrono::DateTime<Utc>)>,
-    pub face_usage_log: Vec<(String, chrono::DateTime<Utc>)>,
-    pub face_verifications: HashMap<String, FaceSecondOpinionRecord>,
+    pub didit_sessions_log: Vec<(String, String, chrono::DateTime<Utc>)>,
+    pub onboarding_kyc_requests: HashMap<String, serde_json::Value>,
+    pub face_evaluations: Vec<FaceMatchEvaluation>,
+    pub account_deletion_requests: Vec<serde_json::Value>,
     pub reniec_cache: HashMap<String, DniLookupResult>,
     pub agent_configs: HashMap<String, AgentConfigRecord>,
     pub agent_meta_tokens_enc: HashMap<String, String>,
@@ -254,6 +255,13 @@ async fn run_background_migrations(
         }
     }
 
+    // Purga automática de retención 180 días sobre evaluaciones faciales (Ley N.° 29733)
+    let purged_face = db::purge_expired_face_evaluations(&runtime_pool, 180).await;
+    if purged_face > 0 {
+        tracing::info!(purged_face, "Evaluaciones faciales expiradas (>180 días) purgadas");
+    }
+    let cutoff_180 = (Utc::now() - Duration::days(180)).to_rfc3339();
+
     // Hidratar estado persistido desde public.kuota_rust_documents (migración 0065)
     let persisted_merchants: Vec<MerchantEntity> = db::load_collection(&runtime_pool, "merchants").await;
     let persisted_buyers: Vec<BuyerEntity> = db::load_collection(&runtime_pool, "buyers").await;
@@ -272,6 +280,11 @@ async fn run_background_migrations(
     let calls: Vec<CxCallRecord> = db::load_collection(&runtime_pool, "cx_calls").await;
     let audits: Vec<ArchifyAuditReport> = db::load_collection(&runtime_pool, "archify_audits").await;
     let url_scans: Vec<LiveUrlScanReport> = db::load_collection(&runtime_pool, "archify_url_scans").await;
+    let persisted_kyc_docs: Vec<KycStatusRecord> = db::load_collection(&runtime_pool, "kyc_records").await;
+    let persisted_kyc_sql: Vec<KycStatusRecord> = db::load_kyc_records(&runtime_pool).await;
+    let persisted_consents: Vec<serde_json::Value> = db::load_collection(&runtime_pool, "legal_consents").await;
+    let persisted_face_evals: Vec<FaceMatchEvaluation> = db::load_collection(&runtime_pool, "kyc_face_evaluations").await;
+    let persisted_deletions: Vec<serde_json::Value> = db::load_collection(&runtime_pool, "account_deletion_requests").await;
 
     let mut hydrated = 0usize;
     {
@@ -373,6 +386,30 @@ async fn run_background_migrations(
                 st.archify_url_scans.insert(0, s);
                 hydrated += 1;
             }
+        }
+        for k in persisted_kyc_sql.into_iter().chain(persisted_kyc_docs) {
+            let keep_existing_approved = st
+                .kyc_by_merchant
+                .get(&k.merchant_id)
+                .is_some_and(|cur| cur.status == "APPROVED" && k.status != "APPROVED");
+            if !keep_existing_approved {
+                st.kyc_by_merchant.insert(k.merchant_id.clone(), k);
+                hydrated += 1;
+            }
+        }
+        for c in persisted_consents {
+            st.legal_consents.push(c);
+            hydrated += 1;
+        }
+        for fe in persisted_face_evals {
+            if fe.created_at >= cutoff_180 {
+                st.face_evaluations.push(fe);
+                hydrated += 1;
+            }
+        }
+        for d in persisted_deletions {
+            st.account_deletion_requests.push(d);
+            hydrated += 1;
         }
     }
     if hydrated > 0 {
@@ -627,14 +664,15 @@ fn seed_demo_data(store: &mut MemoryStore, cfg: &AppConfig) {
         m1_id.clone(),
         KycStatusRecord {
             merchant_id: m1_id.clone(),
+            request_id: None,
             status: "NOT_STARTED".into(),
             provider: if cfg.didit_live() { "DIDIT" } else { "SANDBOX" }.into(),
             session_id: None,
             verification_url: None,
+            url: None,
             decision_reason: None,
             verified_dni: None,
             verified_name: None,
-            face_second_opinion: None,
             updated_at: now_iso.clone(),
         },
     );

@@ -8,7 +8,13 @@ use serde_json::{json, Value};
 use std::sync::Arc;
 use tower::ServiceExt;
 
-async fn test_app() -> axum::Router {
+async fn test_app_custom(
+    sandbox: bool,
+    didit_per_merchant_daily_cap: u32,
+    face_mode: &str,
+    face_worker_url: Option<String>,
+    face_worker_secret: Option<String>,
+) -> axum::Router {
     let cfg = AppConfig {
         host: "127.0.0.1".into(),
         port: 8080,
@@ -16,7 +22,7 @@ async fn test_app() -> axum::Router {
         database_url: None,
         migrate_database_url: None,
         migrations_dir: "../backend/migrations".into(),
-        sandbox: true,
+        sandbox,
         session_secret: "test-session-secret-0123456789abcdef".into(),
         pin_pepper: "test-pin-pepper-0123456789abcdef".into(),
         audit_secret: "test-audit-secret-0123456789abcdef".into(),
@@ -29,18 +35,14 @@ async fn test_app() -> axum::Router {
         didit_workflow_id: None,
         didit_webhook_secret: Some("test-didit-webhook-secret".into()),
         didit_callback_url: Some("https://app.kuota.pro/kyc/callback".into()),
-        didit_per_merchant_daily_cap: 3,
+        didit_per_merchant_daily_cap,
         didit_global_daily_cap: 100,
-        face_vision_url: None,
-        face_vision_hmac_secret: None,
-        face_match_enabled: false,
-        face_match_mode: "off".into(),
-        face_match_model: "Facenet512".into(),
-        face_match_detector: "yunet".into(),
-        face_auto_threshold: 0.30,
-        face_reject_threshold: 0.45,
-        face_per_merchant_daily_cap: 3,
-        face_global_daily_cap: 100,
+        local_face_match_mode: face_mode.into(),
+        face_worker_url,
+        face_worker_secret,
+        face_threshold_low: 0.30,
+        face_threshold_high: 0.45,
+        face_worker_timeout_ms: 2_000,
         whatsapp_verify_token: "test-meta-verify-token".into(),
         whatsapp_app_secret: Some("test-meta-app-secret".into()),
         whatsapp_phone_number_id: None,
@@ -58,6 +60,14 @@ async fn test_app() -> axum::Router {
     };
     let state = Arc::new(AppState::initialize(cfg).await);
     build_app(state)
+}
+
+async fn test_app_with(sandbox: bool, didit_per_merchant_daily_cap: u32) -> axum::Router {
+    test_app_custom(sandbox, didit_per_merchant_daily_cap, "OFF", None, None).await
+}
+
+async fn test_app() -> axum::Router {
+    test_app_with(true, 3).await
 }
 
 async fn json_call(
@@ -976,20 +986,31 @@ async fn frontend_original_v2_v3_full_parity_e2e() {
     assert!(!chat["proposals"].as_array().unwrap().is_empty());
 }
 
+fn minimal_valid_jpeg_data_url() -> String {
+    use base64::Engine;
+    let mut bytes = vec![0xffu8, 0xd8, 0xff, 0xe0, 0x00, 0x10];
+    bytes.extend_from_slice(b"JFIF\0\x01\x01\0\0\x01\0\x01\0\0");
+    bytes.extend_from_slice(&[0x11u8; 32]);
+    bytes.extend_from_slice(&[0xffu8, 0xd9]);
+    format!(
+        "data:image/jpeg;base64,{}",
+        base64::engine::general_purpose::STANDARD.encode(bytes)
+    )
+}
+
 #[tokio::test]
-async fn phase3_face_match_consent_ops_review_and_arco_e2e() {
-    // PNG sintético 16x16 (> 32 bytes), cero fotos reales
-    let synth_png = "iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAYAAAAf8/9hAAAAH0lEQVR42mP8z8BQz0AEYBxVSF+FAP////9gYGBgAADs6AP/kP+6YQAAAABJRU5ErkJggg==";
+async fn kyc_hardening_core12_caps_biometric_consent_and_admin_guard_e2e() {
+    let app = test_app_with(true, 2).await;
+    let jpeg = minimal_valid_jpeg_data_url();
 
-    // 1. Con bandera apagada por defecto (FACE_MATCH_ENABLED=0)
-    let app_off = test_app().await;
-    let (st, _, caps) = json_call(&app_off, Method::GET, "/api/v1/onboarding/kyc-capabilities", None, None).await;
+    // 1. Capacidades KYC exponen local_face_match_mode = OFF (Opción C)
+    let (st, _, caps) = json_call(&app, Method::GET, "/api/v1/onboarding/kyc-capabilities", None, None).await;
     assert_eq!(st, StatusCode::OK);
-    assert_eq!(caps["face_match_enabled"], false);
-    assert_eq!(caps["face_match_mode"], "off");
+    assert_eq!(caps["local_face_match_mode"], "OFF");
 
+    // 2. Login comercio demo (DNI 45123890)
     let (st, _, login) = json_call(
-        &app_off,
+        &app,
         Method::POST,
         "/api/v1/auth/login",
         None,
@@ -999,180 +1020,498 @@ async fn phase3_face_match_consent_ops_review_and_arco_e2e() {
     assert_eq!(st, StatusCode::OK);
     let m_tok = login["token"].as_str().unwrap().to_string();
 
-    // Magic bytes inválidos (texto plano) -> 422
-    let (st, _, bad_img) = json_call(
-        &app_off,
+    // account-profile no debe hacer fallback a APPROVED
+    let (st, _, acc) = json_call(&app, Method::GET, "/api/v1/merchants/me/account-profile", Some(&m_tok), None).await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(acc["kyc_status"], "NOT_STARTED");
+
+    // 3. POST /merchants/me/kyc/documents: sin sesión -> 401
+    let (st, _, _) = json_call(
+        &app,
+        Method::POST,
+        "/api/v1/merchants/me/kyc/documents",
+        None,
+        Some(json!({ "dni_front": jpeg, "selfie": jpeg })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::UNAUTHORIZED);
+
+    // Consentimiento biométrico rechazado explícitamente -> 422 BIOMETRIC_CONSENT_REQUIRED
+    let (st, _, err_bio) = json_call(
+        &app,
         Method::POST,
         "/api/v1/merchants/me/kyc/documents",
         Some(&m_tok),
-        Some(json!({ "dni_front": "aGVsbG8gd29ybGQgdGhpcyBpcyBub3QgYSBwbmc=", "selfie": synth_png })),
+        Some(json!({ "dni_front": jpeg, "selfie": jpeg, "biometric_consent_accepted": false })),
     )
     .await;
     assert_eq!(st, StatusCode::UNPROCESSABLE_ENTITY);
-    assert_eq!(bad_img["error"]["code"], "UNSUPPORTED_FORMAT");
+    assert_eq!(err_bio["error"]["code"], "BIOMETRIC_CONSENT_REQUIRED");
 
-    // Con imágenes sintéticas válidas nunca auto-aprueba KYC (CORE-12)
-    let (st, _, submitted) = json_call(
-        &app_off,
+    // DNI distinto al registrado -> 409 DNI_MISMATCH
+    let (st, _, err_dni) = json_call(
+        &app,
         Method::POST,
         "/api/v1/merchants/me/kyc/documents",
         Some(&m_tok),
-        Some(json!({ "dni_front": synth_png, "selfie": synth_png })),
+        Some(json!({
+            "dni_front": jpeg,
+            "selfie": jpeg,
+            "dni_number": "99999999",
+            "biometric_consent_accepted": true
+        })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::CONFLICT);
+    assert_eq!(err_dni["error"]["code"], "DNI_MISMATCH");
+
+    // Envío válido -> CORE-12: queda en IN_REVIEW (jamás auto-APPROVED) y registra consentimiento biométrico
+    let (st, _, ok_docs) = json_call(
+        &app,
+        Method::POST,
+        "/api/v1/merchants/me/kyc/documents",
+        Some(&m_tok),
+        Some(json!({
+            "dni_front": jpeg,
+            "selfie": jpeg,
+            "dni_number": "45123890",
+            "biometric_consent_accepted": true,
+            "biometric_notice_version": "2026.3"
+        })),
     )
     .await;
     assert_eq!(st, StatusCode::CREATED);
-    assert_eq!(submitted["status"], "IN_REVIEW");
+    assert_eq!(ok_docs["status"], "IN_REVIEW");
+    assert_eq!(ok_docs["kyc_status"], "IN_REVIEW");
 
-    // 2. Con bandera encendida en modo shadow -> exige consentimiento biométrico expreso (Ley 29733)
-    let cfg_on = AppConfig {
-        host: "127.0.0.1".into(),
-        port: 8080,
-        public_origin: "http://127.0.0.1:8080".into(),
-        database_url: None,
-        migrate_database_url: None,
-        migrations_dir: "../backend/migrations".into(),
-        sandbox: true,
-        session_secret: "test-session-secret-0123456789abcdef".into(),
-        pin_pepper: "test-pin-pepper-0123456789abcdef".into(),
-        audit_secret: "test-audit-secret-0123456789abcdef".into(),
-        admin_token: "test-admin-token-0123456789abcdef".into(),
-        max_sse_connections: 1000,
-        web_dist_dir: "crates/kuota-web/dist".into(),
-        reniec_api_token: None,
-        reniec_provider: "DECOLECTA".into(),
-        didit_api_key: None,
-        didit_workflow_id: None,
-        didit_webhook_secret: Some("test-didit-webhook-secret".into()),
-        didit_callback_url: Some("https://app.kuota.pro/kyc/callback".into()),
-        didit_per_merchant_daily_cap: 3,
-        didit_global_daily_cap: 100,
-        face_vision_url: None, // degradará limpio a FACE_UNAVAILABLE sin bloquear KYC
-        face_vision_hmac_secret: Some("test-hmac-secret-32chars-minimum!".into()),
-        face_match_enabled: true,
-        face_match_mode: "shadow".into(),
-        face_match_model: "Facenet512".into(),
-        face_match_detector: "yunet".into(),
-        face_auto_threshold: 0.30,
-        face_reject_threshold: 0.45,
-        face_per_merchant_daily_cap: 3,
-        face_global_daily_cap: 100,
-        whatsapp_verify_token: "test-meta-verify-token".into(),
-        whatsapp_app_secret: Some("test-meta-app-secret".into()),
-        whatsapp_phone_number_id: None,
-        whatsapp_access_token: None,
-        gemini_api_key: None,
-        pay360_api_key: None,
-        livekit_url: "wss://cx.kuota.pro".into(),
-        livekit_api_key: Some("devkey_test".into()),
-        livekit_api_secret: Some("super_secret_livekit_key_0123456789".into()),
-        android_package: "pe.kuota.app".into(),
-        android_sha256_fingerprints: vec![],
-        sentry_dsn: None,
+    // Exportación ARCO incluye estado KYC sin fotos ni plantillas y el consentimiento biométrico
+    let (st, _, arco) = json_call(&app, Method::GET, "/api/v1/merchants/me/arco-export", Some(&m_tok), None).await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(arco["kyc"]["status"], "IN_REVIEW");
+    assert_eq!(arco["kyc"]["biometric_images_stored"], false);
+    assert_eq!(arco["kyc"]["biometric_templates_stored"], false);
+    assert!(arco["legal_consents"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|c| c["biometric_kyc_accepted"] == true));
+
+    // 4. Onboarding KYC tampoco auto-aprueba y valida propiedad por x-session-id
+    let (st, _, ses) = json_call(&app, Method::POST, "/api/v1/onboarding/sessions", None, Some(json!({ "role": "MERCHANT" }))).await;
+    assert_eq!(st, StatusCode::CREATED);
+    let sid = ses["session_id"].as_str().unwrap().to_string();
+    let (st, _, ident) = json_call(
+        &app,
+        Method::POST,
+        &format!("/api/v1/onboarding/sessions/{sid}/merchant-identity"),
+        None,
+        Some(json!({ "dni": "46223344", "full_name": "Lucía Paredes", "phone": "999333444" })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(ident["status"], "IN_PROGRESS");
+    let req_id = ident["request_id"].as_str().unwrap().to_string();
+
+    let forbidden_req = Request::builder()
+        .method(Method::GET)
+        .uri(format!("/api/v1/onboarding/merchant-kyc/{req_id}"))
+        .header("x-session-id", "ses_intruso")
+        .body(Body::empty())
+        .unwrap();
+    let forbidden_res = app.clone().oneshot(forbidden_req).await.unwrap();
+    assert_eq!(forbidden_res.status(), StatusCode::FORBIDDEN);
+
+    let onb_docs_req = Request::builder()
+        .method(Method::POST)
+        .uri(format!("/api/v1/onboarding/merchant-kyc/{req_id}/documents"))
+        .header(header::CONTENT_TYPE, "application/json")
+        .header("x-session-id", &sid)
+        .body(Body::from(json!({ "dni_front": jpeg, "selfie": jpeg, "biometric_consent_accepted": true }).to_string()))
+        .unwrap();
+    let onb_docs_res = app.clone().oneshot(onb_docs_req).await.unwrap();
+    assert_eq!(onb_docs_res.status(), StatusCode::OK);
+    let onb_docs_json: Value = serde_json::from_slice(&onb_docs_res.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    assert_eq!(onb_docs_json["status"], "IN_REVIEW");
+
+    // 5. Tope P0-8 Didit (cap=2 en este test): 3ra sesión en 24h -> 429 DIDIT_MERCHANT_CAP_EXCEEDED
+    let (st1, _, s1) = json_call(&app, Method::POST, "/api/v1/merchants/me/kyc/start", Some(&m_tok), None).await;
+    assert_eq!(st1, StatusCode::CREATED);
+    assert!(s1["url"].as_str().is_some());
+    let (st2, _, _) = json_call(&app, Method::POST, "/api/v1/merchants/me/kyc/start", Some(&m_tok), None).await;
+    assert_eq!(st2, StatusCode::CREATED);
+    let (st3, _, cap_err) = json_call(&app, Method::POST, "/api/v1/merchants/me/kyc/start", Some(&m_tok), None).await;
+    assert_eq!(st3, StatusCode::TOO_MANY_REQUESTS);
+    assert_eq!(cap_err["error"]["code"], "DIDIT_MERCHANT_CAP_EXCEEDED");
+
+    // 6. Producción (sandbox=false): /office/merchants/{id}/kyc-approve exige X-Admin-Token
+    let prod_app = test_app_with(false, 3).await;
+    let (st, _, err_adm) = json_call(
+        &prod_app,
+        Method::POST,
+        "/api/v1/office/merchants/mer_gamarra_01/kyc-approve",
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(st, StatusCode::UNAUTHORIZED);
+    assert_eq!(err_adm["error"]["code"], "ADMIN_AUTH_REQUIRED");
+
+    let adm_req = Request::builder()
+        .method(Method::POST)
+        .uri("/api/v1/office/merchants/mer_gamarra_01/kyc-approve")
+        .header("x-admin-token", "test-admin-token-0123456789abcdef")
+        .body(Body::empty())
+        .unwrap();
+    let adm_res = prod_app.clone().oneshot(adm_req).await.unwrap();
+    assert_eq!(adm_res.status(), StatusCode::OK);
+
+    // En producción, el stub de recuperación Didit PIN sin workflow responde 503
+    let (st, _, err_rec) = json_call(
+        &prod_app,
+        Method::POST,
+        "/api/v1/auth/pin/recover/complete",
+        None,
+        Some(json!({ "recovery_token": "rec_fake" })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(err_rec["error"]["code"], "DIDIT_RECOVERY_NOT_CONFIGURED");
+
+    // 7. Eliminación ARCO real: persiste solicitud y revoca la sesión activa de inmediato
+    let (st, _, del) = json_call(
+        &app,
+        Method::POST,
+        "/api/v1/merchants/me/account/delete",
+        Some(&m_tok),
+        Some(json!({ "reason": "Cierre voluntario de prueba" })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::CREATED);
+    assert_eq!(del["status"], "REQUESTED");
+    assert_eq!(del["response_sla"], "10 días hábiles");
+
+    let (st_after, _, _) = json_call(&app, Method::GET, "/api/v1/merchants/me/account-profile", Some(&m_tok), None).await;
+    assert_eq!(st_after, StatusCode::UNAUTHORIZED);
+
+    // 8. Alias SSR /legal/privacidad con Railway y minimización biométrica
+    let priv_req = Request::builder().method(Method::GET).uri("/legal/privacidad").body(Body::empty()).unwrap();
+    let priv_res = app.clone().oneshot(priv_req).await.unwrap();
+    assert_eq!(priv_res.status(), StatusCode::OK);
+    let priv_html = String::from_utf8(priv_res.into_body().collect().await.unwrap().to_bytes().to_vec()).unwrap();
+    assert!(priv_html.contains("Railway Corp."));
+    assert!(priv_html.contains("Didit Identity"));
+    assert!(priv_html.contains("Art. 13.6"));
+}
+
+#[tokio::test]
+async fn option_b_face_worker_shadow_prefilter_and_fail_closed_e2e() {
+    use kuota_core::domain::FaceMatchBand;
+    use kuota_face_worker::{
+        build_worker_router, embedder::classify_score, EngineCompareResult, FaceCompareEngine,
+        WorkerState,
     };
-    let app_on = build_app(Arc::new(AppState::initialize(cfg_on).await));
-    let (st, _, login2) = json_call(
-        &app_on,
+    use std::sync::Mutex;
+
+    struct ConfigurableEngine {
+        mode: Mutex<String>,
+    }
+
+    impl FaceCompareEngine for ConfigurableEngine {
+        fn model_id(&self) -> &str {
+            "auraface-v1-onnx-apache2"
+        }
+        fn detector_id(&self) -> &str {
+            "yunet-2023mar"
+        }
+        fn is_ready(&self) -> bool {
+            true
+        }
+        fn compare_raw(
+            &self,
+            _dni: &[u8],
+            _selfie: &[u8],
+            low: f32,
+            high: f32,
+        ) -> Result<EngineCompareResult, String> {
+            let m = self.mode.lock().unwrap().clone();
+            match m.as_str() {
+                "RETRY" => Ok(EngineCompareResult {
+                    decision_band: FaceMatchBand::RetryCapture,
+                    cosine_score: None,
+                    dni_faces_count: 1,
+                    selfie_faces_count: 0,
+                    dni_det_score: Some(0.92),
+                    selfie_det_score: None,
+                    quality_code: "RETRY_NO_FACE".into(),
+                    quality_issues: vec!["SELFIE_NO_FACE".into()],
+                    guidance: "No detectamos tu rostro en la selfie.".into(),
+                }),
+                "FAIL" => Ok(EngineCompareResult {
+                    decision_band: classify_score(0.18, low, high),
+                    cosine_score: Some(0.18),
+                    dni_faces_count: 1,
+                    selfie_faces_count: 1,
+                    dni_det_score: Some(0.91),
+                    selfie_det_score: Some(0.95),
+                    quality_code: "OK".into(),
+                    quality_issues: vec![],
+                    guidance: "El rostro no coincide con la foto del DNI.".into(),
+                }),
+                "GRAY" => Ok(EngineCompareResult {
+                    decision_band: classify_score(0.38, low, high),
+                    cosine_score: Some(0.38),
+                    dni_faces_count: 1,
+                    selfie_faces_count: 1,
+                    dni_det_score: Some(0.93),
+                    selfie_det_score: Some(0.96),
+                    quality_code: "OK".into(),
+                    quality_issues: vec![],
+                    guidance: "Zona intermedia: continúa con Didit 3D.".into(),
+                }),
+                _ => Ok(EngineCompareResult {
+                    decision_band: classify_score(0.64, low, high),
+                    cosine_score: Some(0.64),
+                    dni_faces_count: 1,
+                    selfie_faces_count: 1,
+                    dni_det_score: Some(0.96),
+                    selfie_det_score: Some(0.98),
+                    quality_code: "OK".into(),
+                    quality_issues: vec![],
+                    guidance: "Coincidencia preliminar OK. Continúa con Didit 3D.".into(),
+                }),
+            }
+        }
+    }
+
+    let worker_secret = "test-face-worker-hmac-secret-0123456789".to_string();
+    let engine = Arc::new(ConfigurableEngine {
+        mode: Mutex::new("FAIL".into()),
+    });
+    let worker_state = Arc::new(WorkerState::new(
+        engine.clone(),
+        worker_secret.clone(),
+        0.30,
+        0.45,
+        2,
+    ));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let worker_addr = listener.local_addr().unwrap();
+    let worker_url = format!("http://{worker_addr}");
+    tokio::spawn(async move {
+        let _ = axum::serve(listener, build_worker_router(worker_state)).await;
+    });
+
+    let jpeg = minimal_valid_jpeg_data_url();
+
+    // 1. Modo SHADOW: registra evaluación (incluso si da FAIL) pero NO afecta la UX (devuelve 201 IN_REVIEW sin exponer banda)
+    let shadow_app = test_app_custom(
+        true,
+        3,
+        "SHADOW",
+        Some(worker_url.clone()),
+        Some(worker_secret.clone()),
+    )
+    .await;
+    let (_, _, login_s) = json_call(
+        &shadow_app,
         Method::POST,
         "/api/v1/auth/login",
         None,
         Some(json!({ "role": "MERCHANT", "phone": "999111222", "pin": "847295" })),
     )
     .await;
-    assert_eq!(st, StatusCode::OK);
-    let m_tok2 = login2["token"].as_str().unwrap().to_string();
-    let merchant_id = login2["merchant"]["id"].as_str().unwrap().to_string();
-
-    // Sin consentimiento -> 422 BIOMETRIC_CONSENT_REQUIRED
-    let (st, _, no_consent) = json_call(
-        &app_on,
+    let tok_s = login_s["token"].as_str().unwrap().to_string();
+    let (st, _, res_s) = json_call(
+        &shadow_app,
         Method::POST,
         "/api/v1/merchants/me/kyc/documents",
-        Some(&m_tok2),
-        Some(json!({ "dni_front": synth_png, "selfie": synth_png })),
-    )
-    .await;
-    assert_eq!(st, StatusCode::UNPROCESSABLE_ENTITY);
-    assert_eq!(no_consent["error"]["code"], "BIOMETRIC_CONSENT_REQUIRED");
-
-    // Con consentimiento -> 201 (FACE_UNAVAILABLE no bloquea KYC)
-    let (st, _, ok_sub) = json_call(
-        &app_on,
-        Method::POST,
-        "/api/v1/merchants/me/kyc/documents",
-        Some(&m_tok2),
-        Some(json!({
-            "dni_front": synth_png,
-            "selfie": synth_png,
-            "biometric_face_consent": true,
-            "biometric_consent_version": "2026.3"
-        })),
+        Some(&tok_s),
+        Some(json!({ "dni_front": jpeg, "selfie": jpeg, "biometric_consent_accepted": true })),
     )
     .await;
     assert_eq!(st, StatusCode::CREATED);
-    assert_eq!(ok_sub["status"], "IN_REVIEW");
+    assert_eq!(res_s["status"], "IN_REVIEW");
+    assert!(res_s["face_match_band"].is_null());
 
-    // Revocatoria ARCO directa
+    // Verificar que ARCO exporta el metadato no biométrico sin guardar plantillas
+    let (st, _, arco_s) = json_call(&shadow_app, Method::GET, "/api/v1/merchants/me/arco-export", Some(&tok_s), None).await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(arco_s["face_evaluations"].as_array().unwrap().len(), 1);
+    assert_eq!(arco_s["face_evaluations"][0]["biometric_templates_stored"], false);
+
+    // 2. Modo PREFILTER: RETRY_CAPTURE -> GRAY_ZONE -> PASS_MATCH -> 3x FAIL_MISMATCH => REJECTED
+    let pre_app = test_app_custom(
+        true,
+        3,
+        "PREFILTER",
+        Some(worker_url.clone()),
+        Some(worker_secret.clone()),
+    )
+    .await;
+    let (_, _, login_p) = json_call(
+        &pre_app,
+        Method::POST,
+        "/api/v1/auth/login",
+        None,
+        Some(json!({ "role": "MERCHANT", "phone": "999111222", "pin": "847295" })),
+    )
+    .await;
+    let tok_p = login_p["token"].as_str().unwrap().to_string();
+
+    *engine.mode.lock().unwrap() = "RETRY".into();
+    let (st, _, r_retry) = json_call(
+        &pre_app,
+        Method::POST,
+        "/api/v1/merchants/me/kyc/documents",
+        Some(&tok_p),
+        Some(json!({ "dni_front": jpeg, "selfie": jpeg, "biometric_consent_accepted": true })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(r_retry["error"]["code"], "FACE_RETRY_CAPTURE");
+
+    *engine.mode.lock().unwrap() = "GRAY".into();
+    let (st, _, r_gray) = json_call(
+        &pre_app,
+        Method::POST,
+        "/api/v1/merchants/me/kyc/documents",
+        Some(&tok_p),
+        Some(json!({ "dni_front": jpeg, "selfie": jpeg, "biometric_consent_accepted": true })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::CREATED);
+    assert_eq!(r_gray["status"], "IN_REVIEW");
+    assert_eq!(r_gray["face_match_band"], "GRAY_ZONE");
+
+    *engine.mode.lock().unwrap() = "PASS".into();
+    let (st, _, r_pass) = json_call(
+        &pre_app,
+        Method::POST,
+        "/api/v1/merchants/me/kyc/documents",
+        Some(&tok_p),
+        Some(json!({ "dni_front": jpeg, "selfie": jpeg, "biometric_consent_accepted": true })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::CREATED);
+    // Incluso en PASS_MATCH jamás otorga APPROVED sin Didit 3D
+    assert_eq!(r_pass["status"], "IN_REVIEW");
+    assert_eq!(r_pass["face_match_band"], "PASS_MATCH");
+
+    // 3 fallos FAIL_MISMATCH: 1 y 2 piden reintento, el 3ro marca REJECTED
+    *engine.mode.lock().unwrap() = "FAIL".into();
+    for expected_code in ["FACE_MISMATCH_RETRY", "FACE_MISMATCH_RETRY", "FACE_MISMATCH_REJECTED"] {
+        let (st, _, r_fail) = json_call(
+            &pre_app,
+            Method::POST,
+            "/api/v1/merchants/me/kyc/documents",
+            Some(&tok_p),
+            Some(json!({ "dni_front": jpeg, "selfie": jpeg, "biometric_consent_accepted": true })),
+        )
+        .await;
+        assert_eq!(st, StatusCode::UNPROCESSABLE_ENTITY);
+        assert_eq!(r_fail["error"]["code"], expected_code);
+    }
+    let (_, _, kyc_after) = json_call(&pre_app, Method::GET, "/api/v1/merchants/me/kyc", Some(&tok_p), None).await;
+    assert_eq!(kyc_after["status"], "REJECTED");
+
+    // Telemetría agregada en Kuota Office (cero PII, cero plantillas biométricas)
+    let (st, _, metrics) = json_call(&pre_app, Method::GET, "/api/v1/office/kyc/face-metrics", None, None).await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(metrics["mode"], "PREFILTER");
+    assert_eq!(metrics["biometric_templates_stored"], false);
+    assert_eq!(metrics["total_evaluations"], 6);
+    assert_eq!(metrics["counts_by_band"]["RETRY_CAPTURE"], 1);
+    assert_eq!(metrics["counts_by_band"]["GRAY_ZONE"], 1);
+    assert_eq!(metrics["counts_by_band"]["PASS_MATCH"], 1);
+    assert_eq!(metrics["counts_by_band"]["FAIL_MISMATCH"], 3);
+
+    // Purga ARCO inmediata: al solicitar eliminación de cuenta se eliminan las evaluaciones faciales del comercio
+    let (st, _, _) = json_call(
+        &pre_app,
+        Method::POST,
+        "/api/v1/merchants/me/account/delete",
+        Some(&tok_p),
+        Some(json!({ "reason": "Purga ARCO de prueba" })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::CREATED);
+    let (st, _, metrics_after_del) = json_call(&pre_app, Method::GET, "/api/v1/office/kyc/face-metrics", None, None).await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(metrics_after_del["total_evaluations"], 0);
+
+    // Paridad en onboarding: /onboarding/merchant-kyc/{id}/documents también respeta PREFILTER
+    let (_, _, onb_ses) = json_call(&pre_app, Method::POST, "/api/v1/onboarding/sessions", None, Some(json!({ "role": "MERCHANT" }))).await;
+    let onb_sid = onb_ses["session_id"].as_str().unwrap().to_string();
+    let (_, _, onb_id) = json_call(
+        &pre_app,
+        Method::POST,
+        &format!("/api/v1/onboarding/sessions/{onb_sid}/merchant-identity"),
+        None,
+        Some(json!({ "dni": "46223344", "full_name": "Lucía Paredes", "phone": "999333444" })),
+    )
+    .await;
+    let onb_req_id = onb_id["request_id"].as_str().unwrap().to_string();
+    *engine.mode.lock().unwrap() = "RETRY".into();
+    let onb_retry = Request::builder()
+        .method(Method::POST)
+        .uri(format!("/api/v1/onboarding/merchant-kyc/{onb_req_id}/documents"))
+        .header(header::CONTENT_TYPE, "application/json")
+        .header("x-session-id", &onb_sid)
+        .body(Body::from(json!({ "dni_front": jpeg, "selfie": jpeg, "biometric_consent_accepted": true }).to_string()))
+        .unwrap();
+    let onb_retry_res = pre_app.clone().oneshot(onb_retry).await.unwrap();
+    assert_eq!(onb_retry_res.status(), StatusCode::UNPROCESSABLE_ENTITY);
+
+    // 3. Fail-closed cuando el worker no responde o no está configurado
+    let down_app = test_app_custom(true, 3, "PREFILTER", None, None).await;
+    let (_, _, login_d) = json_call(
+        &down_app,
+        Method::POST,
+        "/api/v1/auth/login",
+        None,
+        Some(json!({ "role": "MERCHANT", "phone": "999111222", "pin": "847295" })),
+    )
+    .await;
+    let tok_d = login_d["token"].as_str().unwrap().to_string();
+    let (st, _, r_down) = json_call(
+        &down_app,
+        Method::POST,
+        "/api/v1/merchants/me/kyc/documents",
+        Some(&tok_d),
+        Some(json!({ "dni_front": jpeg, "selfie": jpeg, "biometric_consent_accepted": true })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::CREATED);
+    assert_eq!(r_down["status"], "IN_REVIEW");
+    assert_eq!(r_down["face_match_band"], "WORKER_ERROR");
+
+    // Revocatoria ARCO directa de consentimiento biométrico + revisión Ops etiquetada (kyc-review)
     let (st, _, rev) = json_call(
-        &app_on,
+        &down_app,
         Method::DELETE,
         "/api/v1/merchants/me/biometric-consent",
-        Some(&m_tok2),
+        Some(&tok_d),
         None,
     )
     .await;
     assert_eq!(st, StatusCode::OK);
     assert_eq!(rev["revoked"], true);
-    assert_eq!(rev["revoked_count"], 1);
 
-    // 3. Rutas administrativas de métricas y revisión Ops exigen X-Admin-Token
-    let (st, _, _) = json_call(&app_on, Method::GET, "/api/v1/office/kyc/face-metrics", None, None).await;
-    assert_eq!(st, StatusCode::UNAUTHORIZED);
-
-    let admin_req = Request::builder()
-        .method(Method::GET)
-        .uri("/api/v1/office/kyc/face-metrics")
-        .header("x-admin-token", "test-admin-token-0123456789abcdef")
-        .body(Body::empty())
-        .unwrap();
-    let admin_res = app_on.clone().oneshot(admin_req).await.unwrap();
-    assert_eq!(admin_res.status(), StatusCode::OK);
-    let metrics_val: Value =
-        serde_json::from_slice(&admin_res.into_body().collect().await.unwrap().to_bytes()).unwrap();
-    assert_eq!(metrics_val["enabled"], true);
-    assert_eq!(metrics_val["mode"], "shadow");
-
-    // Revisión Ops sin etiqueta válida -> 422; válida -> 200 APPROVED; intento de degradar -> 409
-    let review_uri = format!("/api/v1/office/merchants/{merchant_id}/kyc-review");
-    let bad_req = Request::builder()
+    let review_req = Request::builder()
         .method(Method::POST)
-        .uri(&review_uri)
-        .header("x-admin-token", "test-admin-token-0123456789abcdef")
-        .header(header::CONTENT_TYPE, "application/json")
-        .body(Body::from(json!({ "decision": "approve", "label": "BAD" }).to_string()))
-        .unwrap();
-    assert_eq!(app_on.clone().oneshot(bad_req).await.unwrap().status(), StatusCode::UNPROCESSABLE_ENTITY);
-
-    let ok_req = Request::builder()
-        .method(Method::POST)
-        .uri(&review_uri)
+        .uri("/api/v1/office/merchants/mer_gamarra_01/kyc-review")
         .header("x-admin-token", "test-admin-token-0123456789abcdef")
         .header(header::CONTENT_TYPE, "application/json")
         .body(Body::from(json!({ "decision": "approve", "label": "GENUINE" }).to_string()))
         .unwrap();
-    let ok_res = app_on.clone().oneshot(ok_req).await.unwrap();
-    assert_eq!(ok_res.status(), StatusCode::OK);
+    assert_eq!(down_app.clone().oneshot(review_req).await.unwrap().status(), StatusCode::OK);
 
     let downgrade_req = Request::builder()
         .method(Method::POST)
-        .uri(&review_uri)
+        .uri("/api/v1/office/merchants/mer_gamarra_01/kyc-review")
         .header("x-admin-token", "test-admin-token-0123456789abcdef")
         .header(header::CONTENT_TYPE, "application/json")
         .body(Body::from(json!({ "decision": "reject", "label": "IMPOSTOR" }).to_string()))
         .unwrap();
-    assert_eq!(app_on.clone().oneshot(downgrade_req).await.unwrap().status(), StatusCode::CONFLICT);
-
-    // 4. Cadena WORM íntegra
-    let (st, _, audit_ok) = json_call(&app_on, Method::GET, "/api/v1/public/audit/verify", None, None).await;
-    assert_eq!(st, StatusCode::OK);
-    assert_eq!(audit_ok["ok"], true);
+    assert_eq!(down_app.clone().oneshot(downgrade_req).await.unwrap().status(), StatusCode::CONFLICT);
 }

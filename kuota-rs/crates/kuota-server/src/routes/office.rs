@@ -4,7 +4,8 @@
 //! - Monitor Go-Live Readiness (8 controles productivos) y compatibilidad con rutas Growth leads.
 
 use crate::routes::growth;
-use crate::security::{api_error, require_admin};
+use crate::routes::kyc::save_kyc_record;
+use crate::security::{api_error, require_admin, require_admin_in_prod};
 use crate::state::AppState;
 use axum::{
     extract::{Path, State},
@@ -14,7 +15,7 @@ use axum::{
 };
 use chrono::Utc;
 use kuota_core::domain::{
-    GoLiveCheck, KycStatusRecord, OfficeMerchantRow, OfficeOverview, SaleStatus,
+    FaceMatchBand, GoLiveCheck, KycStatusRecord, OfficeMerchantRow, OfficeOverview, SaleStatus,
 };
 use serde::Deserialize;
 use serde_json::json;
@@ -28,7 +29,7 @@ fn build_readiness_checks(
     vec![
         GoLiveCheck {
             key: "postgres".into(),
-            label: "Base de datos PostgreSQL + 65 migraciones".into(),
+            label: "Base de datos PostgreSQL + 69 migraciones".into(),
             ok: state.pg_pool.is_some(),
             provider: state.storage_mode.clone(),
             detail: format!("{migrations_count} migraciones aplicadas"),
@@ -45,7 +46,10 @@ fn build_readiness_checks(
             label: "KYC Biométrico Didit v3".into(),
             ok: state.config.didit_live(),
             provider: "DIDIT".into(),
-            detail: "Liveness + anti-suplantación DNI".into(),
+            detail: format!(
+                "Liveness 3D + anti-suplantación DNI · face-worker: {}",
+                state.config.local_face_match_mode
+            ),
         },
         GoLiveCheck {
             key: "gemini".into(),
@@ -185,9 +189,13 @@ pub struct UpdateMerchantPlanPayload {
 
 pub async fn update_merchant_plan(
     State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
     Path(merchant_id): Path<String>,
     Json(payload): Json<UpdateMerchantPlanPayload>,
 ) -> Response {
+    if let Err(res) = require_admin_in_prod(&state, &headers) {
+        return res;
+    }
     let plan = payload.plan_id.trim().to_uppercase();
     if !matches!(plan.as_str(), "FREEMIUM" | "BASIC" | "PRO") {
         return api_error(
@@ -219,8 +227,12 @@ pub async fn update_merchant_plan(
 
 pub async fn approve_merchant_kyc(
     State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
     Path(merchant_id): Path<String>,
 ) -> Response {
+    if let Err(res) = require_admin_in_prod(&state, &headers) {
+        return res;
+    }
     let now_iso = Utc::now().to_rfc3339();
     let rec = {
         let mut st = state.store.write().await;
@@ -229,16 +241,22 @@ pub async fn approve_merchant_kyc(
         };
         let dni = m.summary.dni.clone();
         let owner = m.summary.owner_name.clone();
+        let existing_req_id = st
+            .kyc_by_merchant
+            .get(&merchant_id)
+            .and_then(|k| k.request_id.clone())
+            .or_else(|| Some(format!("office_kyc_{merchant_id}")));
         let k = KycStatusRecord {
             merchant_id: merchant_id.clone(),
+            request_id: existing_req_id,
             status: "APPROVED".into(),
             provider: "OFFICE_VERIFIED".into(),
             session_id: Some(format!("office_kyc_{merchant_id}")),
             verification_url: None,
+            url: None,
             decision_reason: Some("APPROVED_BY_KUOTA_OFFICE".into()),
             verified_dni: Some(dni),
             verified_name: Some(owner),
-            face_second_opinion: st.face_verifications.get(&merchant_id).cloned(),
             updated_at: now_iso.clone(),
         };
         st.kyc_by_merchant.insert(merchant_id.clone(), k.clone());
@@ -248,10 +266,17 @@ pub async fn approve_merchant_kyc(
             "admin",
             "KYC_APPROVED_OFFICE",
             &merchant_id,
-            now_iso,
+            now_iso.clone(),
         );
         k
     };
+    let summary = json!({
+        "provider": "OFFICE_VERIFIED",
+        "approved_by": "KUOTA_OFFICE_ADMIN",
+        "approved_at": now_iso,
+        "biometric_images_stored": false
+    });
+    save_kyc_record(&state, &rec, None, &summary).await;
     Json(rec).into_response()
 }
 
@@ -317,8 +342,14 @@ pub async fn review_merchant_kyc(
         } else {
             format!("OPS_MANUAL_REVIEW_{label}")
         };
+        let existing_req_id = st
+            .kyc_by_merchant
+            .get(&merchant_id)
+            .and_then(|x| x.request_id.clone())
+            .or_else(|| Some(format!("office_rev_{merchant_id}")));
         let k = KycStatusRecord {
             merchant_id: merchant_id.clone(),
+            request_id: existing_req_id,
             status: target_status.into(),
             provider: "OFFICE_REVIEW".into(),
             session_id: st
@@ -326,10 +357,10 @@ pub async fn review_merchant_kyc(
                 .get(&merchant_id)
                 .and_then(|x| x.session_id.clone()),
             verification_url: None,
-            decision_reason: Some(reason),
+            url: None,
+            decision_reason: Some(reason.clone()),
             verified_dni: Some(dni),
             verified_name: Some(owner),
-            face_second_opinion: st.face_verifications.get(&merchant_id).cloned(),
             updated_at: now_iso.clone(),
         };
         st.kyc_by_merchant.insert(merchant_id.clone(), k.clone());
@@ -339,67 +370,19 @@ pub async fn review_merchant_kyc(
             "admin",
             &format!("KYC_REVIEW_{target_status}_{label}"),
             &merchant_id,
-            now_iso,
+            now_iso.clone(),
         );
         k
     };
+    let summary = json!({
+        "provider": "OFFICE_REVIEW",
+        "decision": target_status,
+        "label": label,
+        "reviewed_at": now_iso,
+        "biometric_images_stored": false
+    });
+    save_kyc_record(&state, &rec, None, &summary).await;
     Json(json!({ "kyc": rec, "label": label })).into_response()
-}
-
-/// Telemetría agregada de verificación facial y deriva (sin PII ni imágenes).
-pub async fn get_face_match_metrics(
-    State(state): State<Arc<AppState>>,
-    headers: HeaderMap,
-) -> Response {
-    if let Err(res) = require_admin(&state, &headers) {
-        return res;
-    }
-    let st = state.store.read().await;
-    let total = st.face_verifications.len();
-    let mut by_decision: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
-    let mut distances: Vec<f64> = Vec::new();
-    for fv in st.face_verifications.values() {
-        *by_decision.entry(fv.decision.clone()).or_insert(0) += 1;
-        if let Some(d) = fv.distance
-            && d.is_finite()
-        {
-            distances.push(d);
-        }
-    }
-    distances.sort_by(|a, b| a.total_cmp(b));
-    let pct = |p: f64| -> Option<f64> {
-        if distances.is_empty() {
-            return None;
-        }
-        let idx = ((p * ((distances.len() - 1) as f64)).floor() as usize).min(distances.len() - 1);
-        Some((distances[idx] * 10_000.0).round() / 10_000.0)
-    };
-    let gray = *by_decision.get("GRAY_ZONE").unwrap_or(&0);
-    let no_face = *by_decision.get("NO_FACE").unwrap_or(&0)
-        + *by_decision.get("MULTIPLE_FACES").unwrap_or(&0);
-    let unavail = *by_decision.get("FACE_UNAVAILABLE").unwrap_or(&0)
-        + *by_decision.get("INCONCLUSIVE").unwrap_or(&0);
-    let rate = |n: usize| -> Option<f64> {
-        if total == 0 {
-            None
-        } else {
-            Some(((n as f64 / total as f64) * 10_000.0).round() / 10_000.0)
-        }
-    };
-    Json(json!({
-        "enabled": state.config.face_match_enabled,
-        "mode": state.config.face_match_mode,
-        "model": state.config.face_match_model,
-        "detector": state.config.face_match_detector,
-        "total": total,
-        "by_decision": by_decision,
-        "gray_zone_rate": rate(gray),
-        "no_face_rate": rate(no_face),
-        "unavailable_rate": rate(unavail),
-        "distance_percentiles": { "p50": pct(0.50), "p90": pct(0.90), "p95": pct(0.95) },
-        "shadow_gate_100_reached": total >= 100
-    }))
-    .into_response()
 }
 
 #[derive(Debug, Deserialize)]
@@ -451,6 +434,75 @@ pub async fn resolve_complaint(
         .persist_doc("complaints", &updated.sheet_number, &updated)
         .await;
     Json(updated).into_response()
+}
+
+/// Telemetría agregada (cero PII, cero biometría) de evaluaciones `SHADOW`/`PREFILTER`
+/// del microservicio `kuota-face-worker` para monitoreo en Kuota Office.
+pub async fn get_kyc_face_metrics(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+) -> Response {
+    if let Err(res) = require_admin_in_prod(&state, &headers) {
+        return res;
+    }
+    let st = state.store.read().await;
+    let total = st.face_evaluations.len();
+    let mut pass = 0usize;
+    let mut gray = 0usize;
+    let mut fail = 0usize;
+    let mut retry = 0usize;
+    let mut worker_err = 0usize;
+    let mut latencies: Vec<u32> = Vec::with_capacity(total);
+    for ev in &st.face_evaluations {
+        match ev.decision_band {
+            FaceMatchBand::PassMatch => pass += 1,
+            FaceMatchBand::GrayZone => gray += 1,
+            FaceMatchBand::FailMismatch => fail += 1,
+            FaceMatchBand::RetryCapture => retry += 1,
+            FaceMatchBand::WorkerError => worker_err += 1,
+        }
+        latencies.push(ev.latency_ms);
+    }
+    latencies.sort_unstable();
+    let avg_latency_ms = if latencies.is_empty() {
+        0
+    } else {
+        (latencies.iter().map(|&x| x as u64).sum::<u64>() / latencies.len() as u64) as u32
+    };
+    let p95_latency_ms = if latencies.is_empty() {
+        0
+    } else {
+        let idx = ((latencies.len() as f64 * 0.95).ceil() as usize)
+            .saturating_sub(1)
+            .min(latencies.len() - 1);
+        latencies[idx]
+    };
+    let gray_zone_pct = if total == 0 {
+        0.0
+    } else {
+        ((gray as f64 / total as f64) * 1000.0).round() / 10.0
+    };
+    Json(json!({
+        "mode": state.config.local_face_match_mode,
+        "worker_configured": state.config.face_worker_url.is_some() && state.config.face_worker_secret.is_some(),
+        "threshold_low": state.config.face_threshold_low,
+        "threshold_high": state.config.face_threshold_high,
+        "retention_days": 180,
+        "biometric_images_stored": false,
+        "biometric_templates_stored": false,
+        "total_evaluations": total,
+        "counts_by_band": {
+            "PASS_MATCH": pass,
+            "GRAY_ZONE": gray,
+            "FAIL_MISMATCH": fail,
+            "RETRY_CAPTURE": retry,
+            "WORKER_ERROR": worker_err
+        },
+        "gray_zone_pct": gray_zone_pct,
+        "avg_latency_ms": avg_latency_ms,
+        "p95_latency_ms": p95_latency_ms
+    }))
+    .into_response()
 }
 
 // Re-export delegados de compatibilidad para /api/v1/office/leads

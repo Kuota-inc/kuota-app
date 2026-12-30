@@ -353,8 +353,8 @@ export interface KycCapabilities {
   ocr_live: boolean;
   ocr_provider: 'GEMINI_VISION' | 'OPENAI_VISION' | null;
   didit_live: boolean;
+  local_face_match_mode?: 'OFF' | 'SHADOW' | 'PREFILTER' | string;
   face_match_enabled?: boolean;
-  face_match_mode?: 'off' | 'shadow' | 'enforce';
   pay360_live: boolean;
   sandbox: boolean;
 }
@@ -422,12 +422,13 @@ export const api = {
     }),
   startMerchantSelfKyc: () =>
     apiRequest<{
-      request_id: string;
+      request_id?: string | null;
       status: string;
-      provider: 'DIDIT' | 'DEMO';
+      provider: 'DIDIT' | 'DEMO' | 'SANDBOX';
       url: string | null;
-      reniec_live: boolean;
-      didit_live: boolean;
+      verification_url?: string | null;
+      reniec_live?: boolean;
+      didit_live?: boolean;
     }>('/merchants/me/kyc/start', { method: 'POST' }),
   submitMerchantSelfKycDocs: (data: {
     dni_front?: string;
@@ -436,6 +437,8 @@ export const api = {
     dni_number?: string;
     full_name?: string;
     reference?: 'DNI_CARD' | 'RENIEC_PHOTO';
+    biometric_consent_accepted?: boolean;
+    biometric_notice_version?: string;
     biometric_face_consent?: boolean;
     biometric_consent_version?: string;
   }) =>
@@ -444,6 +447,8 @@ export const api = {
       request_id: string;
       kyc_status: string;
       reniec_verified?: boolean;
+      requires_didit_liveness?: boolean;
+      face_match_band?: 'PASS_MATCH' | 'GRAY_ZONE' | 'FAIL_MISMATCH' | 'RETRY_CAPTURE' | 'WORKER_ERROR' | null;
       face_action_hint?: 'RETRY_SELFIE' | 'WAIT_REVIEW';
       message?: string;
     }>('/merchants/me/kyc/documents', {
@@ -460,7 +465,17 @@ export const api = {
   /** Inicia la verificación real (Didit). provider DEMO = flujo simulado de desarrollo. */
   startMerchantVerification: (requestId: string, sessionId: string) =>
     apiRequest<{ provider: 'DIDIT' | 'DEMO'; url: string | null; status: string }>(`/onboarding/merchant-kyc/${requestId}/verification`, { method: 'POST', headers: { 'x-session-id': sessionId } }),
-  submitMerchantKycDocuments: (requestId: string, sessionId: string, data: { dni_front?: string; dni_back?: string; selfie?: string }) =>
+  submitMerchantKycDocuments: (
+    requestId: string,
+    sessionId: string,
+    data: {
+      dni_front?: string;
+      dni_back?: string;
+      selfie?: string;
+      biometric_consent_accepted?: boolean;
+      biometric_notice_version?: string;
+    }
+  ) =>
     apiRequest(`/onboarding/merchant-kyc/${requestId}/documents`, {
       method: 'POST',
       headers: { 'x-session-id': sessionId },

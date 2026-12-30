@@ -5,7 +5,8 @@
 
 use chrono::{Duration, Utc};
 use kuota_core::domain::{
-    BankEntryRecord, DniLookupResult, FaceSecondOpinionRecord, GtinKnowledgeRecord, VoucherRecord,
+    BankEntryRecord, DniLookupResult, FaceMatchEvaluation, GtinKnowledgeRecord, KycStatusRecord,
+    VoucherRecord,
 };
 use sqlx::{PgPool, Row};
 use std::collections::HashSet;
@@ -259,48 +260,384 @@ pub async fn persist_kyc_webhook_event(
     .await;
 }
 
-/// Persiste únicamente la evidencia técnica de una verificación facial (cero imágenes ni embeddings).
-#[allow(clippy::too_many_arguments)]
-pub async fn persist_face_verification(
+/// Persiste el estado y resumen no biométrico de KYC en `public.kyc_requests` y `public.merchant_profiles`.
+/// Respeta Ley 29733 (jamás guarda imágenes ni plantillas biométricas) y guarda P0-09 (no degrada APPROVED).
+pub async fn persist_kyc_request(
     pool: &PgPool,
-    merchant_id: &str,
-    kyc_request_id: Option<&str>,
-    reference_type: &str,
-    rec: &FaceSecondOpinionRecord,
-    doc_sha: &str,
-    selfie_sha: &str,
-    anti_spoof_json: Option<&str>,
-    faces_json: Option<&str>,
-    elapsed_ms: Option<i32>,
+    rec: &KycStatusRecord,
+    onboarding_session_id: Option<&str>,
+    summary_json: &serde_json::Value,
 ) {
+    let public_id = rec
+        .request_id
+        .clone()
+        .unwrap_or_else(|| format!("kyc_{}", rec.merchant_id));
+    let id = format!("kycr_{}", rec.merchant_id);
+    let progress_pct: i32 = match rec.status.as_str() {
+        "APPROVED" | "REJECTED" | "DECLINED" => 100,
+        "IN_REVIEW" => 80,
+        "IN_PROGRESS" => 50,
+        _ => 0,
+    };
+    let verified_at = matches!(rec.status.as_str(), "APPROVED" | "REJECTED" | "DECLINED")
+        .then(|| rec.updated_at.clone());
+    let summary_str = summary_json.to_string();
+
+    let res = sqlx::query(
+        "INSERT INTO public.kyc_requests
+         (id, merchant_id, session_id, public_id, status, progress_pct, provider,
+          provider_session_id, verification_url, decision_status, decision_reason,
+          decision_summary_json, verified_at, updated_at)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)
+         ON CONFLICT (id) DO UPDATE SET
+           merchant_id = COALESCE(EXCLUDED.merchant_id, public.kyc_requests.merchant_id),
+           status = CASE
+             WHEN public.kyc_requests.status = 'APPROVED' THEN 'APPROVED'
+             ELSE EXCLUDED.status
+           END,
+           progress_pct = CASE
+             WHEN public.kyc_requests.status = 'APPROVED' THEN 100
+             ELSE EXCLUDED.progress_pct
+           END,
+           provider = EXCLUDED.provider,
+           provider_session_id = COALESCE(EXCLUDED.provider_session_id, public.kyc_requests.provider_session_id),
+           verification_url = COALESCE(EXCLUDED.verification_url, public.kyc_requests.verification_url),
+           decision_status = CASE
+             WHEN public.kyc_requests.status = 'APPROVED' THEN public.kyc_requests.decision_status
+             ELSE EXCLUDED.decision_status
+           END,
+           decision_reason = CASE
+             WHEN public.kyc_requests.status = 'APPROVED' THEN public.kyc_requests.decision_reason
+             ELSE EXCLUDED.decision_reason
+           END,
+           decision_summary_json = EXCLUDED.decision_summary_json,
+           verified_at = COALESCE(public.kyc_requests.verified_at, EXCLUDED.verified_at),
+           updated_at = EXCLUDED.updated_at",
+    )
+    .bind(&id)
+    .bind(&rec.merchant_id)
+    .bind(onboarding_session_id)
+    .bind(&public_id)
+    .bind(&rec.status)
+    .bind(progress_pct)
+    .bind(&rec.provider)
+    .bind(&rec.session_id)
+    .bind(&rec.verification_url)
+    .bind(&rec.status)
+    .bind(&rec.decision_reason)
+    .bind(&summary_str)
+    .bind(&verified_at)
+    .bind(&rec.updated_at)
+    .execute(pool)
+    .await;
+
+    if let Err(err) = res {
+        tracing::warn!(error = %err, merchant_id = %rec.merchant_id, "No se pudo persistir kyc_requests (migración 0066 o permisos)");
+    }
+
     let _ = sqlx::query(
-        "INSERT INTO public.face_verifications
-         (id, kyc_request_id, merchant_id, reference_type, mode, decision, distance,
-          threshold_auto, threshold_reject, model, detector, metric, service_version,
-          anti_spoof_json, faces_json, doc_image_sha256, selfie_image_sha256, elapsed_ms, error_code, created_at)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20)
+        "UPDATE public.merchant_profiles
+         SET kyc_status = CASE WHEN kyc_status = 'APPROVED' THEN 'APPROVED' ELSE $1 END,
+             updated_at = $2
+         WHERE id = $3",
+    )
+    .bind(&rec.status)
+    .bind(&rec.updated_at)
+    .bind(&rec.merchant_id)
+    .execute(pool)
+    .await;
+}
+
+/// Hidrata registros KYC desde `public.kyc_requests` tras un reinicio en Railway.
+pub async fn load_kyc_records(pool: &PgPool) -> Vec<KycStatusRecord> {
+    let Ok(rows) = sqlx::query(
+        "SELECT merchant_id, public_id, status, provider, provider_session_id,
+                verification_url, decision_reason, updated_at
+         FROM public.kyc_requests
+         WHERE merchant_id IS NOT NULL
+         ORDER BY updated_at DESC
+         LIMIT 500",
+    )
+    .fetch_all(pool)
+    .await
+    else {
+        return vec![];
+    };
+    rows.into_iter()
+        .filter_map(|r| {
+            let merchant_id: String = r.try_get("merchant_id").ok()?;
+            let verification_url: Option<String> = r.try_get("verification_url").ok().flatten();
+            Some(KycStatusRecord {
+                merchant_id,
+                request_id: r.try_get("public_id").ok(),
+                status: r.try_get("status").unwrap_or_else(|_| "NOT_STARTED".into()),
+                provider: r.try_get("provider").unwrap_or_else(|_| "DIDIT".into()),
+                session_id: r.try_get("provider_session_id").ok().flatten(),
+                url: verification_url.clone(),
+                verification_url,
+                decision_reason: r.try_get("decision_reason").ok().flatten(),
+                verified_dni: None,
+                verified_name: None,
+                updated_at: r
+                    .try_get("updated_at")
+                    .unwrap_or_else(|_| Utc::now().to_rfc3339()),
+            })
+        })
+        .collect()
+}
+
+/// P0-8: verifica topes diarios de sesiones Didit en `public.didit_session_log` (por comercio 24h y global día UTC)
+/// y registra la nueva sesión cuando el cupo está disponible.
+pub async fn check_and_log_didit_session(
+    pool: &PgPool,
+    merchant_key: &str,
+    session_type: &str,
+    per_merchant_cap: u32,
+    global_cap: u32,
+) -> Result<(), (u16, &'static str, &'static str)> {
+    let since_24h = (Utc::now() - Duration::hours(24)).to_rfc3339();
+    let today_utc = format!("{}T00:00:00+00:00", Utc::now().format("%Y-%m-%d"));
+
+    let merchant_count = sqlx::query(
+        "SELECT COUNT(*)::BIGINT AS cnt FROM public.didit_session_log
+         WHERE merchant_key = $1 AND created_at >= $2",
+    )
+    .bind(merchant_key)
+    .bind(&since_24h)
+    .fetch_one(pool)
+    .await
+    .and_then(|r| r.try_get::<i64, _>("cnt"));
+
+    let global_count = sqlx::query(
+        "SELECT COUNT(*)::BIGINT AS cnt FROM public.didit_session_log
+         WHERE created_at >= $1",
+    )
+    .bind(&today_utc)
+    .fetch_one(pool)
+    .await
+    .and_then(|r| r.try_get::<i64, _>("cnt"));
+
+    if let (Ok(mc), Ok(gc)) = (merchant_count, global_count) {
+        if mc >= i64::from(per_merchant_cap) {
+            return Err((
+                429,
+                "DIDIT_MERCHANT_CAP_EXCEEDED",
+                "Límite diario de verificaciones Didit alcanzado para este comercio. Inténtalo en 24 horas.",
+            ));
+        }
+        if gc >= i64::from(global_cap) {
+            return Err((
+                429,
+                "DIDIT_GLOBAL_CAP_EXCEEDED",
+                "Capacidad diaria de verificaciones agotada. Intenta mañana.",
+            ));
+        }
+        let log_id = kuota_crypto::random_id("dsl", 8);
+        let _ = sqlx::query(
+            "INSERT INTO public.didit_session_log (id, merchant_key, type, created_at)
+             VALUES ($1, $2, $3, $4)",
+        )
+        .bind(&log_id)
+        .bind(merchant_key)
+        .bind(session_type)
+        .bind(Utc::now().to_rfc3339())
+        .execute(pool)
+        .await;
+    }
+    Ok(())
+}
+
+/// Persiste consentimiento legal/biométrico en `public.legal_consents` (migraciones 0061 + 0066).
+#[allow(clippy::too_many_arguments)]
+pub async fn persist_legal_consent(
+    pool: &PgPool,
+    id: &str,
+    actor_type: &str,
+    actor_id: Option<&str>,
+    phone: Option<&str>,
+    privacy_version: &str,
+    terms_version: &str,
+    cross_border_accepted: bool,
+    marketing_opt_in: bool,
+    biometric_kyc_accepted: bool,
+    biometric_notice_version: Option<&str>,
+    source: &str,
+    ip_hash: Option<&str>,
+    created_at: &str,
+) {
+    let res = sqlx::query(
+        "INSERT INTO public.legal_consents
+         (id, actor_type, actor_id, phone, privacy_version, terms_version,
+          cross_border_accepted, marketing_opt_in, biometric_kyc_accepted,
+          biometric_notice_version, source, ip_hash, created_at)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)
          ON CONFLICT (id) DO NOTHING",
     )
-    .bind(&rec.verification_id)
-    .bind(kyc_request_id)
+    .bind(id)
+    .bind(actor_type)
+    .bind(actor_id)
+    .bind(phone)
+    .bind(privacy_version)
+    .bind(terms_version)
+    .bind(cross_border_accepted)
+    .bind(marketing_opt_in)
+    .bind(biometric_kyc_accepted)
+    .bind(biometric_notice_version)
+    .bind(source)
+    .bind(ip_hash)
+    .bind(created_at)
+    .execute(pool)
+    .await;
+
+    if res.is_err() {
+        // Fallback si la migración 0066 todavía está aplicándose en segundo plano
+        let _ = sqlx::query(
+            "INSERT INTO public.legal_consents
+             (id, actor_type, actor_id, phone, privacy_version, terms_version,
+              cross_border_accepted, marketing_opt_in, source, ip_hash, created_at)
+             VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)
+             ON CONFLICT (id) DO NOTHING",
+        )
+        .bind(id)
+        .bind(actor_type)
+        .bind(actor_id)
+        .bind(phone)
+        .bind(privacy_version)
+        .bind(terms_version)
+        .bind(cross_border_accepted)
+        .bind(marketing_opt_in)
+        .bind(source)
+        .bind(ip_hash)
+        .bind(created_at)
+        .execute(pool)
+        .await;
+    }
+}
+
+/// Persiste una evaluación facial no biométrica en `public.kyc_face_evaluations` (migración 0067).
+/// Jamás guarda imágenes, crops, landmarks ni embeddings (Ley N.° 29733).
+pub async fn persist_face_evaluation(pool: &PgPool, ev: &FaceMatchEvaluation) {
+    let issues_json =
+        serde_json::to_string(&ev.quality_issues).unwrap_or_else(|_| "[]".to_string());
+    let _ = sqlx::query(
+        "INSERT INTO public.kyc_face_evaluations
+         (id, kyc_request_id, merchant_id, mode, model_id, detector_id, threshold_low, threshold_high,
+          cosine_score, decision_band, dni_det_score, selfie_det_score, quality_code,
+          quality_issues_json, dni_front_hmac_sha256, selfie_hmac_sha256, latency_ms, created_at)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18)
+         ON CONFLICT (id) DO NOTHING",
+    )
+    .bind(&ev.id)
+    .bind(&ev.kyc_request_id)
+    .bind(&ev.merchant_id)
+    .bind(&ev.mode)
+    .bind(&ev.model_id)
+    .bind(&ev.detector_id)
+    .bind(ev.threshold_low as f64)
+    .bind(ev.threshold_high as f64)
+    .bind(ev.cosine_score.map(|s| s as f64))
+    .bind(ev.decision_band.as_str())
+    .bind(ev.dni_det_score.map(|s| s as f64))
+    .bind(ev.selfie_det_score.map(|s| s as f64))
+    .bind(&ev.quality_code)
+    .bind(&issues_json)
+    .bind(&ev.dni_front_hmac_sha256)
+    .bind(&ev.selfie_hmac_sha256)
+    .bind(ev.latency_ms as i32)
+    .bind(&ev.created_at)
+    .execute(pool)
+    .await;
+}
+
+/// Cuenta rechazos faciales (`FAIL_MISMATCH`) en las últimas 24 h para la regla de 3 intentos.
+pub async fn count_recent_face_mismatches(pool: &PgPool, merchant_id: &str) -> Option<usize> {
+    let since_24h = (Utc::now() - Duration::hours(24)).to_rfc3339();
+    let row = sqlx::query(
+        "SELECT COUNT(*)::BIGINT AS cnt FROM public.kyc_face_evaluations
+         WHERE merchant_id = $1 AND decision_band = 'FAIL_MISMATCH' AND created_at >= $2",
+    )
     .bind(merchant_id)
-    .bind(reference_type)
-    .bind(&rec.mode)
-    .bind(&rec.decision)
-    .bind(rec.distance)
-    .bind(rec.threshold_auto)
-    .bind(rec.threshold_reject)
-    .bind(&rec.model)
-    .bind(&rec.detector)
-    .bind(&rec.metric)
-    .bind(&rec.service_version)
-    .bind(anti_spoof_json)
-    .bind(faces_json)
-    .bind(doc_sha)
-    .bind(selfie_sha)
-    .bind(elapsed_ms)
-    .bind(&rec.error_code)
-    .bind(&rec.evaluated_at)
+    .bind(&since_24h)
+    .fetch_one(pool)
+    .await
+    .ok()?;
+    let cnt: i64 = row.try_get("cnt").ok()?;
+    Some(cnt.max(0) as usize)
+}
+
+/// Purga automática de retención (180 días, Ley N.° 29733) sobre `public.kyc_face_evaluations`.
+pub async fn purge_expired_face_evaluations(pool: &PgPool, retention_days: i64) -> u64 {
+    let cutoff = (Utc::now() - Duration::days(retention_days.max(1))).to_rfc3339();
+    let sql_deleted = sqlx::query("DELETE FROM public.kyc_face_evaluations WHERE created_at < $1")
+        .bind(&cutoff)
+        .execute(pool)
+        .await
+        .map(|r| r.rows_affected())
+        .unwrap_or(0);
+    let _ = sqlx::query(
+        "DELETE FROM public.kuota_rust_documents
+         WHERE collection = 'kyc_face_evaluations'
+           AND updated_at < NOW() - ($1::INT * INTERVAL '1 day')",
+    )
+    .bind(retention_days.max(1) as i32)
+    .execute(pool)
+    .await;
+    sql_deleted
+}
+
+/// Supresión ARCO inmediata de evaluaciones faciales de un comercio (sin tocar obligaciones tributarias).
+pub async fn purge_merchant_face_evaluations(pool: &PgPool, merchant_id: &str) {
+    let _ = sqlx::query("DELETE FROM public.kyc_face_evaluations WHERE merchant_id = $1")
+        .bind(merchant_id)
+        .execute(pool)
+        .await;
+    let _ = sqlx::query(
+        "DELETE FROM public.kuota_rust_documents
+         WHERE collection = 'kyc_face_evaluations'
+           AND payload->>'merchant_id' = $1",
+    )
+    .bind(merchant_id)
+    .execute(pool)
+    .await;
+}
+
+/// Persiste una solicitud de eliminación de cuenta ARCO en `public.account_deletion_requests` (0032 + 0035).
+pub async fn persist_account_deletion_request(
+    pool: &PgPool,
+    id: &str,
+    actor_type: &str,
+    actor_id: &str,
+    reason: &str,
+    source: &str,
+    requested_at: &str,
+) {
+    let _ = sqlx::query(
+        "INSERT INTO public.account_deletion_requests
+         (id, actor_type, actor_id, reason, status, source, requested_at)
+         VALUES ($1, $2, $3, $4, 'REQUESTED', $5, $6)
+         ON CONFLICT (id) DO NOTHING",
+    )
+    .bind(id)
+    .bind(actor_type)
+    .bind(actor_id)
+    .bind(reason)
+    .bind(source)
+    .bind(requested_at)
+    .execute(pool)
+    .await;
+}
+
+/// Revoca en PostgreSQL el consentimiento biométrico de un comercio (Ley N.° 29733).
+pub async fn revoke_merchant_biometric_consent(pool: &PgPool, merchant_id: &str, revoked_at: &str) {
+    let _ = sqlx::query(
+        "UPDATE public.legal_consents
+         SET biometric_kyc_accepted = FALSE,
+             biometric_face_accepted = FALSE,
+             biometric_revoked_at = COALESCE(biometric_revoked_at, $2)
+         WHERE actor_id = $1",
+    )
+    .bind(merchant_id)
+    .bind(revoked_at)
     .execute(pool)
     .await;
 }

@@ -127,7 +127,7 @@ pub async fn ssr_landing_home(State(state): State<Arc<AppState>>) -> Html<String
           <div class="grid-3" style="margin-top:8px;">
             <div class="kpi-sub"><small>Ahorro por cada S/ 1,000 cobrados</small><strong class="tnum">{}</strong></div>
             <div class="kpi-sub"><small>Comercios & Catálogo activo</small><strong class="tnum">{} comercios · {} SKUs</strong></div>
-            <div class="kpi-sub"><small>Arquitectura unificada</small><strong class="tnum">100% Rust · 65 migraciones PG</strong></div>
+            <div class="kpi-sub"><small>Arquitectura unificada</small><strong class="tnum">100% Rust · 69 migraciones PG</strong></div>
           </div>
         </section>
 
@@ -318,15 +318,15 @@ pub async fn ssr_submit_libro_reclamaciones(
 pub async fn ssr_privacidad() -> Html<String> {
     let body = format!(
         r#"<section class="card stack" style="max-width:780px;margin:0 auto;">
-      <span class="badge b-ok" style="align-self:flex-start;">Ley N° 29733 · D.S. N° 016-2024-JUS · Versión {KUOTA_LEGAL_VERSION}</span>
+      <span class="badge b-ok" style="align-self:flex-start;">Ley N.° 29733 y D.S. N.° 016-2024-JUS · Versión {KUOTA_LEGAL_VERSION}</span>
       <h1 style="margin:0;font-size:24px;">Política de Privacidad y Protección de Datos Personales</h1>
-      <p>Kuota trata los datos personales conforme a la Ley N° 29733 (LPDP Perú) y su Reglamento (D.S. N° 016-2024-JUS):</p>
+      <p>Kuota trata los datos personales conforme a la Ley N.° 29733 (LPDP Perú), su Reglamento aprobado por D.S. N.° 016-2024-JUS y la Ley N.° 31814 (IA):</p>
       <ul>
-        <li><strong>Minimización biométrica KYC:</strong> la validación documental y prueba de vida se realizan vía Didit. Cuando la segunda opinión facial 1:1 (<code>kuota-face-vision</code>) esté activa, requiere <strong>consentimiento escrito separado</strong> (art. 13.5–6 Ley 29733 y art. 8–9 D.S. 016-2024-JUS), procesa las imágenes exclusivamente en RAM (0 s en disco) y <strong>Kuota no almacena selfies, fotos de DNI ni plantillas biométricas</strong>.</li>
-        <li><strong>Flujo transfronterizo:</strong> el backend y el contenedor efímero <code>kuota-face-vision</code> operan en infraestructura cloud cifrada TLS 1.3 / HMAC-SHA256 en Estados Unidos (Railway US-East <code>iad</code>) bajo acuerdos de encargo de tratamiento (DPA).</li>
+        <li><strong>Minimización KYC y consentimiento biométrico separado (Art. 13.6):</strong> la verificación documental, prueba de vida 3D y cotejo facial se realiza por encargo especializado en <strong>Didit Identity</strong> previo consentimiento expreso e independiente. Cuando envías fotos desde el escáner OCR/DNI o está habilitado el pre-filtro efímero (<code>kuota-face-worker</code>), las imágenes se procesan únicamente en memoria RAM y se descartan al instante; <strong>Kuota jamás almacena fotos de DNI, selfies ni plantillas/embeddings biométricos</strong> en sus bases de datos, conservando únicamente estado, banda/metadatos no biométricos (máx. 180 días en evaluaciones técnicas) y huellas HMAC-SHA256.</li>
+        <li><strong>Flujo transfronterizo de datos (Art. 15 / Art. 26 D.S. 016-2024-JUS):</strong> operamos infraestructura cloud cifrada TLS 1.3 / AES-256 con encargados internacionales sujetos a DPA: <strong>Railway Corp.</strong> (EE. UU. — región <code>iad</code>, servidor API Rust <code>kuota-server</code>, PostgreSQL 18 gestionado, bucket S3 <code>kuota-media</code> y servicio privado opcional <code>kuota-face-worker</code>), <strong>Vercel Inc.</strong> (EE. UU., portales web <code>kuota.pro</code>), <strong>Didit Identity</strong> (UE/EE. UU., verificación KYC), <strong>Google LLC</strong> (EE. UU., Gemini Vision OCR/Rocki IA sin entrenamiento con PII y Play Integrity), <strong>Meta Platforms</strong> (EE. UU., WhatsApp Cloud API), <strong>Resend Inc.</strong> (EE. UU., correos transaccionales) y <strong>Sentry</strong> (EE. UU., telemetría técnica sin PII). En Perú operan <strong>360 Pay</strong> y <strong>Decolecta</strong> (RENIEC/SUNAT).</li>
         <li><strong>Validador Yape/Plin:</strong> solo clasifica notificaciones de billeteras y bancos peruanos autorizados; nunca lee chats personales ni correos.</li>
-        <li><strong>Transparencia IA:</strong> Rocki IA informa explícitamente en su primer mensaje que el usuario interactúa con un asistente automatizado (Ley N° 31814).</li>
-        <li><strong>Derechos ARCO y revocatoria biométrica:</strong> puedes revocar tu consentimiento biométrico en cualquier momento (<code>DELETE /api/v1/merchants/me/biometric-consent</code>) o escribir a <code>privacidad@kuota.pro</code>. Incidentes de seguridad se notifican a la ANPD en máximo 48 horas.</li>
+        <li><strong>Transparencia IA (Ley N.° 31814):</strong> Rocki IA informa explícitamente en su primer mensaje que el usuario interactúa con un asistente automatizado.</li>
+        <li><strong>Derechos ARCO, revocatoria biométrica y notificación de incidentes (48 h):</strong> ejerce acceso (máx. 20 días hábiles), rectificación, cancelación, eliminación de cuenta (máx. 10 días hábiles) o revocatoria biométrica (<code>DELETE /api/v1/merchants/me/biometric-consent</code>) desde la app (<em>Mi cuenta</em>) o escribiendo a <code>privacidad@kuota.pro</code>.</li>
       </ul>
     </section>"#
     );

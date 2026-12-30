@@ -30,19 +30,14 @@ pub struct AppConfig {
     pub didit_workflow_id: Option<String>,
     pub didit_webhook_secret: Option<String>,
     pub didit_callback_url: Option<String>,
-    pub didit_per_merchant_daily_cap: usize,
-    pub didit_global_daily_cap: usize,
-    // Segunda opinión facial KYC (DeepFace ONNX en contenedor aparte, apagada por defecto)
-    pub face_vision_url: Option<String>,
-    pub face_vision_hmac_secret: Option<String>,
-    pub face_match_enabled: bool,
-    pub face_match_mode: String,
-    pub face_match_model: String,
-    pub face_match_detector: String,
-    pub face_auto_threshold: f64,
-    pub face_reject_threshold: f64,
-    pub face_per_merchant_daily_cap: usize,
-    pub face_global_daily_cap: usize,
+    pub didit_per_merchant_daily_cap: u32,
+    pub didit_global_daily_cap: u32,
+    pub local_face_match_mode: String,
+    pub face_worker_url: Option<String>,
+    pub face_worker_secret: Option<String>,
+    pub face_threshold_low: f32,
+    pub face_threshold_high: f32,
+    pub face_worker_timeout_ms: u64,
     pub whatsapp_verify_token: String,
     pub whatsapp_app_secret: Option<String>,
     pub whatsapp_phone_number_id: Option<String>,
@@ -132,61 +127,34 @@ impl AppConfig {
             didit_per_merchant_daily_cap: env::var("DIDIT_PER_MERCHANT_DAILY_CAP")
                 .ok()
                 .and_then(|v| v.parse().ok())
-                .filter(|&n| n >= 1)
+                .filter(|&n: &u32| n > 0)
                 .unwrap_or(3),
             didit_global_daily_cap: env::var("DIDIT_GLOBAL_DAILY_CAP")
                 .ok()
                 .and_then(|v| v.parse().ok())
-                .filter(|&n| n >= 1)
+                .filter(|&n: &u32| n > 0)
                 .unwrap_or(100),
-            face_vision_url: opt_env("FACE_VISION_URL"),
-            face_vision_hmac_secret: opt_env("FACE_VISION_HMAC_SECRET"),
-            face_match_enabled: env::var("FACE_MATCH_ENABLED")
-                .map(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "true"))
-                .unwrap_or(false),
-            face_match_mode: {
-                let enabled = env::var("FACE_MATCH_ENABLED")
-                    .map(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "true"))
-                    .unwrap_or(false);
-                if !enabled {
-                    "off".into()
-                } else {
-                    match env::var("FACE_MATCH_MODE")
-                        .unwrap_or_else(|_| "shadow".into())
-                        .trim()
-                        .to_ascii_lowercase()
-                        .as_str()
-                    {
-                        "enforce" => "enforce".into(),
-                        "off" => "off".into(),
-                        _ => "shadow".into(),
-                    }
-                }
-            },
-            face_match_model: opt_env("FACE_MATCH_MODEL").unwrap_or_else(|| "Facenet512".into()),
-            face_match_detector: opt_env("FACE_MATCH_DETECTOR")
-                .map(|s| s.to_ascii_lowercase())
-                .unwrap_or_else(|| "yunet".into()),
-            face_auto_threshold: env::var("FACE_AUTO_THRESHOLD")
+            local_face_match_mode: opt_env("KUOTA_LOCAL_FACE_MATCH_MODE")
+                .map(|s| s.to_uppercase())
+                .filter(|s| matches!(s.as_str(), "OFF" | "SHADOW" | "PREFILTER"))
+                .unwrap_or_else(|| "OFF".into()),
+            face_worker_url: opt_env("KUOTA_FACE_WORKER_URL"),
+            face_worker_secret: opt_env("KUOTA_FACE_WORKER_SECRET"),
+            face_threshold_low: env::var("KUOTA_FACE_THRESHOLD_LOW")
                 .ok()
-                .and_then(|v| v.parse().ok())
-                .filter(|&x: &f64| x.is_finite() && x > 0.0 && x < 2.0)
+                .and_then(|v| v.parse::<f32>().ok())
+                .filter(|v| *v > 0.05 && *v < 0.90)
                 .unwrap_or(0.30),
-            face_reject_threshold: env::var("FACE_REJECT_THRESHOLD")
+            face_threshold_high: env::var("KUOTA_FACE_THRESHOLD_HIGH")
                 .ok()
-                .and_then(|v| v.parse().ok())
-                .filter(|&x: &f64| x.is_finite() && x > 0.0 && x <= 2.0)
+                .and_then(|v| v.parse::<f32>().ok())
+                .filter(|v| *v > 0.10 && *v < 0.95)
                 .unwrap_or(0.45),
-            face_per_merchant_daily_cap: env::var("FACE_PER_MERCHANT_DAILY_CAP")
+            face_worker_timeout_ms: env::var("KUOTA_FACE_WORKER_TIMEOUT_MS")
                 .ok()
-                .and_then(|v| v.parse().ok())
-                .filter(|&n| n >= 1)
-                .unwrap_or(3),
-            face_global_daily_cap: env::var("FACE_GLOBAL_DAILY_CAP")
-                .ok()
-                .and_then(|v| v.parse().ok())
-                .filter(|&n| n >= 1)
-                .unwrap_or(100),
+                .and_then(|v| v.parse::<u64>().ok())
+                .filter(|v| *v >= 500 && *v <= 30_000)
+                .unwrap_or(5_000),
             whatsapp_verify_token: opt_env("WHATSAPP_VERIFY_TOKEN")
                 .unwrap_or_else(|| "kuota_verify_token_2026".into()),
             whatsapp_app_secret: opt_env("WHATSAPP_APP_SECRET").or_else(|| opt_env("META_APP_SECRET")),

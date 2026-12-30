@@ -3,7 +3,6 @@
 
 pub mod config;
 pub mod db;
-pub mod face_vision;
 pub mod routes;
 pub mod security;
 pub mod state;
@@ -31,7 +30,7 @@ pub fn build_app(state: Arc<AppState>) -> Router {
             state.clone(),
             security::security_headers_and_rate_limit,
         ))
-        .layer(RequestBodyLimitLayer::new(8 * 1024 * 1024))
+        .layer(RequestBodyLimitLayer::new(4 * 1024 * 1024))
         .layer(CompressionLayer::new())
         .layer(cors)
         .layer(TraceLayer::new_for_http())

@@ -3,7 +3,6 @@
 //! y guarda anti-downgrade P0-09 cuando un comercio ya está `APPROVED`).
 
 use crate::db;
-use crate::face_vision;
 use crate::security::{api_error, require_session};
 use crate::state::AppState;
 use axum::{
@@ -13,15 +12,335 @@ use axum::{
     response::{IntoResponse, Response},
     Json,
 };
+use base64::Engine;
 use chrono::{Duration, Utc};
 use kuota_core::{
-    domain::{DniLookupResult, KycCapabilities, KycStatusRecord, RucLookupResult, UserRole},
+    domain::{
+        DniLookupResult, FaceMatchBand, FaceMatchEvaluation, KycCapabilities, KycStatusRecord,
+        RucLookupResult, UserRole,
+    },
     identity::{validate_dni, validate_ruc},
 };
-use kuota_crypto::{canonical_json, hmac_sha256_hex, random_id, safe_equal};
+use kuota_crypto::{canonical_json, hmac_sha256_hex, random_id, safe_equal, sha256_hex};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::sync::Arc;
+
+pub const MAX_KYC_IMAGE_BYTES: usize = 2_600_000;
+
+/// Valida una imagen base64 (JPEG/PNG/WebP, <= 2.6 MB), calcula su huella SHA-256
+/// y libera el buffer de RAM de inmediato (Ley N.° 29733: minimización, cero imágenes en BD/disco).
+pub(crate) fn validate_and_hash_base64_image(raw: &str) -> Result<String, &'static str> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Err("IMAGE_EMPTY");
+    }
+    let payload = trimmed
+        .split_once("base64,")
+        .map(|(_, b)| b)
+        .unwrap_or(trimmed);
+    let cleaned: String = payload.chars().filter(|c| !c.is_ascii_whitespace()).collect();
+    if cleaned.is_empty() {
+        return Err("IMAGE_EMPTY");
+    }
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(cleaned.as_bytes())
+        .map_err(|_| "IMAGE_BASE64_INVALID")?;
+    if bytes.len() < 32 || bytes.len() > MAX_KYC_IMAGE_BYTES {
+        return Err("IMAGE_SIZE_INVALID");
+    }
+    let is_jpeg = bytes.starts_with(&[0xff, 0xd8, 0xff]);
+    let is_png = bytes.starts_with(&[0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+    let is_webp = bytes.len() >= 12 && &bytes[0..4] == b"RIFF" && &bytes[8..12] == b"WEBP";
+    if !(is_jpeg || is_png || is_webp) {
+        return Err("IMAGE_FORMAT_INVALID");
+    }
+    let digest = sha256_hex(&bytes);
+    drop(bytes);
+    Ok(digest)
+}
+
+/// P0-8: aplica topes diarios de gasto Didit (por comercio 24h y global día UTC).
+pub(crate) async fn enforce_didit_daily_caps(
+    state: &AppState,
+    merchant_key: &str,
+    session_type: &str,
+) -> Result<(), Response> {
+    let per_cap = state.config.didit_per_merchant_daily_cap;
+    let global_cap = state.config.didit_global_daily_cap;
+
+    if let Some(ref pool) = state.pg_pool {
+        if let Err((status, code, msg)) =
+            db::check_and_log_didit_session(pool, merchant_key, session_type, per_cap, global_cap)
+                .await
+        {
+            let sc = StatusCode::from_u16(status).unwrap_or(StatusCode::TOO_MANY_REQUESTS);
+            return Err(api_error(sc, code, msg));
+        }
+        return Ok(());
+    }
+
+    let now = Utc::now();
+    let since_24h = now - Duration::hours(24);
+    let today_start = now
+        .date_naive()
+        .and_hms_opt(0, 0, 0)
+        .map(|dt| dt.and_utc())
+        .unwrap_or(since_24h);
+
+    let mut st = state.store.write().await;
+    st.didit_sessions_log.retain(|(_, _, ts)| *ts >= since_24h);
+    let merchant_count = st
+        .didit_sessions_log
+        .iter()
+        .filter(|(k, _, ts)| k == merchant_key && *ts >= since_24h)
+        .count() as u32;
+    let global_count = st
+        .didit_sessions_log
+        .iter()
+        .filter(|(_, _, ts)| *ts >= today_start)
+        .count() as u32;
+
+    if merchant_count >= per_cap {
+        return Err(api_error(
+            StatusCode::TOO_MANY_REQUESTS,
+            "DIDIT_MERCHANT_CAP_EXCEEDED",
+            "Límite diario de verificaciones Didit alcanzado para este comercio. Inténtalo en 24 horas.",
+        ));
+    }
+    if global_count >= global_cap {
+        return Err(api_error(
+            StatusCode::TOO_MANY_REQUESTS,
+            "DIDIT_GLOBAL_CAP_EXCEEDED",
+            "Capacidad diaria de verificaciones agotada. Intenta mañana.",
+        ));
+    }
+    st.didit_sessions_log
+        .push((merchant_key.to_string(), session_type.to_string(), now));
+    Ok(())
+}
+
+/// Persiste el estado KYC en `public.kyc_requests` + `kuota_rust_documents("kyc_records")`
+/// sin almacenar jamás fotos ni plantillas biométricas.
+pub(crate) async fn save_kyc_record(
+    state: &AppState,
+    rec: &KycStatusRecord,
+    onboarding_session_id: Option<&str>,
+    summary_json: &Value,
+) {
+    state
+        .persist_doc("kyc_records", &rec.merchant_id, rec)
+        .await;
+    if let Some(ref pool) = state.pg_pool {
+        db::persist_kyc_request(pool, rec, onboarding_session_id, summary_json).await;
+    }
+}
+
+/// Invoca al microservicio privado `kuota-face-worker` (Opción B) cuando `KUOTA_LOCAL_FACE_MATCH_MODE`
+/// es `SHADOW` o `PREFILTER`. Firma la petición con HMAC-SHA256 inter-servicio, aplica timeout estricto
+/// y jamás guarda imágenes ni embeddings (fail-closed en `WorkerError` si el worker falla).
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn evaluate_face_match_if_enabled(
+    state: &AppState,
+    kyc_request_id: &str,
+    merchant_id: &str,
+    dni_front: &str,
+    selfie: &str,
+    front_sha256: &str,
+    selfie_sha256: &str,
+) -> Option<FaceMatchEvaluation> {
+    let mode = state.config.local_face_match_mode.as_str();
+    if mode == "OFF" {
+        return None;
+    }
+
+    let now_iso = Utc::now().to_rfc3339();
+    let eval_id = random_id("fev", 8);
+    let fallback_front_hmac = hmac_sha256_hex(&state.config.audit_secret, front_sha256.as_bytes());
+    let fallback_selfie_hmac = hmac_sha256_hex(&state.config.audit_secret, selfie_sha256.as_bytes());
+
+    let make_worker_error = |code: &str, guidance: &str| FaceMatchEvaluation {
+        id: eval_id.clone(),
+        kyc_request_id: kyc_request_id.to_string(),
+        merchant_id: merchant_id.to_string(),
+        mode: mode.to_string(),
+        model_id: "UNAVAILABLE".into(),
+        detector_id: "UNAVAILABLE".into(),
+        threshold_low: state.config.face_threshold_low,
+        threshold_high: state.config.face_threshold_high,
+        cosine_score: None,
+        decision_band: FaceMatchBand::WorkerError,
+        dni_det_score: None,
+        selfie_det_score: None,
+        quality_code: code.to_string(),
+        quality_issues: vec![code.to_string()],
+        guidance: Some(guidance.to_string()),
+        dni_front_hmac_sha256: fallback_front_hmac.clone(),
+        selfie_hmac_sha256: fallback_selfie_hmac.clone(),
+        latency_ms: 0,
+        created_at: now_iso.clone(),
+    };
+
+    let (Some(worker_url), Some(worker_secret)) = (
+        state.config.face_worker_url.as_deref(),
+        state.config.face_worker_secret.as_deref(),
+    ) else {
+        tracing::warn!(mode, "KUOTA_LOCAL_FACE_MATCH_MODE activo sin KUOTA_FACE_WORKER_URL/SECRET; fail-closed");
+        let ev = make_worker_error(
+            "WORKER_NOT_CONFIGURED",
+            "Servicio facial temporalmente no configurado; continúa con Didit 3D.",
+        );
+        persist_face_eval_everywhere(state, &ev).await;
+        return Some(ev);
+    };
+
+    let endpoint = format!("{}/v1/compare", worker_url.trim_end_matches('/'));
+    let payload_bytes = serde_json::to_vec(&json!({
+        "dni_front": dni_front,
+        "selfie": selfie,
+        "threshold_low": state.config.face_threshold_low,
+        "threshold_high": state.config.face_threshold_high
+    }))
+    .unwrap_or_default();
+
+    let ts = Utc::now().timestamp();
+    let mut sig_msg = format!("{ts}.").into_bytes();
+    sig_msg.extend_from_slice(&payload_bytes);
+    let sig = hmac_sha256_hex(worker_secret, &sig_msg);
+
+    let timeout = std::time::Duration::from_millis(state.config.face_worker_timeout_ms);
+    let resp = state
+        .http
+        .post(&endpoint)
+        .timeout(timeout)
+        .header("Content-Type", "application/json")
+        .header("x-kuota-timestamp", ts.to_string())
+        .header("x-kuota-signature", sig)
+        .body(payload_bytes)
+        .send()
+        .await;
+
+    let ev = match resp {
+        Ok(r) if r.status().is_success() => match r.json::<Value>().await {
+            Ok(v) => {
+                let band = match v["decision_band"].as_str().unwrap_or("WORKER_ERROR") {
+                    "PASS_MATCH" => FaceMatchBand::PassMatch,
+                    "GRAY_ZONE" => FaceMatchBand::GrayZone,
+                    "FAIL_MISMATCH" => FaceMatchBand::FailMismatch,
+                    "RETRY_CAPTURE" => FaceMatchBand::RetryCapture,
+                    _ => FaceMatchBand::WorkerError,
+                };
+                let issues = v["quality_issues"]
+                    .as_array()
+                    .map(|arr| {
+                        arr.iter()
+                            .filter_map(|x| x.as_str().map(str::to_string))
+                            .collect::<Vec<_>>()
+                    })
+                    .unwrap_or_default();
+                FaceMatchEvaluation {
+                    id: eval_id,
+                    kyc_request_id: kyc_request_id.to_string(),
+                    merchant_id: merchant_id.to_string(),
+                    mode: mode.to_string(),
+                    model_id: v["model_id"]
+                        .as_str()
+                        .unwrap_or("auraface-v1-onnx-apache2")
+                        .to_string(),
+                    detector_id: v["detector_id"]
+                        .as_str()
+                        .unwrap_or("yunet-2023mar")
+                        .to_string(),
+                    threshold_low: v["threshold_low"]
+                        .as_f64()
+                        .map(|x| x as f32)
+                        .unwrap_or(state.config.face_threshold_low),
+                    threshold_high: v["threshold_high"]
+                        .as_f64()
+                        .map(|x| x as f32)
+                        .unwrap_or(state.config.face_threshold_high),
+                    cosine_score: v["cosine_score"].as_f64().map(|x| x as f32),
+                    decision_band: band,
+                    dni_det_score: v["dni_det_score"].as_f64().map(|x| x as f32),
+                    selfie_det_score: v["selfie_det_score"].as_f64().map(|x| x as f32),
+                    quality_code: v["quality_code"].as_str().unwrap_or("OK").to_string(),
+                    quality_issues: issues,
+                    guidance: v["guidance"].as_str().map(str::to_string),
+                    dni_front_hmac_sha256: v["dni_front_hmac_sha256"]
+                        .as_str()
+                        .map(str::to_string)
+                        .unwrap_or(fallback_front_hmac),
+                    selfie_hmac_sha256: v["selfie_hmac_sha256"]
+                        .as_str()
+                        .map(str::to_string)
+                        .unwrap_or(fallback_selfie_hmac),
+                    latency_ms: v["latency_ms"].as_u64().unwrap_or(0) as u32,
+                    created_at: now_iso,
+                }
+            }
+            Err(_) => make_worker_error(
+                "WORKER_BAD_RESPONSE",
+                "Respuesta inválida del motor facial; derivando a revisión segura / Didit 3D.",
+            ),
+        },
+        Ok(r) => {
+            tracing::warn!(status = %r.status(), "kuota-face-worker respondió error HTTP; fail-closed");
+            make_worker_error(
+                "WORKER_HTTP_ERROR",
+                "El motor facial no está disponible en este momento; continúa con Didit 3D.",
+            )
+        }
+        Err(err) => {
+            tracing::warn!(error = %err, "Timeout o fallo de red hacia kuota-face-worker; fail-closed");
+            make_worker_error(
+                "WORKER_UNREACHABLE",
+                "El motor facial tardó demasiado; derivando de forma segura a Didit 3D.",
+            )
+        }
+    };
+
+    persist_face_eval_everywhere(state, &ev).await;
+    Some(ev)
+}
+
+async fn persist_face_eval_everywhere(state: &AppState, ev: &FaceMatchEvaluation) {
+    {
+        let mut st = state.store.write().await;
+        st.face_evaluations.push(ev.clone());
+        st.audit_chain.append(
+            &state.config.audit_secret,
+            "FACE_WORKER",
+            &ev.merchant_id,
+            &format!("KYC_FACE_{}", ev.decision_band.as_str()),
+            &ev.kyc_request_id,
+            ev.created_at.clone(),
+        );
+    }
+    state
+        .persist_doc("kyc_face_evaluations", &ev.id, ev)
+        .await;
+    if let Some(ref pool) = state.pg_pool {
+        db::persist_face_evaluation(pool, ev).await;
+    }
+}
+
+pub(crate) async fn recent_face_mismatches_24h(state: &AppState, merchant_id: &str) -> usize {
+    if let Some(ref pool) = state.pg_pool
+        && let Some(cnt) = db::count_recent_face_mismatches(pool, merchant_id).await
+    {
+        return cnt;
+    }
+    let cutoff = (Utc::now() - Duration::hours(24)).to_rfc3339();
+    let st = state.store.read().await;
+    st.face_evaluations
+        .iter()
+        .filter(|e| {
+            e.merchant_id == merchant_id
+                && e.decision_band == FaceMatchBand::FailMismatch
+                && e.created_at >= cutoff
+        })
+        .count()
+}
 
 pub async fn kyc_capabilities(State(state): State<Arc<AppState>>) -> Json<KycCapabilities> {
     Json(KycCapabilities {
@@ -38,8 +357,7 @@ pub async fn kyc_capabilities(State(state): State<Arc<AppState>>) -> Json<KycCap
             "GS1_LOCAL_GRAPH".into()
         },
         didit_live: state.config.didit_live(),
-        face_match_enabled: state.config.face_match_enabled,
-        face_match_mode: state.config.face_match_mode.clone(),
+        local_face_match_mode: state.config.local_face_match_mode.clone(),
         whatsapp_live: state.config.whatsapp_live(),
         pay360_live: state.config.pay360_api_key.is_some(),
         postgres_live: state.pg_pool.is_some(),
@@ -307,6 +625,7 @@ pub async fn get_my_kyc(
         .cloned()
         .unwrap_or_else(|| KycStatusRecord {
             merchant_id,
+            request_id: None,
             status: "NOT_STARTED".into(),
             provider: if state.config.didit_live() {
                 "DIDIT".into()
@@ -315,10 +634,10 @@ pub async fn get_my_kyc(
             },
             session_id: None,
             verification_url: None,
+            url: None,
             decision_reason: None,
             verified_dni: None,
             verified_name: None,
-            face_second_opinion: None,
             updated_at: Utc::now().to_rfc3339(),
         });
     Json(rec).into_response()
@@ -333,59 +652,47 @@ pub async fn start_my_kyc(
         Err(res) => return res,
     };
 
-    let (merchant_dni, already_approved) = {
+    let (merchant_dni, existing_rec) = {
         let st = state.store.read().await;
         let dni = st
             .merchants
             .get(&merchant_id)
             .map(|m| m.summary.dni.clone())
             .unwrap_or_default();
-        let approved = st
-            .kyc_by_merchant
-            .get(&merchant_id)
-            .is_some_and(|k| k.status == "APPROVED");
-        (dni, approved)
+        let existing = st.kyc_by_merchant.get(&merchant_id).cloned();
+        (dni, existing)
     };
 
-    if already_approved {
-        let st = state.store.read().await;
-        return Json(st.kyc_by_merchant[&merchant_id].clone()).into_response();
+    if let Some(ref cur) = existing_rec {
+        if cur.status == "APPROVED" {
+            return Json(cur.clone()).into_response();
+        }
+        if cur.provider == "DIDIT"
+            && cur.status == "IN_PROGRESS"
+            && cur.session_id.is_some()
+            && cur.verification_url.is_some()
+        {
+            return Json(cur.clone()).into_response();
+        }
     }
 
-    // P0-8: Topes diarios de gasto en Didit por comercio (24 h) y global (día UTC).
-    if state.config.didit_live() {
-        let now = Utc::now();
-        let since_24h = now - Duration::hours(24);
-        let today_utc = now.date_naive();
-        let mut st = state.store.write().await;
-        let merchant_used = st
-            .didit_usage_log
-            .iter()
-            .filter(|(mk, ts)| mk == &merchant_id && *ts >= since_24h)
-            .count();
-        if merchant_used >= state.config.didit_per_merchant_daily_cap {
-            return api_error(
-                StatusCode::TOO_MANY_REQUESTS,
-                "DIDIT_MERCHANT_CAP_EXCEEDED",
-                "Límite de verificaciones Didit alcanzado para este comerciante.",
-            );
-        }
-        let global_used = st
-            .didit_usage_log
-            .iter()
-            .filter(|(_, ts)| ts.date_naive() == today_utc)
-            .count();
-        if global_used >= state.config.didit_global_daily_cap {
-            return api_error(
-                StatusCode::TOO_MANY_REQUESTS,
-                "DIDIT_GLOBAL_CAP_EXCEEDED",
-                "Capacidad de verificaciones del día agotada. Intenta mañana.",
-            );
-        }
-        st.didit_usage_log.push((merchant_id.clone(), now));
+    if !state.config.sandbox && !state.config.didit_live() {
+        return api_error(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "KYC_PROVIDER_REQUIRED",
+            "Didit KYC v3 no está configurado en producción.",
+        );
+    }
+
+    if let Err(cap_err) = enforce_didit_daily_caps(&state, &merchant_id, "KYC").await {
+        return cap_err;
     }
 
     let now_iso = Utc::now().to_rfc3339();
+    let request_id = existing_rec
+        .as_ref()
+        .and_then(|k| k.request_id.clone())
+        .unwrap_or_else(|| random_id("kyc", 8));
     let callback = state
         .config
         .didit_callback_url
@@ -400,7 +707,7 @@ pub async fn start_my_kyc(
             "vendor_data": merchant_id,
             "callback": callback,
             "language": "es",
-            "expected_details": { "document_number": merchant_dni }
+            "expected_details": { "id_country": "PER", "identification_number": merchant_dni }
         });
         match state
             .http
@@ -445,14 +752,15 @@ pub async fn start_my_kyc(
 
     let record = KycStatusRecord {
         merchant_id: merchant_id.clone(),
+        request_id: Some(request_id),
         status: "IN_PROGRESS".into(),
         provider,
         session_id: Some(session_id.clone()),
+        url: Some(verification_url.clone()),
         verification_url: Some(verification_url),
         decision_reason: None,
         verified_dni: None,
         verified_name: None,
-        face_second_opinion: None,
         updated_at: now_iso.clone(),
     };
 
@@ -465,9 +773,16 @@ pub async fn start_my_kyc(
             &merchant_id,
             "KYC_SESSION_STARTED",
             &session_id,
-            now_iso,
+            now_iso.clone(),
         );
     }
+
+    let summary = json!({
+        "provider": record.provider,
+        "started_at": now_iso,
+        "local_face_match_mode": state.config.local_face_match_mode
+    });
+    save_kyc_record(&state, &record, None, &summary).await;
 
     (StatusCode::CREATED, Json(record)).into_response()
 }
@@ -616,7 +931,7 @@ pub async fn didit_webhook(
             .filter(|s| !s.is_empty());
 
         let incoming_status = payload.status.trim().to_uppercase();
-        let (mut final_status, mut reason) = if incoming_status == "APPROVED" {
+        let (final_status, reason) = if incoming_status == "APPROVED" {
             if let Some(ref doc_dni) = extracted_dni
                 && !registered_dni.is_empty()
                 && doc_dni != &registered_dni
@@ -636,20 +951,19 @@ pub async fn didit_webhook(
             ("IN_PROGRESS".to_string(), Some(incoming_status))
         };
 
-        // Segunda opinión facial (DeepFace): nunca reemplaza Didit, nunca aprueba sola,
-        // nunca altera en shadow y en enforce solo puede escalar APPROVED -> IN_REVIEW.
-        let second_opinion = st.face_verifications.get(&mid).cloned();
-        let (adj_status, adj_reason) = face_vision::apply_second_opinion(
-            &final_status,
-            reason,
-            second_opinion.as_ref(),
-            &state.config.face_match_mode,
-        );
-        final_status = adj_status;
-        reason = adj_reason;
+        let existing_vurl = st
+            .kyc_by_merchant
+            .get(&mid)
+            .and_then(|k| k.verification_url.clone());
+        let existing_req_id = st
+            .kyc_by_merchant
+            .get(&mid)
+            .and_then(|k| k.request_id.clone())
+            .or_else(|| Some(random_id("kyc", 8)));
 
         let rec = KycStatusRecord {
             merchant_id: mid.clone(),
+            request_id: existing_req_id,
             status: final_status.clone(),
             provider: if state.config.didit_live() {
                 "DIDIT".into()
@@ -657,14 +971,11 @@ pub async fn didit_webhook(
                 "SANDBOX".into()
             },
             session_id: Some(payload.session_id.clone()),
-            verification_url: st
-                .kyc_by_merchant
-                .get(&mid)
-                .and_then(|k| k.verification_url.clone()),
+            url: existing_vurl.clone(),
+            verification_url: existing_vurl,
             decision_reason: reason,
             verified_dni: extracted_dni,
             verified_name: extracted_name,
-            face_second_opinion: second_opinion,
             updated_at: now_iso.clone(),
         };
         st.kyc_by_merchant.insert(mid.clone(), rec.clone());
@@ -684,6 +995,27 @@ pub async fn didit_webhook(
     }
 
     if let (Some(mid), Some(rec)) = (merchant_id_opt, updated_record) {
+        let liveness_summary = payload
+            .decision
+            .as_ref()
+            .and_then(|d| d.get("liveness_checks"))
+            .and_then(|a| a.as_array())
+            .and_then(|a| a.first())
+            .map(|c| json!({ "status": c.get("status"), "score": c.get("score") }));
+        let face_summary = payload
+            .decision
+            .as_ref()
+            .and_then(|d| d.get("face_matches"))
+            .and_then(|a| a.as_array())
+            .and_then(|a| a.first())
+            .map(|c| json!({ "status": c.get("status"), "score": c.get("score") }));
+        let summary = json!({
+            "provider_status": payload.status,
+            "decision_reason": rec.decision_reason,
+            "liveness": liveness_summary,
+            "face_match": face_summary
+        });
+        save_kyc_record(&state, &rec, None, &summary).await;
         state
             .publish_sync(
                 &mid,

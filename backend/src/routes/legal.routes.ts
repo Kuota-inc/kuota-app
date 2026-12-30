@@ -35,9 +35,9 @@ export const RNPDP_DATA_BANKS_MANIFEST = [
     code: 'BD-KUOTA-03',
     name: 'Verificación Biométrica e Identidad (KYC)',
     holder_categories: ['Titulares de cuentas comerciales en proceso de verificación o recuperación de PIN'],
-    data_types: ['Procesamiento efímero en memoria de DNI/CE y selfie (cero almacenamiento de imágenes ni plantillas biométricas)', 'Evidencia técnica no biométrica de decisión KYC y cotejo RENIEC/SUNAT'],
-    purpose: 'Verificación fehaciente de identidad, prevención de suplantación (Didit + segunda opinión facial 1:1 cuando está activa) y seguridad de operaciones financieras',
-    retention: 'Imágenes: 0 segundos en disco/BD (solo RAM); bitácora de topes: 30 días (purga automática); evidencia técnica de decisión: vigencia contractual + 5 años bloqueados para auditoría antifraude'
+    data_types: ['Procesamiento efímero en memoria RAM de DNI/CE y selfie (cero almacenamiento de imágenes ni plantillas biométricas)', 'Validación documental y prueba de vida 3D delegadas en Didit Identity + metadatos técnicos no biométricos y cotejo RENIEC/SUNAT'],
+    purpose: 'Verificación fehaciente de identidad con consentimiento biométrico separado (Art. 13.6 Ley 29733), prevención de suplantación (Didit + pre-filtro facial efímero 1:1 en Rust cuando está activo) y seguridad de operaciones financieras',
+    retention: 'Imágenes: 0 segundos en disco/BD (solo RAM); evaluaciones técnicas faciales: máx. 180 días (purga automática y al ejercer ARCO); estado KYC y auditoría antifraude: vigencia contractual + 5 años bloqueados'
   },
   {
     code: 'BD-KUOTA-04',
@@ -59,18 +59,18 @@ export const RNPDP_DATA_BANKS_MANIFEST = [
 
 export const CROSS_BORDER_PROCESSORS_MANIFEST = [
   {
-    recipient: 'Vercel Inc.',
-    country: 'Estados Unidos (US-East)',
-    role: 'Encargado de infraestructura web y API serverless',
-    purpose: 'Ejecución de servicios backend, Kuota Studio, páginas de pago y distribución cifrada TLS 1.3',
-    safeguards: 'Acuerdo de procesamiento de datos (DPA), SOC 2 Type II, ISO 27001 y cifrado en tránsito'
+    recipient: 'Railway Corp.',
+    country: 'Estados Unidos (US-East · región iad)',
+    role: 'Encargado de infraestructura principal (API Rust, PostgreSQL 18, bucket S3 y worker facial privado)',
+    purpose: 'Ejecución del servidor API principal 100 % Rust (kuota-server), base de datos PostgreSQL 18 cifrada, almacenamiento S3 kuota-media y microservicio privado opcional kuota-face-worker (solo RAM, apagado por defecto)',
+    safeguards: 'Acuerdo de procesamiento de datos (DPA), SOC 2 Type II, TLS 1.3 + AES-256 en reposo, HMAC-SHA256 inter-servicio y cero almacenamiento de imágenes o plantillas biométricas'
   },
   {
-    recipient: 'Supabase Inc. / Amazon Web Services (AWS)',
-    country: 'Estados Unidos (AWS US-East)',
-    role: 'Encargado de base de datos en la nube',
-    purpose: 'Almacenamiento relacional PostgreSQL, respaldos cifrados y aislamiento transaccional',
-    safeguards: 'Cifrado AES-256 en reposo, TLS 1.3 en tránsito, SOC 2 Type II y control de privilegio mínimo'
+    recipient: 'Vercel Inc.',
+    country: 'Estados Unidos (US-East)',
+    role: 'Encargado de infraestructura web y portales',
+    purpose: 'Ejecución de portales web (kuota.pro, Kuota Studio) y distribución cifrada TLS 1.3',
+    safeguards: 'Acuerdo de procesamiento de datos (DPA), SOC 2 Type II, ISO 27001 y cifrado en tránsito'
   },
   {
     recipient: 'Google LLC (Google Cloud, Gemini AI y Google Play Integrity)',
@@ -92,13 +92,6 @@ export const CROSS_BORDER_PROCESSORS_MANIFEST = [
     role: 'Encargado especializado de verificación biométrica KYC',
     purpose: 'Validación documental de DNI/CE y prueba de vida facial antifraude',
     safeguards: 'Estándares RGPD (UE), cifrado extremo a extremo y webhooks firmados criptográficamente'
-  },
-  {
-    recipient: 'Railway Corp. (contenedor kuota-face-vision · condicional a FACE_MATCH_ENABLED=1)',
-    country: 'Estados Unidos (US-East · región iad; preferencia futura Sudamérica)',
-    role: 'Encargado de infraestructura de cómputo efímero para segunda opinión facial 1:1',
-    purpose: 'Comparación facial efímera selfie vs. DNI en memoria RAM sin base de datos ni salida a internet (apagado por defecto hasta cierre legal y calibración)',
-    safeguards: 'Cifrado TLS 1.3 + firma HMAC-SHA256 con ventana ±300 s, cero escritura a disco, cero plantillas biométricas persistidas y DPA obligatorio previo a activación'
   },
   {
     recipient: 'Resend, Inc.',
@@ -129,6 +122,8 @@ async function ensureLegalConsentsTable() {
       terms_version TEXT NOT NULL,
       cross_border_accepted BOOLEAN NOT NULL DEFAULT TRUE,
       marketing_opt_in BOOLEAN NOT NULL DEFAULT FALSE,
+      biometric_kyc_accepted BOOLEAN NOT NULL DEFAULT FALSE,
+      biometric_notice_version TEXT,
       biometric_face_accepted BOOLEAN NOT NULL DEFAULT FALSE,
       biometric_consent_version TEXT,
       biometric_text_sha256 TEXT,
@@ -149,6 +144,8 @@ export async function recordLegalConsent(params: {
   termsVersion?: string;
   crossBorderAccepted?: boolean;
   marketingOptIn?: boolean;
+  biometricKycAccepted?: boolean;
+  biometricNoticeVersion?: string | null;
   biometricFaceAccepted?: boolean;
   biometricConsentVersion?: string | null;
   biometricTextSha256?: string | null;
@@ -159,13 +156,18 @@ export async function recordLegalConsent(params: {
   const id = randomId('cns', 10);
   const ts = nowIso();
   const cleanPhone = params.phone ? `+51${String(params.phone).replace(/\D/g, '').replace(/^51(?=\d{9}$)/, '').slice(-9)}` : null;
+  const bioAccepted = Boolean(params.biometricKycAccepted || params.biometricFaceAccepted);
+  const bioVersion = bioAccepted
+    ? params.biometricNoticeVersion || params.biometricConsentVersion || KUOTA_LEGAL_VERSION
+    : null;
   await db.run(
     `INSERT INTO public.legal_consents (
        id, actor_type, actor_id, phone, privacy_version, terms_version,
        cross_border_accepted, marketing_opt_in,
+       biometric_kyc_accepted, biometric_notice_version,
        biometric_face_accepted, biometric_consent_version, biometric_text_sha256,
        source, ip_hash, created_at
-     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     id,
     params.actorType,
     params.actorId ?? null,
@@ -174,9 +176,11 @@ export async function recordLegalConsent(params: {
     params.termsVersion || KUOTA_LEGAL_VERSION,
     params.crossBorderAccepted !== false,
     Boolean(params.marketingOptIn),
-    Boolean(params.biometricFaceAccepted),
-    params.biometricFaceAccepted ? params.biometricConsentVersion || KUOTA_LEGAL_VERSION : null,
-    params.biometricFaceAccepted ? params.biometricTextSha256 || null : null,
+    bioAccepted,
+    bioVersion,
+    bioAccepted,
+    bioVersion,
+    bioAccepted ? params.biometricTextSha256 || null : null,
     (params.source || 'APP').slice(0, 40),
     params.ip ? sha256Hex(params.ip).slice(0, 32) : null,
     ts
@@ -431,7 +435,14 @@ legalRouter.post('/api/v1/legal/consents', rateLimit({ name: 'legal-consents', w
     termsVersion: typeof b.terms_version === 'string' ? b.terms_version.slice(0, 20) : KUOTA_LEGAL_VERSION,
     crossBorderAccepted: b.cross_border_accepted !== false,
     marketingOptIn: Boolean(b.marketing_opt_in),
-    biometricFaceAccepted: b.biometric_face_accepted === true,
+    biometricKycAccepted: b.biometric_kyc_accepted === true || b.biometric_face_accepted === true,
+    biometricNoticeVersion:
+      typeof b.biometric_notice_version === 'string'
+        ? b.biometric_notice_version.slice(0, 20)
+        : typeof b.biometric_consent_version === 'string'
+          ? b.biometric_consent_version.slice(0, 20)
+          : KUOTA_LEGAL_VERSION,
+    biometricFaceAccepted: b.biometric_face_accepted === true || b.biometric_kyc_accepted === true,
     biometricConsentVersion:
       typeof b.biometric_consent_version === 'string' ? b.biometric_consent_version.slice(0, 20) : KUOTA_LEGAL_VERSION,
     biometricTextSha256:
@@ -446,7 +457,8 @@ legalRouter.post('/api/v1/legal/consents', rateLimit({ name: 'legal-consents', w
     version: saved.version,
     cross_border_accepted: b.cross_border_accepted !== false,
     marketing_opt_in: Boolean(b.marketing_opt_in),
-    biometric_face_accepted: b.biometric_face_accepted === true,
+    biometric_kyc_accepted: b.biometric_kyc_accepted === true || b.biometric_face_accepted === true,
+    biometric_face_accepted: b.biometric_face_accepted === true || b.biometric_kyc_accepted === true,
     recorded_at: saved.recorded_at
   });
 });

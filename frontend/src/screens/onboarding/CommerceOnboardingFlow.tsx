@@ -106,6 +106,7 @@ export const CommerceOnboardingFlow: React.FC<CommerceOnboardingFlowProps> = ({
   const [dni, setDni] = useState<string>(initialDraft.dni || '');
   const [fullName, setFullName] = useState<string>(initialDraft.fullName || '');
   const [selfieConfirmed, setSelfieConfirmed] = useState<boolean>(Boolean(initialDraft.selfieConfirmed));
+  const [biometricConsent, setBiometricConsent] = useState<boolean>(false);
   const [selfiePreview, setSelfiePreview] = useState<string | null>(null);
   const [dniFrontPreview, setDniFrontPreview] = useState<string | null>(null);
   const [dniBackPreview, setDniBackPreview] = useState<string | null>(null);
@@ -285,11 +286,28 @@ export const CommerceOnboardingFlow: React.FC<CommerceOnboardingFlowProps> = ({
         whatsapp_opt_in: true
       });
       if (saved?.request_id && (dniFrontPreview || selfiePreview)) {
+        if (!biometricConsent) {
+          setError('Marca tu consentimiento biométrico expreso (Ley N.° 29733 art. 13.6) para enviar tus fotos KYC, o retira la selfie para continuar después.');
+          setBusy(false);
+          return;
+        }
+        await v2Api
+          .recordLegalConsent({
+            actor_type: 'MERCHANT',
+            phone: phone.replace(/\D/g, ''),
+            cross_border_accepted: true,
+            biometric_kyc_accepted: true,
+            biometric_notice_version: '2026.3',
+            source: 'ONBOARDING_R2_KYC'
+          })
+          .catch(() => {});
         await api
           .submitMerchantKycDocuments(String(saved.request_id), sid, {
             ...(dniFrontPreview ? { dni_front: dniFrontPreview } : {}),
             ...(dniBackPreview ? { dni_back: dniBackPreview } : {}),
-            ...(selfiePreview ? { selfie: selfiePreview } : {})
+            ...(selfiePreview ? { selfie: selfiePreview } : {}),
+            biometric_consent_accepted: true,
+            biometric_notice_version: '2026.3'
           })
           .catch(() => {});
       }
@@ -751,10 +769,32 @@ export const CommerceOnboardingFlow: React.FC<CommerceOnboardingFlowProps> = ({
                   <CheckCircle2 size={20} className={selfieConfirmed ? 'text-emerald-600 shrink-0' : 'text-slate-300 shrink-0'} />
                 )}
               </div>
+              <label className="flex items-start gap-2.5 p-2.5 rounded-xl bg-[#f7f9ff] border border-[#d3dcf2] cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={biometricConsent}
+                  onChange={(e) => {
+                    setBiometricConsent(e.target.checked);
+                    if (e.target.checked) setError(null);
+                  }}
+                  className="mt-0.5 w-4 h-4 rounded accent-[#1a3bb0] shrink-0 cursor-pointer"
+                />
+                <span className="text-[10.5px] text-[#0b2545] leading-snug">
+                  <b>Consentimiento biométrico expreso (Ley N.° 29733 art. 13.6):</b> autorizo el uso de mi DNI y
+                  selfie únicamente para validar mi identidad (vía <b>Didit</b>). Kuota <b>no guarda fotos ni plantillas
+                  biométricas</b>.
+                </span>
+              </label>
               <div className="flex gap-2">
                 <button
                   type="button"
-                  onClick={() => setScannerMode('selfie')}
+                  onClick={() => {
+                    if (!biometricConsent) {
+                      setError('Marca primero tu consentimiento biométrico (Ley N.° 29733 art. 13.6) para abrir el escáner de selfie.');
+                      return;
+                    }
+                    setScannerMode('selfie');
+                  }}
                   className="flex-1 py-2.5 px-3 rounded-xl bg-[#eff3ff] text-[#1a3bb0] text-xs font-black flex items-center justify-center gap-1.5 cursor-pointer"
                 >
                   <Camera size={14} />
