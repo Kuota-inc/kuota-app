@@ -129,12 +129,14 @@ describe('Migraciones', () => {
         '0063_v5_21_mcp_buyer_oauth.sql',
         '0064_v5_22_scale_5k_readiness.sql',
         '0065_v5_25_expense_tags_note.sql',
-        '0066_face_match.sql'
+        '0066_face_match.sql',
+        '0068_v5_25_kyc_hardening_and_biometric_consent.sql',
+        '0069_v5_25_kyc_face_evaluations.sql'
       ]
     );
     await migrate(db);
     const again = await db.get<{ n: number }>('SELECT COUNT(*) AS n FROM public.schema_migrations');
-    assert.equal(again!.n, 66);
+    assert.equal(again!.n, 68);
   });
 
   test('las tablas de dinero viven en el esquema payments', async () => {
