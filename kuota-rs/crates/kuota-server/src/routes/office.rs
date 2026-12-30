@@ -279,6 +279,7 @@ pub async fn approve_merchant_kyc(
         "biometric_images_stored": false
     });
     save_kyc_record(&state, &rec, None, &summary).await;
+    let _ = crate::identity_limits::recompute_level_2_if_eligible(&state, &merchant_id).await;
     Json(rec).into_response()
 }
 
@@ -384,7 +385,9 @@ pub async fn review_merchant_kyc(
         "biometric_images_stored": false
     });
     save_kyc_record(&state, &rec, None, &summary).await;
-    Json(json!({ "kyc": rec, "label": label })).into_response()
+    let identity_level =
+        crate::identity_limits::recompute_level_2_if_eligible(&state, &merchant_id).await;
+    Json(json!({ "kyc": rec, "label": label, "identity_level": identity_level })).into_response()
 }
 
 #[derive(Debug, Deserialize)]

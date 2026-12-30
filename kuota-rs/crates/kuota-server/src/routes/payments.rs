@@ -72,6 +72,11 @@ pub async fn create_link(
         Ok(id) => id,
         Err(resp) => return resp,
     };
+    if let Err(resp) =
+        crate::identity_limits::check_charge_limits(&state, &merchant_id, body.amount_cents).await
+    {
+        return resp;
+    }
     if body.amount_cents < 1_000 || body.amount_cents > 5_000_000 {
         return api_error(
             StatusCode::UNPROCESSABLE_ENTITY,

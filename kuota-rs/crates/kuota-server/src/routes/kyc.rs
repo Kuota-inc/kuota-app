@@ -1016,6 +1016,8 @@ pub async fn didit_webhook(
             "face_match": face_summary
         });
         save_kyc_record(&state, &rec, None, &summary).await;
+        let identity_level =
+            crate::identity_limits::recompute_level_2_if_eligible(&state, &mid).await;
         state
             .publish_sync(
                 &mid,
@@ -1026,7 +1028,8 @@ pub async fn didit_webhook(
                 None,
             )
             .await;
-        return Json(json!({ "ok": true, "kyc": rec })).into_response();
+        return Json(json!({ "ok": true, "kyc": rec, "identity_level": identity_level }))
+            .into_response();
     }
 
     Json(json!({ "ok": true })).into_response()

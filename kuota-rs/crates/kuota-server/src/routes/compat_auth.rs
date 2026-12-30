@@ -1039,6 +1039,7 @@ pub async fn complete_onboarding(
             billing_series: "B001".into(),
             billing_enabled: ruc_verified,
             ose_configured: false,
+            identity_level: 0,
         },
         pin_hash: default_pin_hash,
         ose_provider: None,

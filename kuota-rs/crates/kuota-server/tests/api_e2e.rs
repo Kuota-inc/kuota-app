@@ -2026,3 +2026,270 @@ async fn rust_otp_real_delivery_no_123456_simulated_honest_and_phone_caps_e2e() 
     assert_eq!(merr["error"]["code"], "OTP_DELIVERY_FAILED");
     assert_eq!(*sms_calls.lock().unwrap(), 0, "132001 jamás debe caer a Twilio SMS");
 }
+
+#[tokio::test]
+async fn rust_identity_two_levels_limits_and_credit_gate_e2e() {
+    use base64::{engine::general_purpose::STANDARD, Engine as _};
+    use kuota_crypto::hmac_sha256_hex;
+
+    let app = test_app().await;
+
+    // 1. Nuevo comercio registrado sin KYC -> Nivel 0
+    let (st, _, reg) = json_call(
+        &app,
+        Method::POST,
+        "/api/v1/auth/register",
+        None,
+        Some(json!({
+            "role": "MERCHANT",
+            "phone": "986112233",
+            "pin": "749281",
+            "full_name": "Elena Vargas",
+            "business_name": "Boutique Elena",
+            "dni": "47112233"
+        })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::CREATED);
+    assert_eq!(reg["merchant"]["identity_level"], 0);
+    let m_tok = reg["token"].as_str().unwrap().to_string();
+    let merchant_id = reg["merchant"]["id"].as_str().unwrap().to_string();
+
+    // Nivel 0 NO puede cobrar (ni link simple ni masivo)
+    let (st0, _, err0) = json_call(
+        &app,
+        Method::POST,
+        "/api/v1/payment-links",
+        Some(&m_tok),
+        Some(json!({ "amount_cents": 5_000, "concept": "Prueba nivel 0" })),
+    )
+    .await;
+    assert_eq!(st0, StatusCode::FORBIDDEN);
+    assert_eq!(err0["error"]["code"], "IDENTITY_LEVEL_REQUIRED");
+
+    let (st0_bulk, _, err0_bulk) = json_call(
+        &app,
+        Method::POST,
+        "/api/v1/payment-links/bulk",
+        Some(&m_tok),
+        Some(json!({ "rows": [{ "amount_cents": 5_000, "concept": "Masivo 0" }] })),
+    )
+    .await;
+    assert_eq!(st0_bulk, StatusCode::FORBIDDEN);
+    assert_eq!(err0_bulk["error"]["code"], "IDENTITY_LEVEL_REQUIRED");
+
+    // Nivel 0 reporta límites 0 y sin crédito
+    let (st_lim0, _, lim0) = json_call(
+        &app,
+        Method::GET,
+        "/api/v1/merchants/me/payments/limits",
+        Some(&m_tok),
+        None,
+    )
+    .await;
+    assert_eq!(st_lim0, StatusCode::OK);
+    assert_eq!(lim0["identity_level"], 0);
+    assert_eq!(lim0["tier"], "UNVERIFIED");
+    assert_eq!(lim0["per_tx_cents"], 0);
+    assert_eq!(lim0["daily_cents"], 0);
+    assert_eq!(lim0["credit_eligible"], false);
+
+    let (st_cl0, _, cl0) = json_call(&app, Method::GET, "/api/v1/credit/line", Some(&m_tok), None).await;
+    assert_eq!(st_cl0, StatusCode::OK);
+    assert_eq!(cl0["identity_level"], 0);
+    assert_eq!(cl0["credit_eligible"], false);
+    assert_eq!(cl0["line"]["available_cents"], 0);
+
+    let (st_cr0, _, err_cr0) = json_call(
+        &app,
+        Method::POST,
+        "/api/v1/credit/purchases",
+        Some(&m_tok),
+        Some(json!({ "total_cents": 50_000, "installments": 3 })),
+    )
+    .await;
+    assert_eq!(st_cr0, StatusCode::FORBIDDEN);
+    assert_eq!(err_cr0["error"]["code"], "IDENTITY_LEVEL_2_REQUIRED");
+
+    // 2. Promoción a Nivel 1: DNI validado en RENIEC + OCR DNI + selfie + consentimiento Ley 29733
+    let (st_ren, _, _) = json_call(&app, Method::GET, "/api/v1/onboarding/reniec/47112233", None, None).await;
+    assert_eq!(st_ren, StatusCode::OK);
+
+    let mut jpeg_bytes = vec![0xffu8, 0xd8, 0xff, 0xe0, 0x00, 0x10, b'J', b'F', b'I', b'F'];
+    jpeg_bytes.resize(64, 0x00);
+    jpeg_bytes.extend_from_slice(&[0xff, 0xd9]);
+    let fake_jpeg = format!("data:image/jpeg;base64,{}", STANDARD.encode(&jpeg_bytes));
+    let (st_docs, _, docs_res) = json_call(
+        &app,
+        Method::POST,
+        "/api/v1/merchants/me/kyc/documents",
+        Some(&m_tok),
+        Some(json!({
+            "dni_front": fake_jpeg,
+            "selfie": fake_jpeg,
+            "dni_number": "47112233",
+            "biometric_consent_accepted": true
+        })),
+    )
+    .await;
+    assert_eq!(st_docs, StatusCode::CREATED);
+    assert_eq!(docs_res["identity_level"], 1);
+
+    // Nivel 1 cobra dentro del tope (<= S/ 1,000/op y <= S/ 3,000/día)
+    let (st1_ok, _, _) = json_call(
+        &app,
+        Method::POST,
+        "/api/v1/payment-links",
+        Some(&m_tok),
+        Some(json!({ "amount_cents": 100_000, "concept": "Cobro nivel 1 #1" })),
+    )
+    .await;
+    assert_eq!(st1_ok, StatusCode::CREATED);
+
+    // Nivel 1 NO puede superar S/ 1,000 por operación
+    let (st1_over_tx, _, err_over_tx) = json_call(
+        &app,
+        Method::POST,
+        "/api/v1/payment-links",
+        Some(&m_tok),
+        Some(json!({ "amount_cents": 100_001, "concept": "Excede por op" })),
+    )
+    .await;
+    assert_eq!(st1_over_tx, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(err_over_tx["error"]["code"], "LIMIT_PER_TX");
+
+    // 2 cobros más de S/ 1,000 completan S/ 3,000/día; el 4.º de S/ 50 debe rechazarse por tope diario
+    for i in 2..=3 {
+        let (st_i, _, _) = json_call(
+            &app,
+            Method::POST,
+            "/api/v1/payment-links",
+            Some(&m_tok),
+            Some(json!({ "amount_cents": 100_000, "concept": format!("Cobro nivel 1 #{i}") })),
+        )
+        .await;
+        assert_eq!(st_i, StatusCode::CREATED);
+    }
+    let (st1_over_day, _, err_over_day) = json_call(
+        &app,
+        Method::POST,
+        "/api/v1/payment-links",
+        Some(&m_tok),
+        Some(json!({ "amount_cents": 5_000, "concept": "Excede tope diario" })),
+    )
+    .await;
+    assert_eq!(st1_over_day, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(err_over_day["error"]["code"], "LIMIT_DAILY_AMOUNT");
+
+    // Nivel 1 NO recibe crédito ni BNPL
+    let (st_cr1, _, err_cr1) = json_call(
+        &app,
+        Method::POST,
+        "/api/v1/credit/purchases",
+        Some(&m_tok),
+        Some(json!({ "total_cents": 50_000, "installments": 3 })),
+    )
+    .await;
+    assert_eq!(st_cr1, StatusCode::FORBIDDEN);
+    assert_eq!(err_cr1["error"]["code"], "IDENTITY_LEVEL_2_REQUIRED");
+
+    let (st_bnpl1, _, err_bnpl1) = json_call(
+        &app,
+        Method::POST,
+        "/api/v1/merchants/me/bnpl/orders",
+        Some(&m_tok),
+        Some(json!({ "amount_cents": 40_000 })),
+    )
+    .await;
+    assert_eq!(st_bnpl1, StatusCode::FORBIDDEN);
+    assert_eq!(err_bnpl1["error"]["code"], "IDENTITY_LEVEL_2_REQUIRED");
+
+    // 3. Promoción a Nivel 2: Didit aprobado + RUC validado + cuenta de abono (CCI)
+    // 3a. Solo Didit aprobado sin RUC ni CCI todavía NO alcanza Nivel 2
+    let wh_payload = json!({
+        "event_id": "evt_lvl2_01",
+        "session_id": "didit_sess_lvl2_01",
+        "vendor_data": merchant_id,
+        "status": "Approved",
+        "decision": {
+            "id_verifications": [{ "document_number": "47112233", "full_name": "Elena Vargas" }],
+            "liveness_checks": [{ "status": "Approved", "score": 0.99 }]
+        }
+    });
+    let wh_canonical = kuota_crypto::canonical_json(&wh_payload);
+    let wh_sig = hmac_sha256_hex("test-didit-webhook-secret", wh_canonical.as_bytes());
+    let wh_ts = chrono::Utc::now().timestamp().to_string();
+    let wh_req = Request::builder()
+        .method(Method::POST)
+        .uri("/api/v1/webhooks/didit")
+        .header(header::CONTENT_TYPE, "application/json")
+        .header("x-timestamp", wh_ts)
+        .header("x-signature-v2", wh_sig)
+        .body(Body::from(wh_payload.to_string()))
+        .unwrap();
+    let wh_res = app.clone().oneshot(wh_req).await.unwrap();
+    assert_eq!(wh_res.status(), StatusCode::OK);
+    let wh_val: Value = serde_json::from_slice(&wh_res.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    assert_eq!(wh_val["identity_level"], 1, "sin RUC ni cuenta de abono sigue en Nivel 1");
+
+    // 3b. Agregar RUC válido + cuenta de abono (CCI BCP válido) -> promueve a Nivel 2
+    let (st_ruc, _, ruc_res) = json_call(
+        &app,
+        Method::POST,
+        "/api/v1/merchants/me/formalize",
+        Some(&m_tok),
+        Some(json!({ "ruc": "20131312955" })),
+    )
+    .await;
+    assert_eq!(st_ruc, StatusCode::OK);
+    assert_eq!(ruc_res["identity_level"], 1, "sin CCI aún sigue en Nivel 1");
+
+    let (st_cci, _, cci_res) = json_call(
+        &app,
+        Method::PUT,
+        "/api/v1/merchants/me/settlement-account",
+        Some(&m_tok),
+        Some(json!({ "bank": "BCP", "cci": "00219100123456789012", "account_type": "AHORROS" })),
+    )
+    .await;
+    assert_eq!(st_cci, StatusCode::OK);
+    assert_eq!(cci_res["identity_level"], 2, "Didit + RUC + cuenta abono promueven a Nivel 2");
+
+    // Nivel 2 cobra por encima del tope básico (S/ 2,500) y SÍ recibe crédito y BNPL
+    let (st2_link, _, _) = json_call(
+        &app,
+        Method::POST,
+        "/api/v1/payment-links",
+        Some(&m_tok),
+        Some(json!({ "amount_cents": 250_000, "concept": "Cobro ampliado nivel 2" })),
+    )
+    .await;
+    assert_eq!(st2_link, StatusCode::CREATED);
+
+    let (st_cl2, _, cl2) = json_call(&app, Method::GET, "/api/v1/credit/line", Some(&m_tok), None).await;
+    assert_eq!(st_cl2, StatusCode::OK);
+    assert_eq!(cl2["identity_level"], 2);
+    assert_eq!(cl2["credit_eligible"], true);
+    assert_eq!(cl2["line"]["available_cents"], 300_000);
+
+    let (st_cr2, _, cr2) = json_call(
+        &app,
+        Method::POST,
+        "/api/v1/credit/purchases",
+        Some(&m_tok),
+        Some(json!({ "total_cents": 100_000, "installments": 3 })),
+    )
+    .await;
+    assert_eq!(st_cr2, StatusCode::CREATED);
+    assert_eq!(cr2["identity_level"], 2);
+
+    let (st_bnpl2, _, _) = json_call(
+        &app,
+        Method::POST,
+        "/api/v1/merchants/me/bnpl/orders",
+        Some(&m_tok),
+        Some(json!({ "amount_cents": 50_000 })),
+    )
+    .await;
+    assert_eq!(st_bnpl2, StatusCode::CREATED);
+}

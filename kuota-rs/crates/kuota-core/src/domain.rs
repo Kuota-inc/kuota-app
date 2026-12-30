@@ -43,6 +43,8 @@ pub struct MerchantSummary {
     pub billing_series: String,
     pub billing_enabled: bool,
     pub ose_configured: bool,
+    #[serde(default)]
+    pub identity_level: u8,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

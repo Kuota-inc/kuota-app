@@ -361,6 +361,27 @@ pub async fn persist_kyc_request(
     .await;
 }
 
+/// Sincroniza `identity_level` (0, 1 o 2) en `public.merchant_profiles` (migración 0071) sin degradar.
+pub async fn update_merchant_identity_level(
+    pool: &PgPool,
+    merchant_id: &str,
+    identity_level: u8,
+    updated_at: &str,
+) {
+    let lvl = i16::from(identity_level.min(2));
+    let _ = sqlx::query(
+        "UPDATE public.merchant_profiles
+         SET identity_level = GREATEST(COALESCE(identity_level, 0), $1),
+             updated_at = $2
+         WHERE id = $3",
+    )
+    .bind(lvl)
+    .bind(updated_at)
+    .bind(merchant_id)
+    .execute(pool)
+    .await;
+}
+
 /// Hidrata registros KYC desde `public.kyc_requests` tras un reinicio en Railway.
 pub async fn load_kyc_records(pool: &PgPool) -> Vec<KycStatusRecord> {
     let Ok(rows) = sqlx::query(

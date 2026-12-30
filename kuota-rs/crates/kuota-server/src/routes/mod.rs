@@ -321,7 +321,7 @@ pub fn router(state: Arc<AppState>) -> Router {
     api_v1 = if features.credit {
         api_v1
             .route("/merchants/me/bnpl", get(compat_v3_pos_agent_buyer::get_bnpl))
-            .route("/merchants/me/bnpl/orders", post(compat_v3_pos_agent_buyer::buyer_simple_ok))
+            .route("/merchants/me/bnpl/orders", post(compat_v3_pos_agent_buyer::create_bnpl_order))
             .route("/merchants/me/bnpl/orders/{id}/pay", post(compat_v3_pos_agent_buyer::buyer_simple_ok))
             .route("/merchants/me/bnpl/orders/{id}/convert", post(compat_v3_pos_agent_buyer::buyer_simple_ok))
             .route("/credit/line", get(compat_v3_pos_agent_buyer::get_credit_line))
@@ -330,7 +330,7 @@ pub fn router(state: Arc<AppState>) -> Router {
             .route("/credit/scoring/signals", post(compat_v3_pos_agent_buyer::buyer_simple_ok))
             .route("/credit/purchases/active", get(compat_v3_pos_agent_buyer::get_active_credit_purchase))
             .route("/credit/simulations", post(compat_v3_pos_agent_buyer::simulate_credit))
-            .route("/credit/purchases", post(compat_v3_pos_agent_buyer::buyer_simple_ok))
+            .route("/credit/purchases", post(compat_v3_pos_agent_buyer::create_credit_purchase))
             .route("/credit/installments/{id}/pay", post(compat_v3_pos_agent_buyer::buyer_simple_ok))
             .route("/credit/purchases/{id}/settle", post(compat_v3_pos_agent_buyer::buyer_simple_ok))
     } else {
