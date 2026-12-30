@@ -283,6 +283,49 @@ export async function cancelReceivable(merchantId: string, receivableId: string)
 
 // ── 2. Registro de Gastos Diarios ─────────────────────────────────────────────────────────
 
+const MAX_EXPENSE_CENTS = 999_999_999; // S/ 9,999,999.99
+
+function sanitizeExpenseTags(raw: unknown): string[] {
+  if (!Array.isArray(raw)) return [];
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const item of raw) {
+    if (typeof item !== 'string') continue;
+    const cleaned = item.trim().replace(/\s+/g, ' ').slice(0, 24);
+    if (!cleaned) continue;
+    const key = cleaned.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(cleaned);
+    if (out.length >= 5) break;
+  }
+  return out;
+}
+
+function parseStoredTags(raw: unknown): string[] {
+  if (Array.isArray(raw)) return sanitizeExpenseTags(raw);
+  if (typeof raw !== 'string' || !raw.trim()) return [];
+  try {
+    return sanitizeExpenseTags(JSON.parse(raw));
+  } catch {
+    return [];
+  }
+}
+
+function normalizeExpenseOccurredAt(raw: unknown, fallbackIso: string): string {
+  if (typeof raw !== 'string' || !raw.trim()) return fallbackIso;
+  const trimmed = raw.trim();
+  if (/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) {
+    const [y, m, d] = trimmed.split('-').map(Number);
+    const dt = new Date(Date.UTC(y, m - 1, d, 17, 0, 0));
+    if (!Number.isNaN(dt.getTime())) return dt.toISOString();
+    return fallbackIso;
+  }
+  const ms = Date.parse(trimmed);
+  if (Number.isNaN(ms)) return fallbackIso;
+  return new Date(ms).toISOString();
+}
+
 export async function listExpenses(
   merchantId: string,
   opts?: { date?: string; period?: 'today' | 'week' | 'month' }
@@ -292,9 +335,9 @@ export async function listExpenses(
   const daysBack = period === 'month' ? 29 : period === 'week' ? 6 : 0;
   const { startIso, endIso } = limaRangeIso(baseDate, daysBack);
 
-  const items = (await db
+  const rows = (await db
     .prepare(
-      `SELECT id, category, description, amount_cents, channel, occurred_at, created_at
+      `SELECT id, category, description, amount_cents, channel, tags_json, note, occurred_at, created_at
        FROM merchant_expenses
        WHERE merchant_id = ? AND occurred_at >= ? AND occurred_at < ?
        ORDER BY occurred_at DESC
@@ -306,17 +349,30 @@ export async function listExpenses(
     description: string;
     amount_cents: number;
     channel: string;
+    tags_json?: string | null;
+    note?: string | null;
     occurred_at: string;
     created_at: string;
   }>;
 
   let totalCents = 0;
   const byCategory: Record<string, number> = {};
-  for (const it of items) {
+  const items = rows.map((it) => {
     const c = Math.max(0, Number(it.amount_cents || 0));
     totalCents += c;
     byCategory[it.category] = (byCategory[it.category] || 0) + c;
-  }
+    return {
+      id: it.id,
+      category: it.category,
+      description: it.description,
+      amount_cents: c,
+      channel: it.channel,
+      tags: parseStoredTags(it.tags_json),
+      note: typeof it.note === 'string' && it.note.trim() ? it.note.trim() : null,
+      occurred_at: it.occurred_at,
+      created_at: it.created_at
+    };
+  });
 
   return {
     period,
@@ -330,7 +386,15 @@ export async function listExpenses(
 
 export async function createExpense(
   merchantId: string,
-  input: { category?: string; description: string; amount_cents: number; channel?: string; occurred_at?: string }
+  input: {
+    category?: string;
+    description: string;
+    amount_cents: number;
+    channel?: string;
+    occurred_at?: string;
+    tags?: unknown;
+    note?: unknown;
+  }
 ) {
   const desc = String(input.description || '').trim().slice(0, 140);
   if (desc.length < 2) {
@@ -340,8 +404,11 @@ export async function createExpense(
     });
   }
   const amountCents = Math.round(Number(input.amount_cents || 0));
-  if (!Number.isFinite(amountCents) || amountCents < 10 || amountCents > 50_000_000) {
-    throw Object.assign(new Error('Ingresa un monto de gasto válido.'), { status: 422, code: 'AMOUNT_INVALID' });
+  if (!Number.isFinite(amountCents) || amountCents < 10 || amountCents > MAX_EXPENSE_CENTS) {
+    throw Object.assign(new Error('Ingresa un monto de gasto válido (entre S/ 0.10 y S/ 9,999,999.99).'), {
+      status: 422,
+      code: 'AMOUNT_INVALID'
+    });
   }
   const rawCat = String(input.category || 'MERCADERIA').toUpperCase();
   const category: ExpenseCategory = (EXPENSE_CATEGORIES as readonly string[]).includes(rawCat)
@@ -351,17 +418,19 @@ export async function createExpense(
   const channel: ExpenseChannel = (EXPENSE_CHANNELS as readonly string[]).includes(rawCh)
     ? (rawCh as ExpenseChannel)
     : 'CASH';
+  const tags = sanitizeExpenseTags(input.tags);
+  const noteRaw = typeof input.note === 'string' ? input.note.trim().slice(0, 200) : '';
+  const note = noteRaw.length > 0 ? noteRaw : null;
   const now = nowIso();
-  const occurredAt =
-    typeof input.occurred_at === 'string' && !Number.isNaN(Date.parse(input.occurred_at)) ? input.occurred_at : now;
+  const occurredAt = normalizeExpenseOccurredAt(input.occurred_at, now);
 
   const id = randomId('exp');
   await db
     .prepare(
-      `INSERT INTO merchant_expenses (id, merchant_id, category, description, amount_cents, channel, occurred_at, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+      `INSERT INTO merchant_expenses (id, merchant_id, category, description, amount_cents, channel, tags_json, note, occurred_at, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
     )
-    .run(id, merchantId, category, desc, amountCents, channel, occurredAt, now);
+    .run(id, merchantId, category, desc, amountCents, channel, JSON.stringify(tags), note, occurredAt, now);
 
   return {
     id,
@@ -369,6 +438,8 @@ export async function createExpense(
     description: desc,
     amount_cents: amountCents,
     channel,
+    tags,
+    note,
     occurred_at: occurredAt,
     created_at: now
   };

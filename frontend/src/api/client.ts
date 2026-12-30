@@ -182,7 +182,7 @@ export async function tryRefreshMerchantToken(): Promise<RefreshOutcome> {
   return refreshing;
 }
 
-export const CURRENT_APP_VERSION_CODE = 50;
+export const CURRENT_APP_VERSION_CODE = 51;
 
 let runtimeAppVersionCode = CURRENT_APP_VERSION_CODE;
 
