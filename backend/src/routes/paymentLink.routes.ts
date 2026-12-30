@@ -85,6 +85,9 @@ paymentLinkRouter.get(
   rateLimit({ name: 'public-link', windowMs: 60_000, max: 30 }),
   requireFeature('PUBLIC_PAY'),
   async (req, res) => {
+    if (config.sandboxBlocked) {
+      return fail(res, 503, 'SANDBOX_BLOCKED', 'Servicio en modo degradado: el simulador de pagos está bloqueado en producción.');
+    }
     const notFound = () => fail(res, 404, 'LINK_NOT_FOUND', 'Este link de pago no existe o caducó.');
     const token = tokenFromPublicCode(req.params.code);
     if (!token) return notFound();
@@ -96,11 +99,22 @@ paymentLinkRouter.get(
       return notFound();
     }
     const link = await refreshStatus(found);
-    if (link.status === 'PAID') return fail(res, 409, 'LINK_ALREADY_PAID', 'Este cobro ya fue pagado.');
+    if (link.status === 'PAID') {
+      // Frente 1: nunca informar "pagado" si no existe un pago confirmado en payments
+      // (generado por webhook firmado o respuesta real de 360pay).
+      const confirmed = (await db
+        .prepare("SELECT id, gateway_ref FROM payments WHERE payment_link_id = ? AND status = 'SUCCESS' LIMIT 1")
+        .get(link.id)) as { id: string; gateway_ref: string | null } | undefined;
+      if (!confirmed) {
+        return fail(res, 410, 'LINK_UNAVAILABLE', 'Este link de pago ya no está disponible.');
+      }
+      return fail(res, 409, 'LINK_ALREADY_PAID', 'Este cobro ya fue pagado.', { verified: true, payment_id: confirmed.id });
+    }
     if (link.status !== 'ACTIVE') return fail(res, 410, 'LINK_UNAVAILABLE', 'Este link de pago ya no está disponible.');
     const merchant = await getMerchant(link.merchant_id);
     res.json({
       code: publicCode(link.token),
+      sandbox: config.sandboxEnabled,
       merchant: merchantPublicIdentity({ ...(merchant ?? { business_name: null, kyc_status: null, ruc: null, city: null }), avatar_token: merchant ? await getAvatarToken(merchant.id) : null }),
       concept: link.concept,
       amount_cents: link.amount_cents,
@@ -116,6 +130,9 @@ paymentLinkRouter.use(requireMerchant);
 
 // PRD 08: crear link (borrador). Límites, antifraude y PIN antes de crear.
 paymentLinkRouter.post('/', requireFeature('LINK_CREATE'), idempotent, async (req, res) => {
+  if (config.sandboxBlocked) {
+    return fail(res, 503, 'SANDBOX_BLOCKED', 'Modo degradado: KUOTA_SANDBOX=1 no está permitido en producción.');
+  }
   const pi = await verifyRequestPlayIntegrity(req, 'CREATE_LINK');
   if (!pi.allowed) {
     return fail(res, 403, 'PLAY_INTEGRITY_FAILED', 'Por seguridad, instala la versión oficial de Kuota desde Google Play para emitir cobros.');
@@ -166,7 +183,8 @@ paymentLinkRouter.post('/', requireFeature('LINK_CREATE'), idempotent, async (re
     const { problem, limits } = await checkLinkLimits(merchant, auth.deviceId, amount);
     if (problem) {
       await audit({ actorType: 'MERCHANT', actorId: merchant.id, action: 'LINK_CREATE', result: 'DENIED', ip, deviceId: auth.deviceId, details: { reason: problem.code, amount_cents: amount } });
-      return { kind: 'fail', status: 422, code: problem.code, message: problem.message, extra: { limits } };
+      const problemStatus = problem.code === 'IDENTITY_LEVEL_REQUIRED' ? 403 : 422;
+      return { kind: 'fail', status: problemStatus, code: problem.code, message: problem.message, extra: { limits } };
     }
 
     const risk = await evaluateRisk({ kind: 'LINK_CREATE', merchant, deviceId: auth.deviceId, ip, amountCents: amount, limits });
@@ -319,6 +337,9 @@ paymentLinkRouter.get('/pos-points', async (req, res) => {
 // APK-025 · Plan Pro: cobranza masiva desde CSV/filas (hasta 50 cobros)
 // CORE-04: aplica Play Integrity, idempotencia, motor antifraude (listas negras/grises/velocidad) y step-up PIN.
 paymentLinkRouter.post('/bulk', requireFeature('LINK_CREATE'), optionalIdempotent, async (req, res) => {
+  if (config.sandboxBlocked) {
+    return fail(res, 503, 'SANDBOX_BLOCKED', 'Modo degradado: KUOTA_SANDBOX=1 no está permitido en producción.');
+  }
   const pi = await verifyRequestPlayIntegrity(req, 'CREATE_LINK');
   if (!pi.allowed) {
     return fail(res, 403, 'PLAY_INTEGRITY_FAILED', 'Por seguridad, instala la versión oficial de Kuota desde Google Play para emitir cobros.');
@@ -345,7 +366,10 @@ paymentLinkRouter.post('/bulk', requireFeature('LINK_CREATE'), optionalIdempoten
     return sum + (amt ?? 0);
   }, 0);
   if (batchTotalCents > 0) {
-    const { limits } = await checkLinkLimits(merchant, auth.deviceId, batchTotalCents);
+    const { problem, limits } = await checkLinkLimits(merchant, auth.deviceId, Math.min(batchTotalCents, MIN_AMOUNT));
+    if (problem?.code === 'IDENTITY_LEVEL_REQUIRED') {
+      return fail(res, 403, problem.code, problem.message, { limits });
+    }
     const risk = await evaluateRisk({
       kind: 'LINK_CREATE',
       merchant,
@@ -510,7 +534,7 @@ paymentLinkRouter.post('/:id/reminders', reminderLimiter, async (req, res) => {
     const id = randomId('rem', 8);
     const ts = nowIso();
     if (phoneDigits.length === 9) {
-      const wa = await sendWhatsAppText(`+51${phoneDigits}`, msg);
+      const wa = await sendWhatsAppText(`+51${phoneDigits}`, msg, undefined, { merchantId });
       delivery = { delivered: wa.delivered, provider: wa.provider };
     }
     await db
@@ -742,6 +766,9 @@ paymentLinkRouter.patch('/:id/customer', async (req, res) => {
 
 // PRD 08: emitir (activar). Repetirlo sobre un link activo devuelve lo mismo.
 paymentLinkRouter.post('/:id/issue', async (req, res) => {
+  if (config.sandboxBlocked) {
+    return fail(res, 503, 'SANDBOX_BLOCKED', 'Modo degradado: KUOTA_SANDBOX=1 no está permitido en producción.');
+  }
   const auth = req.auth!;
   const found = await ownedLink(String(req.params.id), auth.merchantId);
   if (!found) return fail(res, 404, 'LINK_NOT_FOUND', 'Link no encontrado.');
@@ -773,6 +800,9 @@ paymentLinkRouter.post('/:id/issue', async (req, res) => {
 });
 
 paymentLinkRouter.post('/:id/sync-360pay', rateLimit({ name: 'pay360-sync', windowMs: 60_000, max: 20 }), async (req, res) => {
+  if (config.sandboxBlocked) {
+    return fail(res, 503, 'SANDBOX_BLOCKED', 'Modo degradado: KUOTA_SANDBOX=1 no está permitido en producción.');
+  }
   const auth = req.auth!;
   const found = await ownedLink(String(req.params.id), auth.merchantId);
   if (!found) return fail(res, 404, 'LINK_NOT_FOUND', 'Link no encontrado.');

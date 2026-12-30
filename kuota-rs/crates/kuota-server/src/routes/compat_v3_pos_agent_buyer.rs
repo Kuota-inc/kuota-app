@@ -332,6 +332,13 @@ pub async fn get_public_link(
     State(state): State<Arc<AppState>>,
     Path(code): Path<String>,
 ) -> Response {
+    if state.config.sandbox_blocked {
+        return api_error(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "SANDBOX_BLOCKED",
+            "Modo degradado: KUOTA_SANDBOX=1 está bloqueado en producción.",
+        );
+    }
     let st = state.store.read().await;
     let Some(l) = st
         .payment_links
@@ -363,6 +370,20 @@ pub async fn sandbox_360pay_link(
     State(state): State<Arc<AppState>>,
     Json(body): Json<Value>,
 ) -> Response {
+    if state.config.sandbox_blocked {
+        return api_error(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "SANDBOX_BLOCKED",
+            "Modo degradado: KUOTA_SANDBOX=1 está bloqueado en producción.",
+        );
+    }
+    if state.config.is_prod || !state.config.sandbox {
+        return api_error(
+            StatusCode::NOT_FOUND,
+            "NOT_FOUND",
+            "El simulador 360pay está deshabilitado en producción.",
+        );
+    }
     let code = body["code"].as_str().unwrap_or("");
     let now_iso = Utc::now().to_rfc3339();
     let paid = {

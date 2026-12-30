@@ -201,6 +201,12 @@ export interface CreateStoreOrderParams {
  * acumula cashback 2.5% y notifica al comercio.
  */
 export async function createStoreOrderAndReconcile(params: CreateStoreOrderParams) {
+  if (config.sandboxBlocked && params.autoMarkPaid) {
+    const err = new Error('Modo degradado: KUOTA_SANDBOX=1 está bloqueado en producción.') as Error & { status?: number; code?: string };
+    err.status = 503;
+    err.code = 'SANDBOX_BLOCKED';
+    throw err;
+  }
   const ts = nowIso();
   const orderId = 'ord_' + uuidv4().substring(0, 10);
   const totalCents = params.items.reduce((acc, it) => acc + it.price_cents * it.qty, 0);

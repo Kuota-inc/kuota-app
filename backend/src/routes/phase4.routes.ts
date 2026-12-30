@@ -657,6 +657,9 @@ phase4Router.post('/bnpl/orders', phase4Limiter, async (req, res) => {
 
 phase4Router.post('/bnpl/orders/:id/pay', phase4Limiter, async (req, res) => {
   const merchant = (await getMerchantProfile(req)) as Record<string, any>;
+  if (config.sandboxBlocked) {
+    return fail(res, 503, 'SANDBOX_BLOCKED', 'Modo degradado: KUOTA_SANDBOX=1 está bloqueado en producción.');
+  }
   if (!config.sandboxEnabled) {
     return fail(res, 503, 'REPAYMENT_GATEWAY_NOT_CONFIGURED', 'El pago directo de BNPL requiere pasarela en vivo.');
   }

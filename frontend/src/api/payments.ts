@@ -298,6 +298,8 @@ export interface PosLinkDetailResponse {
 
 export interface PublicLink {
   code: string;
+  sandbox?: boolean;
+  verified?: boolean;
   merchant: { name: string; verification: 'VERIFIED' | 'BASIC'; ruc_masked: string | null; city: string | null; avatar_url?: string | null };
   concept: string | null;
   amount_cents: number;

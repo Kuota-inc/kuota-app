@@ -1,7 +1,8 @@
 use crate::state::AppState;
 use axum::{
     extract::{Query, State},
-    response::Html,
+    http::StatusCode,
+    response::{Html, IntoResponse},
     Json,
 };
 use kuota_core::{
@@ -19,7 +20,7 @@ pub async fn health_ok() -> Json<Value> {
     }))
 }
 
-pub async fn health_deep(State(state): State<Arc<AppState>>) -> Json<DeepHealthResponse> {
+pub async fn health_deep(State(state): State<Arc<AppState>>) -> impl IntoResponse {
     let migrations_applied = state.current_migrations_applied().await;
     let st = state.store.read().await;
     let pg_ok = if let Some(ref pool) = state.pg_pool {
@@ -27,22 +28,53 @@ pub async fn health_deep(State(state): State<Arc<AppState>>) -> Json<DeepHealthR
     } else {
         true
     };
-    Json(DeepHealthResponse {
-        ok: pg_ok,
-        engine: "kuota-rust-axum-tokio".into(),
-        version: KUOTA_API_VERSION.into(),
-        latest_app_version_code: KUOTA_LATEST_APP_VERSION_CODE,
-        storage_mode: state.storage_mode.clone(),
-        sandbox: state.config.sandbox,
-        migrations_applied,
-        active_sse_connections: state.active_sse.load(Ordering::Relaxed),
-        max_sse_connections: state.config.max_sse_connections,
-        merchants_count: st.merchants.len(),
-        buyers_count: st.buyers.len(),
-        sales_count: st.sales.len(),
-        orders_count: st.orders.len(),
-        uptime_seconds: state.started_at.elapsed().as_secs(),
-    })
+    let sandbox_blocked = state.config.sandbox_blocked;
+    let payments_live = state.config.payments_live();
+    let healthy = pg_ok && !sandbox_blocked;
+    let code = if healthy {
+        StatusCode::OK
+    } else {
+        StatusCode::SERVICE_UNAVAILABLE
+    };
+    (
+        code,
+        Json(DeepHealthResponse {
+            ok: healthy,
+            engine: "kuota-rust-axum-tokio".into(),
+            version: KUOTA_API_VERSION.into(),
+            latest_app_version_code: KUOTA_LATEST_APP_VERSION_CODE,
+            storage_mode: state.storage_mode.clone(),
+            sandbox: state.config.sandbox,
+            sandbox_blocked,
+            payments_live,
+            migrations_applied,
+            active_sse_connections: state.active_sse.load(Ordering::Relaxed),
+            max_sse_connections: state.config.max_sse_connections,
+            merchants_count: st.merchants.len(),
+            buyers_count: st.buyers.len(),
+            sales_count: st.sales.len(),
+            orders_count: st.orders.len(),
+            uptime_seconds: state.started_at.elapsed().as_secs(),
+        }),
+    )
+}
+
+/// Frente 5: banderas públicas de módulos de lanzamiento para el frontend.
+pub async fn public_features(State(state): State<Arc<AppState>>) -> Json<Value> {
+    let f = &state.config.features;
+    Json(json!({
+        "features": {
+            "cx_voice": f.cx_voice,
+            "openpay": f.openpay,
+            "openwa": f.openwa,
+            "face_match": f.face_match,
+            "tiktok": f.tiktok,
+            "office": f.office,
+            "archify": f.archify,
+            "credit": f.credit,
+            "agentic_commerce": true
+        }
+    }))
 }
 
 /// Digital Asset Links oficial para Android App Links (`pe.kuota.app`).

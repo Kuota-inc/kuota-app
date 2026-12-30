@@ -173,6 +173,13 @@ pub async fn public_order_pay_info(
     State(state): State<Arc<AppState>>,
     Path(order_id): Path<String>,
 ) -> impl IntoResponse {
+    if state.config.sandbox_blocked {
+        return api_error(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "SANDBOX_BLOCKED",
+            "Modo degradado: KUOTA_SANDBOX=1 está bloqueado en producción.",
+        );
+    }
     let st = state.store.read().await;
     let Some(ord) = st.orders.get(&order_id) else {
         return api_error(StatusCode::NOT_FOUND, "ORDER_NOT_FOUND", "Orden no encontrada.");
@@ -204,7 +211,14 @@ pub async fn pay_order_sandbox(
     State(state): State<Arc<AppState>>,
     Json(body): Json<SandboxPayOrderRequest>,
 ) -> impl IntoResponse {
-    if !state.config.sandbox {
+    if state.config.sandbox_blocked {
+        return api_error(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "SANDBOX_BLOCKED",
+            "Modo degradado: KUOTA_SANDBOX=1 está bloqueado en producción.",
+        );
+    }
+    if state.config.is_prod || !state.config.sandbox {
         return api_error(
             StatusCode::FORBIDDEN,
             "SANDBOX_DISABLED",
@@ -375,6 +389,13 @@ pub async fn ssr_pay_order_page(
     State(state): State<Arc<AppState>>,
     Path(order_id): Path<String>,
 ) -> impl IntoResponse {
+    if state.config.sandbox_blocked {
+        return api_error(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "SANDBOX_BLOCKED",
+            "Modo degradado: KUOTA_SANDBOX=1 está bloqueado en producción.",
+        );
+    }
     let st = state.store.read().await;
     let Some(ord) = st.orders.get(&order_id) else {
         return (
@@ -383,7 +404,12 @@ pub async fn ssr_pay_order_page(
         )
             .into_response();
     };
-    let is_paid = ord.status == "PAID";
+    let is_paid = ord.status == "PAID" && ord.paid_at.is_some();
+    let sandbox_banner = if state.config.sandbox {
+        "<div data-sandbox-banner=\"true\" style=\"background:#fff4dc;border:1px solid #f1d08a;color:#6b4200;padding:10px 14px;border-radius:14px;font-size:12px;margin-bottom:14px\"><b>Modo de prueba · pago simulado.</b> No mueve dinero real.</div>"
+    } else {
+        ""
+    };
     let html = format!(
         r#"<!doctype html><html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Pagar {oid} · Kuota 360 Pay</title>
@@ -405,6 +431,7 @@ body{{margin:0;background:#E6EDFD;color:#0B2545;font-family:'Inter',system-ui,sa
     <div style="font-size:12px;margin-top:4px">Orden {oid} · Estado: <strong>{status}</strong></div>
   </div>
   <div class="body">
+    {sandbox_banner}
     <div class="codebox"><div style="font-size:11px;font-weight:700;color:#4A5F7E">CÓDIGO PAGO DE SERVICIOS 360PAY</div><div class="code">{code}</div></div>
     {extra}
     <a class="btn" href="/">Volver a Kuota App Rust</a>
@@ -414,6 +441,7 @@ body{{margin:0;background:#E6EDFD;color:#0B2545;font-family:'Inter',system-ui,sa
         store = esc_html(&ord.store_name),
         total = esc_html(&format_soles(ord.total_cents)),
         status = esc_html(&ord.status),
+        sandbox_banner = sandbox_banner,
         code = esc_html(&ord.payment_code),
         extra = if is_paid {
             format!(

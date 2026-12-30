@@ -85,12 +85,12 @@ export const PayPage: React.FC<{ code: string }> = ({ code }) => {
       paymentsApi
         .getPublicLink(code)
         .then((fresh) => {
-          if ((fresh as any)?.status === 'PAID') {
+          if ((fresh as any)?.status === 'PAID' && (fresh as any)?.verified === true) {
             setState((prev) => (prev.kind === 'ready' ? { kind: 'paid', link: prev.link } : prev));
           }
         })
         .catch((e) => {
-          if (e instanceof ApiError && e.code === 'LINK_ALREADY_PAID') {
+          if (e instanceof ApiError && e.code === 'LINK_ALREADY_PAID' && e.data?.error?.verified === true) {
             setState((prev) => (prev.kind === 'ready' ? { kind: 'paid', link: prev.link } : prev));
           } else if (e instanceof ApiError && ['LINK_NOT_FOUND', 'LINK_UNAVAILABLE', 'LINK_EXPIRED', 'LINK_CANCELLED'].includes(e.code)) {
             setState(errorState(e));
@@ -143,6 +143,15 @@ export const PayPage: React.FC<{ code: string }> = ({ code }) => {
 
         {state.kind === 'ready' && (
           <>
+            {state.link.sandbox === true && (
+              <div
+                data-sandbox-banner="true"
+                role="status"
+                className="px-4 py-2.5 rounded-2xl bg-amber-50 border border-amber-300 text-amber-900 text-xs leading-snug"
+              >
+                <strong>Modo de prueba · pago simulado.</strong> Este cobro es una simulación y no mueve dinero real.
+              </div>
+            )}
             <section
               className="p-5 bg-white rounded-[28px] border border-[#e1e8f8] shadow-md space-y-4"
               aria-labelledby="pay-merchant"

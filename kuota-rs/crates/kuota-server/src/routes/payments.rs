@@ -61,6 +61,13 @@ pub async fn create_link(
     headers: HeaderMap,
     Json(body): Json<CreateLinkRequest>,
 ) -> impl IntoResponse {
+    if state.config.sandbox_blocked {
+        return api_error(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "SANDBOX_BLOCKED",
+            "Modo degradado: KUOTA_SANDBOX=1 está bloqueado en producción.",
+        );
+    }
     let merchant_id = match require_session(&state, &headers, UserRole::Merchant).await {
         Ok(id) => id,
         Err(resp) => return resp,
@@ -140,7 +147,14 @@ pub async fn pay_link_sandbox(
     headers: HeaderMap,
     Path(link_id): Path<String>,
 ) -> impl IntoResponse {
-    if !state.config.sandbox {
+    if state.config.sandbox_blocked {
+        return api_error(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "SANDBOX_BLOCKED",
+            "Modo degradado: KUOTA_SANDBOX=1 está bloqueado en producción.",
+        );
+    }
+    if state.config.is_prod || !state.config.sandbox {
         return api_error(
             StatusCode::FORBIDDEN,
             "SANDBOX_DISABLED",
