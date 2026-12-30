@@ -3,6 +3,7 @@
 //! y guarda anti-downgrade P0-09 cuando un comercio ya está `APPROVED`).
 
 use crate::db;
+use crate::face_vision;
 use crate::security::{api_error, require_session};
 use crate::state::AppState;
 use axum::{
@@ -12,7 +13,7 @@ use axum::{
     response::{IntoResponse, Response},
     Json,
 };
-use chrono::Utc;
+use chrono::{Duration, Utc};
 use kuota_core::{
     domain::{DniLookupResult, KycCapabilities, KycStatusRecord, RucLookupResult, UserRole},
     identity::{validate_dni, validate_ruc},
@@ -37,6 +38,8 @@ pub async fn kyc_capabilities(State(state): State<Arc<AppState>>) -> Json<KycCap
             "GS1_LOCAL_GRAPH".into()
         },
         didit_live: state.config.didit_live(),
+        face_match_enabled: state.config.face_match_enabled,
+        face_match_mode: state.config.face_match_mode.clone(),
         whatsapp_live: state.config.whatsapp_live(),
         pay360_live: state.config.pay360_api_key.is_some(),
         postgres_live: state.pg_pool.is_some(),
@@ -315,6 +318,7 @@ pub async fn get_my_kyc(
             decision_reason: None,
             verified_dni: None,
             verified_name: None,
+            face_second_opinion: None,
             updated_at: Utc::now().to_rfc3339(),
         });
     Json(rec).into_response()
@@ -346,6 +350,39 @@ pub async fn start_my_kyc(
     if already_approved {
         let st = state.store.read().await;
         return Json(st.kyc_by_merchant[&merchant_id].clone()).into_response();
+    }
+
+    // P0-8: Topes diarios de gasto en Didit por comercio (24 h) y global (día UTC).
+    if state.config.didit_live() {
+        let now = Utc::now();
+        let since_24h = now - Duration::hours(24);
+        let today_utc = now.date_naive();
+        let mut st = state.store.write().await;
+        let merchant_used = st
+            .didit_usage_log
+            .iter()
+            .filter(|(mk, ts)| mk == &merchant_id && *ts >= since_24h)
+            .count();
+        if merchant_used >= state.config.didit_per_merchant_daily_cap {
+            return api_error(
+                StatusCode::TOO_MANY_REQUESTS,
+                "DIDIT_MERCHANT_CAP_EXCEEDED",
+                "Límite de verificaciones Didit alcanzado para este comerciante.",
+            );
+        }
+        let global_used = st
+            .didit_usage_log
+            .iter()
+            .filter(|(_, ts)| ts.date_naive() == today_utc)
+            .count();
+        if global_used >= state.config.didit_global_daily_cap {
+            return api_error(
+                StatusCode::TOO_MANY_REQUESTS,
+                "DIDIT_GLOBAL_CAP_EXCEEDED",
+                "Capacidad de verificaciones del día agotada. Intenta mañana.",
+            );
+        }
+        st.didit_usage_log.push((merchant_id.clone(), now));
     }
 
     let now_iso = Utc::now().to_rfc3339();
@@ -415,6 +452,7 @@ pub async fn start_my_kyc(
         decision_reason: None,
         verified_dni: None,
         verified_name: None,
+        face_second_opinion: None,
         updated_at: now_iso.clone(),
     };
 
@@ -578,7 +616,7 @@ pub async fn didit_webhook(
             .filter(|s| !s.is_empty());
 
         let incoming_status = payload.status.trim().to_uppercase();
-        let (final_status, reason) = if incoming_status == "APPROVED" {
+        let (mut final_status, mut reason) = if incoming_status == "APPROVED" {
             if let Some(ref doc_dni) = extracted_dni
                 && !registered_dni.is_empty()
                 && doc_dni != &registered_dni
@@ -598,6 +636,18 @@ pub async fn didit_webhook(
             ("IN_PROGRESS".to_string(), Some(incoming_status))
         };
 
+        // Segunda opinión facial (DeepFace): nunca reemplaza Didit, nunca aprueba sola,
+        // nunca altera en shadow y en enforce solo puede escalar APPROVED -> IN_REVIEW.
+        let second_opinion = st.face_verifications.get(&mid).cloned();
+        let (adj_status, adj_reason) = face_vision::apply_second_opinion(
+            &final_status,
+            reason,
+            second_opinion.as_ref(),
+            &state.config.face_match_mode,
+        );
+        final_status = adj_status;
+        reason = adj_reason;
+
         let rec = KycStatusRecord {
             merchant_id: mid.clone(),
             status: final_status.clone(),
@@ -614,6 +664,7 @@ pub async fn didit_webhook(
             decision_reason: reason,
             verified_dni: extracted_dni,
             verified_name: extracted_name,
+            face_second_opinion: second_opinion,
             updated_at: now_iso.clone(),
         };
         st.kyc_by_merchant.insert(mid.clone(), rec.clone());

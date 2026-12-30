@@ -23,6 +23,18 @@ curl https://<dominio>/api/v1/health
 - Alternativa en Google Cloud (Cloud Run + Cloud SQL, con el job de migraciones): [BACKEND-GCP.md](BACKEND-GCP.md) y el
   trabajo `deploy-staging` del CI, apagado hasta configurar sus variables del repositorio.
 
+### Servicio independiente de visión facial (`face-vision/`, apagado por defecto)
+
+- **Topología de producción verificada (`2026-12-30`):** `kuota-app` en Railway (`courageous-bravery` · `production`) corre actualmente el servidor **100 % Rust** (`Dockerfile.kuota-rust` → `/usr/local/bin/kuota-server`) junto a `Postgres` (`postgres-ssl:18`) en la región **`iad` (US-East Virginia, EE. UU.)** con `DIDIT_API_KEY` activo. Tanto el backend Express (`backend/`) como el backend Rust (`kuota-rs/`) comparten el mismo contrato HMAC-SHA256 hacia `face-vision`.
+- **Regla de despliegue:** DeepFace/ONNX **nunca** corre en Vercel Fluid Compute. Vive en un contenedor dedicado sin estado ([`face-vision/Dockerfile`](../face-vision/Dockerfile), [`face-vision/railway.json`](../face-vision/railway.json), [`face-vision/render.yaml`](../face-vision/render.yaml)) con `1–2 vCPU` y `2 GB RAM` en CPU (pico medido `461.8 MB` RSS con `onnxruntime==1.32.0`, sin GPU).
+- **Región y transferencia internacional:** si despliegas `kuota-face-vision` dentro del mismo proyecto Railway (`iad` · red privada `http://kuota-face-vision.railway.internal:8090`), se minimiza la latencia con `kuota-app`; si migras a Sudamérica (p. ej. Cloud Run `southamerica-east1` São Paulo), **toda región fuera de Perú constituye flujo transfronterizo de datos biométricos** y está declarada en `/legal/privacidad`, `/landing/privacidad`, [ANPD_RNPDP_EXPEDIENTE_KUOTA.md](ANPD_RNPDP_EXPEDIENTE_KUOTA.md) y [LEGAL_CHECKLIST_BIOMETRIA_LEY29733.md](LEGAL_CHECKLIST_BIOMETRIA_LEY29733.md).
+- **Puertas antes de producción:**
+  1. Superar Fase 1 y Fase 2 offline ([`EVALUACION_DEEPFACE_KYC_v1.md`](EVALUACION_DEEPFACE_KYC_v1.md) y [`LICENCIAS_MODELOS.md`](LICENCIAS_MODELOS.md)).
+  2. Activar primero `FACE_MATCH_ENABLED=1` con `FACE_MATCH_MODE=shadow` durante ≥ 2 semanas o ≥ 100 verificaciones reales (sin afectar decisiones).
+  3. Solo si la telemetría de `shadow` es favorable y Operaciones garantiza revisión de zona gris en **≤ 24 horas hábiles** (dueño: Operaciones/Riesgos vía `POST /api/v1/internal/kyc/:publicId/review` o `kuota-office`, sin acceso a imágenes; de no existir SLA < 24 h, desactivar cola de zona gris con `FACE_GRAY_ZONE_REVIEW_ENABLED=0` y usar reintento guiado), pasar a `FACE_MATCH_MODE=enforce` (solo escala `APPROVED → IN_REVIEW`, nunca aprueba sola).
+- **Operación, zona gris, deriva y CI:** ver procedimiento operativo completo en [`SOP_VERIFICACION_FACIAL_ZONA_GRIS.md`](SOP_VERIFICACION_FACIAL_ZONA_GRIS.md) (monitoreo semanal vía `GET /api/v1/internal/kyc/face-metrics` y `GET /api/v1/office/kyc/face-metrics`) y pipeline automatizado en [`.github/workflows/face-vision-ci.yml`](../.github/workflows/face-vision-ci.yml) (pytest + build Docker + smoke `--read-only --network none`).
+- **Rollback:** servicio sin estado; redesplegar la etiqueta anterior de imagen Docker sin migraciones de BD. Apagado inmediato poniendo `FACE_MATCH_ENABLED=0`.
+
 ## Variables de entorno
 
 La lista completa y comentada está en [`backend/.env.example`](../backend/.env.example). En producción

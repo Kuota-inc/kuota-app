@@ -4,11 +4,11 @@
 //! - Monitor Go-Live Readiness (8 controles productivos) y compatibilidad con rutas Growth leads.
 
 use crate::routes::growth;
-use crate::security::api_error;
+use crate::security::{api_error, require_admin};
 use crate::state::AppState;
 use axum::{
     extract::{Path, State},
-    http::StatusCode,
+    http::{HeaderMap, StatusCode},
     response::{IntoResponse, Response},
     Json,
 };
@@ -238,6 +238,7 @@ pub async fn approve_merchant_kyc(
             decision_reason: Some("APPROVED_BY_KUOTA_OFFICE".into()),
             verified_dni: Some(dni),
             verified_name: Some(owner),
+            face_second_opinion: st.face_verifications.get(&merchant_id).cloned(),
             updated_at: now_iso.clone(),
         };
         st.kyc_by_merchant.insert(merchant_id.clone(), k.clone());
@@ -252,6 +253,153 @@ pub async fn approve_merchant_kyc(
         k
     };
     Json(rec).into_response()
+}
+
+#[derive(Debug, Deserialize)]
+pub struct KycManualReviewPayload {
+    pub decision: String, // "approve" | "reject"
+    pub label: String,    // "GENUINE" | "IMPOSTOR" | "QUALITY_ISSUE"
+}
+
+/// Resolución etiquetada de casos KYC en zona gris / segunda opinión (sin acceso a imágenes).
+pub async fn review_merchant_kyc(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path(merchant_id): Path<String>,
+    Json(payload): Json<KycManualReviewPayload>,
+) -> Response {
+    if let Err(res) = require_admin(&state, &headers) {
+        return res;
+    }
+    let target_status = match payload.decision.trim().to_ascii_lowercase().as_str() {
+        "approve" => "APPROVED",
+        "reject" => "REJECTED",
+        _ => {
+            return api_error(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "DECISION_INVALID",
+                "Usa decision: approve o reject.",
+            );
+        }
+    };
+    let label = payload.label.trim().to_ascii_uppercase();
+    if !matches!(label.as_str(), "GENUINE" | "IMPOSTOR" | "QUALITY_ISSUE") {
+        return api_error(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "LABEL_REQUIRED",
+            "Etiqueta obligatoria: GENUINE, IMPOSTOR o QUALITY_ISSUE.",
+        );
+    }
+
+    let now_iso = Utc::now().to_rfc3339();
+    let rec = {
+        let mut st = state.store.write().await;
+        if let Some(existing) = st.kyc_by_merchant.get(&merchant_id)
+            && existing.status == "APPROVED"
+        {
+            return api_error(
+                StatusCode::CONFLICT,
+                "KYC_ALREADY_APPROVED",
+                "Este KYC ya fue aprobado y no puede degradarse.",
+            );
+        }
+        let Some(m) = st.merchants.get(&merchant_id) else {
+            return api_error(
+                StatusCode::NOT_FOUND,
+                "MERCHANT_NOT_FOUND",
+                "Comercio no encontrado.",
+            );
+        };
+        let dni = m.summary.dni.clone();
+        let owner = m.summary.owner_name.clone();
+        let reason = if target_status == "APPROVED" {
+            "OPS_MANUAL_REVIEW_APPROVED".to_string()
+        } else {
+            format!("OPS_MANUAL_REVIEW_{label}")
+        };
+        let k = KycStatusRecord {
+            merchant_id: merchant_id.clone(),
+            status: target_status.into(),
+            provider: "OFFICE_REVIEW".into(),
+            session_id: st
+                .kyc_by_merchant
+                .get(&merchant_id)
+                .and_then(|x| x.session_id.clone()),
+            verification_url: None,
+            decision_reason: Some(reason),
+            verified_dni: Some(dni),
+            verified_name: Some(owner),
+            face_second_opinion: st.face_verifications.get(&merchant_id).cloned(),
+            updated_at: now_iso.clone(),
+        };
+        st.kyc_by_merchant.insert(merchant_id.clone(), k.clone());
+        st.audit_chain.append(
+            &state.config.audit_secret,
+            "OFFICE_OPS",
+            "admin",
+            &format!("KYC_REVIEW_{target_status}_{label}"),
+            &merchant_id,
+            now_iso,
+        );
+        k
+    };
+    Json(json!({ "kyc": rec, "label": label })).into_response()
+}
+
+/// Telemetría agregada de verificación facial y deriva (sin PII ni imágenes).
+pub async fn get_face_match_metrics(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+) -> Response {
+    if let Err(res) = require_admin(&state, &headers) {
+        return res;
+    }
+    let st = state.store.read().await;
+    let total = st.face_verifications.len();
+    let mut by_decision: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
+    let mut distances: Vec<f64> = Vec::new();
+    for fv in st.face_verifications.values() {
+        *by_decision.entry(fv.decision.clone()).or_insert(0) += 1;
+        if let Some(d) = fv.distance
+            && d.is_finite()
+        {
+            distances.push(d);
+        }
+    }
+    distances.sort_by(|a, b| a.total_cmp(b));
+    let pct = |p: f64| -> Option<f64> {
+        if distances.is_empty() {
+            return None;
+        }
+        let idx = ((p * ((distances.len() - 1) as f64)).floor() as usize).min(distances.len() - 1);
+        Some((distances[idx] * 10_000.0).round() / 10_000.0)
+    };
+    let gray = *by_decision.get("GRAY_ZONE").unwrap_or(&0);
+    let no_face = *by_decision.get("NO_FACE").unwrap_or(&0)
+        + *by_decision.get("MULTIPLE_FACES").unwrap_or(&0);
+    let unavail = *by_decision.get("FACE_UNAVAILABLE").unwrap_or(&0)
+        + *by_decision.get("INCONCLUSIVE").unwrap_or(&0);
+    let rate = |n: usize| -> Option<f64> {
+        if total == 0 {
+            None
+        } else {
+            Some(((n as f64 / total as f64) * 10_000.0).round() / 10_000.0)
+        }
+    };
+    Json(json!({
+        "enabled": state.config.face_match_enabled,
+        "mode": state.config.face_match_mode,
+        "model": state.config.face_match_model,
+        "detector": state.config.face_match_detector,
+        "total": total,
+        "by_decision": by_decision,
+        "gray_zone_rate": rate(gray),
+        "no_face_rate": rate(no_face),
+        "unavailable_rate": rate(unavail),
+        "distance_percentiles": { "p50": pct(0.50), "p90": pct(0.90), "p95": pct(0.95) },
+        "shadow_gate_100_reached": total >= 100
+    }))
+    .into_response()
 }
 
 #[derive(Debug, Deserialize)]

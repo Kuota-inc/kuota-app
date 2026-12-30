@@ -21,6 +21,7 @@ import { hapticLight, hapticSuccess } from '../lib/haptics';
 
 interface ProfileKycModalProps {
   profile: any;
+  referenceMode?: 'DNI_CARD' | 'RENIEC_PHOTO';
   onClose: () => void;
   onUpdated: () => void | Promise<void>;
   onToast: (msg: string, tone?: 'success' | 'error' | 'info') => void;
@@ -28,6 +29,7 @@ interface ProfileKycModalProps {
 
 export const ProfileKycModal: React.FC<ProfileKycModalProps> = ({
   profile,
+  referenceMode = 'DNI_CARD',
   onClose,
   onUpdated,
   onToast
@@ -37,6 +39,7 @@ export const ProfileKycModal: React.FC<ProfileKycModalProps> = ({
   const [dniFront, setDniFront] = useState<string | null>(null);
   const [dniBack, setDniBack] = useState<string | null>(null);
   const [selfie, setSelfie] = useState<string | null>(null);
+  const [biometricConsent, setBiometricConsent] = useState(false);
 
   const [scanningOcr, setScanningOcr] = useState(false);
   const [scanResult, setScanResult] = useState<DniScanResponse | null>(null);
@@ -44,6 +47,9 @@ export const ProfileKycModal: React.FC<ProfileKycModalProps> = ({
   const [diditBusy, setDiditBusy] = useState(false);
   const [diditUrl, setDiditUrl] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [retryGuidance, setRetryGuidance] = useState<string | null>(null);
+
+  const requiresDniCard = referenceMode !== 'RENIEC_PHOTO';
 
   useEffect(() => {
     api.getKycCapabilities().then(setCaps).catch(() => {});
@@ -83,24 +89,43 @@ export const ProfileKycModal: React.FC<ProfileKycModalProps> = ({
   };
 
   const handleSubmitPacket = async () => {
-    if (!dniFront || !selfie) {
-      setError('Escanea al menos el frente de tu DNI y tu selfie para validar tu identidad.');
+    if ((requiresDniCard && !dniFront) || !selfie) {
+      setError(
+        requiresDniCard
+          ? 'Escanea el frente de tu DNI y tu selfie para validar tu identidad.'
+          : 'Toma tu selfie con luz frontal para validar tu identidad.'
+      );
+      return;
+    }
+    if (caps?.face_match_enabled && !biometricConsent) {
+      setError('Marca tu consentimiento expreso de verificación facial biométrica para continuar.');
       return;
     }
     setSubmitting(true);
     setError(null);
+    setRetryGuidance(null);
     try {
       const res = await api.submitMerchantSelfKycDocs({
-        dni_front: dniFront,
+        ...(dniFront ? { dni_front: dniFront } : {}),
         ...(dniBack ? { dni_back: dniBack } : {}),
         selfie,
+        reference: referenceMode,
+        biometric_face_consent: biometricConsent,
+        biometric_consent_version: '2026.3',
         ...(scanResult?.dni_number ? { dni_number: scanResult.dni_number } : {}),
         ...(scanResult?.reniec.official_full_name || scanResult?.full_name
           ? { full_name: scanResult.reniec.official_full_name || scanResult.full_name || undefined }
           : {})
       });
+      if (res.face_action_hint === 'RETRY_SELFIE') {
+        setRetryGuidance(
+          res.message ||
+            'Corrige la luz (de frente, sin reflejo) y retira lentes oscuros, gorro o mascarilla antes de volver a intentarlo.'
+        );
+        return;
+      }
       hapticSuccess();
-      onToast(res.message || 'Identidad verificada y registrada con seguridad.', 'success');
+      onToast(res.message || 'Tu verificación quedó en revisión. Te avisamos.', 'success');
       await onUpdated();
     } catch (e: any) {
       setError(e?.message || 'No pudimos enviar tus documentos KYC.');
@@ -178,12 +203,16 @@ export const ProfileKycModal: React.FC<ProfileKycModalProps> = ({
         </div>
       </div>
 
-      {/* Tarjetas de escaneo DNI Frente, Reverso y Selfie */}
-      <div className="grid grid-cols-3 gap-2">
+      {/* Tarjetas de escaneo DNI Frente, Reverso y Selfie (en RENIEC_PHOTO solo se pide selfie) */}
+      <div className={`grid gap-2 ${requiresDniCard ? 'grid-cols-3' : 'grid-cols-1'}`}>
         {(
           [
-            { mode: 'dni_front' as const, label: 'DNI Frente', img: dniFront, icon: IdCard, req: true },
-            { mode: 'dni_back' as const, label: 'DNI Reverso', img: dniBack, icon: ScanLine, req: false },
+            ...(requiresDniCard
+              ? [
+                  { mode: 'dni_front' as const, label: 'DNI Frente', img: dniFront, icon: IdCard, req: true },
+                  { mode: 'dni_back' as const, label: 'DNI Reverso', img: dniBack, icon: ScanLine, req: false }
+                ]
+              : []),
             { mode: 'selfie' as const, label: 'Selfie', img: selfie, icon: Camera, req: true }
           ]
         ).map((slot) => {
@@ -255,6 +284,25 @@ export const ProfileKycModal: React.FC<ProfileKycModalProps> = ({
         </div>
       )}
 
+      {retryGuidance && (
+        <div role="status" className="p-3 rounded-2xl bg-amber-50 border border-amber-200 text-[11px] font-bold text-amber-950 space-y-2">
+          <div className="flex items-start gap-2">
+            <AlertTriangle size={14} className="shrink-0 text-amber-600 mt-0.5" />
+            <span>{retryGuidance}</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => {
+              setRetryGuidance(null);
+              setScannerMode('selfie');
+            }}
+            className="w-full h-9 rounded-full bg-amber-500 text-white text-[11px] font-black cursor-pointer"
+          >
+            Volver a intentar selfie
+          </button>
+        </div>
+      )}
+
       {error && (
         <div role="alert" className="p-2.5 rounded-xl bg-red-50 border border-red-200 text-[11px] font-bold text-red-700 flex items-center gap-2">
           <AlertTriangle size={14} className="shrink-0" />
@@ -262,15 +310,32 @@ export const ProfileKycModal: React.FC<ProfileKycModalProps> = ({
         </div>
       )}
 
+      {/* Consentimiento biométrico separado (Ley 29733 art. 13.5 / D.S. 016-2024-JUS art. 8) */}
+      <label className="flex items-start gap-2 p-2.5 rounded-2xl bg-[#f7f9ff] border border-[#d3dcf2] cursor-pointer text-[10.5px] text-[#0b2545] leading-snug">
+        <input
+          type="checkbox"
+          checked={biometricConsent}
+          onChange={(e) => setBiometricConsent(e.target.checked)}
+          className="mt-0.5 accent-[#1a3bb0] shrink-0"
+        />
+        <span>
+          Autorizo expresamente la verificación facial biométrica de mi selfie contra mi documento para validar mi identidad (Ley N.° 29733). Las imágenes se procesan en memoria y no se almacenan.
+        </span>
+      </label>
+
       <div className="space-y-2 pt-1">
         <button
           type="button"
-          disabled={submitting || !dniFront || !selfie}
+          disabled={submitting || (requiresDniCard && !dniFront) || !selfie || (Boolean(caps?.face_match_enabled) && !biometricConsent)}
           onClick={() => void handleSubmitPacket()}
           className="w-full h-11 rounded-full lg-btn-primary text-white text-xs font-black flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-55"
         >
           <ShieldCheck size={15} />
-          <span>{submitting ? 'Verificando identidad…' : 'Enviar DNI y selfie para verificar'}</span>
+          <span>
+            {submitting
+              ? 'Estamos comparando tu selfie con tu documento. Puede tardar unos segundos.'
+              : 'Enviar DNI y selfie para verificar'}
+          </span>
         </button>
 
         {caps?.didit_live && (

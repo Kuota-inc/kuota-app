@@ -4,7 +4,9 @@
 //! - Persiste de forma asíncrona caché RENIEC, eventos KYC Didit, grafo GS1 GTIN, vouchers y extractos bancarios.
 
 use chrono::{Duration, Utc};
-use kuota_core::domain::{BankEntryRecord, DniLookupResult, GtinKnowledgeRecord, VoucherRecord};
+use kuota_core::domain::{
+    BankEntryRecord, DniLookupResult, FaceSecondOpinionRecord, GtinKnowledgeRecord, VoucherRecord,
+};
 use sqlx::{PgPool, Row};
 use std::collections::HashSet;
 use std::fs;
@@ -253,6 +255,52 @@ pub async fn persist_kyc_webhook_event(
     .bind(session_id)
     .bind(status)
     .bind(Utc::now().to_rfc3339())
+    .execute(pool)
+    .await;
+}
+
+/// Persiste únicamente la evidencia técnica de una verificación facial (cero imágenes ni embeddings).
+#[allow(clippy::too_many_arguments)]
+pub async fn persist_face_verification(
+    pool: &PgPool,
+    merchant_id: &str,
+    kyc_request_id: Option<&str>,
+    reference_type: &str,
+    rec: &FaceSecondOpinionRecord,
+    doc_sha: &str,
+    selfie_sha: &str,
+    anti_spoof_json: Option<&str>,
+    faces_json: Option<&str>,
+    elapsed_ms: Option<i32>,
+) {
+    let _ = sqlx::query(
+        "INSERT INTO public.face_verifications
+         (id, kyc_request_id, merchant_id, reference_type, mode, decision, distance,
+          threshold_auto, threshold_reject, model, detector, metric, service_version,
+          anti_spoof_json, faces_json, doc_image_sha256, selfie_image_sha256, elapsed_ms, error_code, created_at)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20)
+         ON CONFLICT (id) DO NOTHING",
+    )
+    .bind(&rec.verification_id)
+    .bind(kyc_request_id)
+    .bind(merchant_id)
+    .bind(reference_type)
+    .bind(&rec.mode)
+    .bind(&rec.decision)
+    .bind(rec.distance)
+    .bind(rec.threshold_auto)
+    .bind(rec.threshold_reject)
+    .bind(&rec.model)
+    .bind(&rec.detector)
+    .bind(&rec.metric)
+    .bind(&rec.service_version)
+    .bind(anti_spoof_json)
+    .bind(faces_json)
+    .bind(doc_sha)
+    .bind(selfie_sha)
+    .bind(elapsed_ms)
+    .bind(&rec.error_code)
+    .bind(&rec.evaluated_at)
     .execute(pool)
     .await;
 }

@@ -29,6 +29,18 @@ async fn test_app() -> axum::Router {
         didit_workflow_id: None,
         didit_webhook_secret: Some("test-didit-webhook-secret".into()),
         didit_callback_url: Some("https://app.kuota.pro/kyc/callback".into()),
+        didit_per_merchant_daily_cap: 3,
+        didit_global_daily_cap: 100,
+        face_vision_url: None,
+        face_vision_hmac_secret: None,
+        face_match_enabled: false,
+        face_match_mode: "off".into(),
+        face_match_model: "Facenet512".into(),
+        face_match_detector: "yunet".into(),
+        face_auto_threshold: 0.30,
+        face_reject_threshold: 0.45,
+        face_per_merchant_daily_cap: 3,
+        face_global_daily_cap: 100,
         whatsapp_verify_token: "test-meta-verify-token".into(),
         whatsapp_app_secret: Some("test-meta-app-secret".into()),
         whatsapp_phone_number_id: None,
@@ -962,4 +974,205 @@ async fn frontend_original_v2_v3_full_parity_e2e() {
     .await;
     assert_eq!(st, StatusCode::OK);
     assert!(!chat["proposals"].as_array().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn phase3_face_match_consent_ops_review_and_arco_e2e() {
+    // PNG sintético 16x16 (> 32 bytes), cero fotos reales
+    let synth_png = "iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAYAAAAf8/9hAAAAH0lEQVR42mP8z8BQz0AEYBxVSF+FAP////9gYGBgAADs6AP/kP+6YQAAAABJRU5ErkJggg==";
+
+    // 1. Con bandera apagada por defecto (FACE_MATCH_ENABLED=0)
+    let app_off = test_app().await;
+    let (st, _, caps) = json_call(&app_off, Method::GET, "/api/v1/onboarding/kyc-capabilities", None, None).await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(caps["face_match_enabled"], false);
+    assert_eq!(caps["face_match_mode"], "off");
+
+    let (st, _, login) = json_call(
+        &app_off,
+        Method::POST,
+        "/api/v1/auth/login",
+        None,
+        Some(json!({ "role": "MERCHANT", "phone": "999111222", "pin": "847295" })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    let m_tok = login["token"].as_str().unwrap().to_string();
+
+    // Magic bytes inválidos (texto plano) -> 422
+    let (st, _, bad_img) = json_call(
+        &app_off,
+        Method::POST,
+        "/api/v1/merchants/me/kyc/documents",
+        Some(&m_tok),
+        Some(json!({ "dni_front": "aGVsbG8gd29ybGQgdGhpcyBpcyBub3QgYSBwbmc=", "selfie": synth_png })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(bad_img["error"]["code"], "UNSUPPORTED_FORMAT");
+
+    // Con imágenes sintéticas válidas nunca auto-aprueba KYC (CORE-12)
+    let (st, _, submitted) = json_call(
+        &app_off,
+        Method::POST,
+        "/api/v1/merchants/me/kyc/documents",
+        Some(&m_tok),
+        Some(json!({ "dni_front": synth_png, "selfie": synth_png })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::CREATED);
+    assert_eq!(submitted["status"], "IN_REVIEW");
+
+    // 2. Con bandera encendida en modo shadow -> exige consentimiento biométrico expreso (Ley 29733)
+    let cfg_on = AppConfig {
+        host: "127.0.0.1".into(),
+        port: 8080,
+        public_origin: "http://127.0.0.1:8080".into(),
+        database_url: None,
+        migrate_database_url: None,
+        migrations_dir: "../backend/migrations".into(),
+        sandbox: true,
+        session_secret: "test-session-secret-0123456789abcdef".into(),
+        pin_pepper: "test-pin-pepper-0123456789abcdef".into(),
+        audit_secret: "test-audit-secret-0123456789abcdef".into(),
+        admin_token: "test-admin-token-0123456789abcdef".into(),
+        max_sse_connections: 1000,
+        web_dist_dir: "crates/kuota-web/dist".into(),
+        reniec_api_token: None,
+        reniec_provider: "DECOLECTA".into(),
+        didit_api_key: None,
+        didit_workflow_id: None,
+        didit_webhook_secret: Some("test-didit-webhook-secret".into()),
+        didit_callback_url: Some("https://app.kuota.pro/kyc/callback".into()),
+        didit_per_merchant_daily_cap: 3,
+        didit_global_daily_cap: 100,
+        face_vision_url: None, // degradará limpio a FACE_UNAVAILABLE sin bloquear KYC
+        face_vision_hmac_secret: Some("test-hmac-secret-32chars-minimum!".into()),
+        face_match_enabled: true,
+        face_match_mode: "shadow".into(),
+        face_match_model: "Facenet512".into(),
+        face_match_detector: "yunet".into(),
+        face_auto_threshold: 0.30,
+        face_reject_threshold: 0.45,
+        face_per_merchant_daily_cap: 3,
+        face_global_daily_cap: 100,
+        whatsapp_verify_token: "test-meta-verify-token".into(),
+        whatsapp_app_secret: Some("test-meta-app-secret".into()),
+        whatsapp_phone_number_id: None,
+        whatsapp_access_token: None,
+        gemini_api_key: None,
+        pay360_api_key: None,
+        livekit_url: "wss://cx.kuota.pro".into(),
+        livekit_api_key: Some("devkey_test".into()),
+        livekit_api_secret: Some("super_secret_livekit_key_0123456789".into()),
+        android_package: "pe.kuota.app".into(),
+        android_sha256_fingerprints: vec![],
+        sentry_dsn: None,
+    };
+    let app_on = build_app(Arc::new(AppState::initialize(cfg_on).await));
+    let (st, _, login2) = json_call(
+        &app_on,
+        Method::POST,
+        "/api/v1/auth/login",
+        None,
+        Some(json!({ "role": "MERCHANT", "phone": "999111222", "pin": "847295" })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    let m_tok2 = login2["token"].as_str().unwrap().to_string();
+    let merchant_id = login2["merchant"]["id"].as_str().unwrap().to_string();
+
+    // Sin consentimiento -> 422 BIOMETRIC_CONSENT_REQUIRED
+    let (st, _, no_consent) = json_call(
+        &app_on,
+        Method::POST,
+        "/api/v1/merchants/me/kyc/documents",
+        Some(&m_tok2),
+        Some(json!({ "dni_front": synth_png, "selfie": synth_png })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(no_consent["error"]["code"], "BIOMETRIC_CONSENT_REQUIRED");
+
+    // Con consentimiento -> 201 (FACE_UNAVAILABLE no bloquea KYC)
+    let (st, _, ok_sub) = json_call(
+        &app_on,
+        Method::POST,
+        "/api/v1/merchants/me/kyc/documents",
+        Some(&m_tok2),
+        Some(json!({
+            "dni_front": synth_png,
+            "selfie": synth_png,
+            "biometric_face_consent": true,
+            "biometric_consent_version": "2026.3"
+        })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::CREATED);
+    assert_eq!(ok_sub["status"], "IN_REVIEW");
+
+    // Revocatoria ARCO directa
+    let (st, _, rev) = json_call(
+        &app_on,
+        Method::DELETE,
+        "/api/v1/merchants/me/biometric-consent",
+        Some(&m_tok2),
+        None,
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(rev["revoked"], true);
+    assert_eq!(rev["revoked_count"], 1);
+
+    // 3. Rutas administrativas de métricas y revisión Ops exigen X-Admin-Token
+    let (st, _, _) = json_call(&app_on, Method::GET, "/api/v1/office/kyc/face-metrics", None, None).await;
+    assert_eq!(st, StatusCode::UNAUTHORIZED);
+
+    let admin_req = Request::builder()
+        .method(Method::GET)
+        .uri("/api/v1/office/kyc/face-metrics")
+        .header("x-admin-token", "test-admin-token-0123456789abcdef")
+        .body(Body::empty())
+        .unwrap();
+    let admin_res = app_on.clone().oneshot(admin_req).await.unwrap();
+    assert_eq!(admin_res.status(), StatusCode::OK);
+    let metrics_val: Value =
+        serde_json::from_slice(&admin_res.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    assert_eq!(metrics_val["enabled"], true);
+    assert_eq!(metrics_val["mode"], "shadow");
+
+    // Revisión Ops sin etiqueta válida -> 422; válida -> 200 APPROVED; intento de degradar -> 409
+    let review_uri = format!("/api/v1/office/merchants/{merchant_id}/kyc-review");
+    let bad_req = Request::builder()
+        .method(Method::POST)
+        .uri(&review_uri)
+        .header("x-admin-token", "test-admin-token-0123456789abcdef")
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(Body::from(json!({ "decision": "approve", "label": "BAD" }).to_string()))
+        .unwrap();
+    assert_eq!(app_on.clone().oneshot(bad_req).await.unwrap().status(), StatusCode::UNPROCESSABLE_ENTITY);
+
+    let ok_req = Request::builder()
+        .method(Method::POST)
+        .uri(&review_uri)
+        .header("x-admin-token", "test-admin-token-0123456789abcdef")
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(Body::from(json!({ "decision": "approve", "label": "GENUINE" }).to_string()))
+        .unwrap();
+    let ok_res = app_on.clone().oneshot(ok_req).await.unwrap();
+    assert_eq!(ok_res.status(), StatusCode::OK);
+
+    let downgrade_req = Request::builder()
+        .method(Method::POST)
+        .uri(&review_uri)
+        .header("x-admin-token", "test-admin-token-0123456789abcdef")
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(Body::from(json!({ "decision": "reject", "label": "IMPOSTOR" }).to_string()))
+        .unwrap();
+    assert_eq!(app_on.clone().oneshot(downgrade_req).await.unwrap().status(), StatusCode::CONFLICT);
+
+    // 4. Cadena WORM íntegra
+    let (st, _, audit_ok) = json_call(&app_on, Method::GET, "/api/v1/public/audit/verify", None, None).await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(audit_ok["ok"], true);
 }

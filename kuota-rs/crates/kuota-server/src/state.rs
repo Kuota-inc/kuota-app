@@ -52,9 +52,12 @@ pub struct MemoryStore {
     pub boleta_seq: u64,
     pub audit_chain: AuditChain,
     pub last_event_by_merchant: HashMap<String, SyncEvent>,
-    // Fase 2: KYC Didit/RENIEC + WhatsApp Cloud API + Kuota Lens GTIN + Conciliación Bancaria
+    // Fase 2: KYC Didit/RENIEC + Segunda opinión facial + WhatsApp Cloud API + Kuota Lens GTIN + Conciliación
     pub kyc_by_merchant: HashMap<String, KycStatusRecord>,
     pub kyc_webhook_events: HashSet<String>,
+    pub didit_usage_log: Vec<(String, chrono::DateTime<Utc>)>,
+    pub face_usage_log: Vec<(String, chrono::DateTime<Utc>)>,
+    pub face_verifications: HashMap<String, FaceSecondOpinionRecord>,
     pub reniec_cache: HashMap<String, DniLookupResult>,
     pub agent_configs: HashMap<String, AgentConfigRecord>,
     pub agent_meta_tokens_enc: HashMap<String, String>,
@@ -631,6 +634,7 @@ fn seed_demo_data(store: &mut MemoryStore, cfg: &AppConfig) {
             decision_reason: None,
             verified_dni: None,
             verified_name: None,
+            face_second_opinion: None,
             updated_at: now_iso.clone(),
         },
     );

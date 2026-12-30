@@ -1,0 +1,142 @@
+name: Kuota Face Vision CI
+
+on:
+  workflow_dispatch:
+  push:
+    branches: ['**']
+    paths:
+      - 'face-vision/**'
+      - 'docs/LICENCIAS_MODELOS.md'
+      - '.github/workflows/face-vision-ci.yml'
+  pull_request:
+    paths:
+      - 'face-vision/**'
+      - 'docs/LICENCIAS_MODELOS.md'
+      - '.github/workflows/face-vision-ci.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: face-vision-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  python-unit-tests:
+    name: Python 3.12 Unit & Contract Tests (Synthetic Only)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: face-vision
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+          cache-dependency-path: |
+            face-vision/requirements.txt
+            face-vision/requirements-eval.txt
+      - name: Instalar dependencias fijadas (ONNX CPU)
+        run: |
+          python -m pip install -r requirements.txt -r requirements-eval.txt
+      - name: Ejecutar suite pytest (imágenes sintéticas, cero PII)
+        env:
+          DEEPFACE_BACKEND_ENGINE: onnx
+          FACE_VISION_HMAC_SECRET: ci-ephemeral-hmac-secret-32chars-minimum
+        run: |
+          pytest -v tests/
+
+  docker-offline-readonly:
+    name: Docker Multi-Stage Build + Read-Only Offline Smoke Test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Construir imagen multi-stage (hornea pesos ONNX y valida SHA-256)
+        run: |
+          docker build -t kuota-face-vision:ci -f face-vision/Dockerfile face-vision
+      - name: Verificar ejecución sin salida a internet (--network none) y sistema de archivos de solo lectura (--read-only)
+        run: |
+          CID=$(docker run -d --rm \
+            --read-only \
+            --network none \
+            --tmpfs /tmp:noexec,nosuid,size=16m \
+            -e FACE_VISION_HMAC_SECRET=ci-offline-hmac-secret-32chars-minimum \
+            -e FACE_VISION_PRELOAD=true \
+            kuota-face-vision:ci)
+          trap "docker rm -f $CID >/dev/null 2>&1 || true" EXIT
+
+          docker exec "$CID" python -c "
+          import base64, json, time, urllib.request, urllib.error
+          import cv2, numpy as np
+          from app.security import sign_canonical_payload
+
+          for _ in range(45):
+              try:
+                  with urllib.request.urlopen('http://127.0.0.1:8090/readyz', timeout=2) as r:
+                      if r.status == 200:
+                          break
+              except Exception:
+                  time.sleep(1)
+          else:
+              raise SystemExit('readyz no respondió 200 en 45s')
+
+          with urllib.request.urlopen('http://127.0.0.1:8090/healthz', timeout=2) as r:
+              assert r.status == 200, r.status
+          with urllib.request.urlopen('http://127.0.0.1:8090/version', timeout=2) as r:
+              ver = json.loads(r.read().decode())
+              assert ver['model'] == 'Facenet512', ver
+              assert ver['detector'] == 'yunet', ver
+              assert ver['ready'] is True, ver
+
+          # 1) Sin firma HMAC debe devolver 401
+          req = urllib.request.Request(
+              'http://127.0.0.1:8090/v1/face/verify',
+              data=b'{}',
+              headers={'Content-Type': 'application/json'},
+              method='POST',
+          )
+          try:
+              urllib.request.urlopen(req, timeout=2)
+              raise SystemExit('Se esperaba 401 sin firma HMAC')
+          except urllib.error.HTTPError as e:
+              assert e.code == 401, e.code
+
+          # 2) Solicitud firmada HMAC-SHA256 con imagen sintética en contenedor --read-only --network none
+          img = np.full((160, 160, 3), 120, dtype=np.uint8)
+          ok, buf = cv2.imencode('.jpg', img)
+          assert ok
+          b64 = base64.b64encode(buf.tobytes()).decode('ascii')
+          body = {
+              'request_id': 'req_ci_offline_smoke_01',
+              'reference': 'DNI_CARD',
+              'document_image': b64,
+              'selfie_image': b64,
+          }
+          ts = str(int(time.time()))
+          sig = sign_canonical_payload('ci-offline-hmac-secret-32chars-minimum', ts, body)
+          headers = {
+              'Content-Type': 'application/json',
+              'X-Timestamp': ts,
+              'X-Signature-V2': sig,
+              'Idempotency-Key': 'req_ci_offline_smoke_01',
+          }
+          req2 = urllib.request.Request(
+              'http://127.0.0.1:8090/v1/face/verify',
+              data=json.dumps(body).encode('utf-8'),
+              headers=headers,
+              method='POST',
+          )
+          with urllib.request.urlopen(req2, timeout=10) as r:
+              assert r.status == 200, r.status
+              res = json.loads(r.read().decode())
+              assert res['decision'] == 'NO_FACE', res
+              assert res['model'] == 'Facenet512', res
+
+          # 3) Replay idempotente
+          with urllib.request.urlopen(req2, timeout=10) as r:
+              assert r.status == 200, r.status
+              assert r.headers.get('Idempotent-Replayed') == 'true', dict(r.headers)
+
+          print('DOCKER_OFFLINE_READONLY_SMOKE=OK')
+          "
