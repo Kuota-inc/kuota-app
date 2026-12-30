@@ -68,12 +68,14 @@ fn build_readiness_checks(
         GoLiveCheck {
             key: "pay360".into(),
             label: "360 Pay Producción".into(),
-            ok: state.config.pay360_api_key.is_some() && !state.config.sandbox,
+            ok: state.config.payments_live(),
             provider: "360PAY".into(),
             detail: if state.config.sandbox {
                 "En modo SANDBOX".into()
-            } else {
+            } else if state.config.payments_live() {
                 "Producción activa".into()
+            } else {
+                "Pasarela 360 Pay producción no configurada".into()
             },
         },
         GoLiveCheck {

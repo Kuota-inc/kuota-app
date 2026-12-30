@@ -24,10 +24,22 @@ async fn main() {
     let state = Arc::new(AppState::initialize(cfg).await);
     let app = build_app(state.clone());
 
+    if state.pg_pool.is_none() && (state.config.is_prod || !state.config.sandbox) {
+        tracing::error!(
+            is_prod = state.config.is_prod,
+            storage = %state.storage_mode,
+            sandbox = state.config.sandbox,
+            "[CRITICAL] Kuota Rust Server arrancó SIN base de datos PostgreSQL. /api/v1/health y /api/v1/health/deep responderán 503."
+        );
+    }
+
     tracing::info!(
         version = kuota_core::KUOTA_API_VERSION,
+        is_prod = state.config.is_prod,
         storage = %state.storage_mode,
+        database_connected = state.pg_pool.is_some(),
         sandbox = state.config.sandbox,
+        sandbox_blocked = state.config.sandbox_blocked,
         web_dist = %state.config.web_dist_dir.display(),
         "Kuota Rust Server escuchando en http://{addr}"
     );

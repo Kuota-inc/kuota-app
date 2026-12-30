@@ -33,9 +33,23 @@ async fn main() {
     let port: u16 = opt_env("PORT")
         .and_then(|v| v.parse().ok())
         .unwrap_or(8090);
-    let sandbox = opt_env("KUOTA_SANDBOX")
-        .map(|v| v != "0" && !v.eq_ignore_ascii_case("false"))
-        .unwrap_or(true);
+    let is_prod = opt_env("KUOTA_ENV")
+        .or_else(|| opt_env("NODE_ENV"))
+        .or_else(|| opt_env("RAILWAY_ENVIRONMENT"))
+        .or_else(|| opt_env("RAILWAY_ENVIRONMENT_NAME"))
+        .map(|v| {
+            let low = v.to_ascii_lowercase();
+            matches!(low.as_str(), "production" | "prod" | "live")
+        })
+        .unwrap_or(
+            opt_env("RAILWAY_PROJECT_ID").is_some()
+                || opt_env("RAILWAY_SERVICE_ID").is_some()
+                || !cfg!(debug_assertions),
+        );
+    let sandbox_requested = opt_env("KUOTA_SANDBOX")
+        .map(|v| matches!(v.to_ascii_lowercase().as_str(), "1" | "true" | "yes" | "on"))
+        .unwrap_or(false);
+    let sandbox = !is_prod && sandbox_requested;
     let secret = match opt_env("KUOTA_FACE_WORKER_SECRET") {
         Some(s) if s.len() >= 16 => s,
         _ if sandbox => "kuota-face-worker-dev-secret-change-in-prod".into(),

@@ -1591,11 +1591,29 @@ async fn launch_frentes_1_and_5_guards_e2e() {
     let state = Arc::new(AppState::initialize(cfg).await);
     let app = build_app(state);
 
-    // 1. /api/v1/health/deep devuelve 503 con sandbox_blocked: true y payments_live: false
+    // 1. /api/v1/health y /api/v1/health/deep devuelven 503 con sandbox_blocked: true y DATABASE_MISSING visible
+    let (st_h, _, h_ok) = json_call(&app, Method::GET, "/api/v1/health", None, None).await;
+    assert_eq!(st_h, StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(h_ok["ok"], false);
+    assert_eq!(h_ok["status"], "UNHEALTHY");
+    assert_eq!(h_ok["database_connected"], false);
+    assert_eq!(h_ok["storage_mode"], "DATABASE_MISSING");
+    assert_eq!(h_ok["sandbox"], false);
+    assert_eq!(h_ok["sandbox_blocked"], true);
+
     let (st, _, deep) = json_call(&app, Method::GET, "/api/v1/health/deep", None, None).await;
     assert_eq!(st, StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(deep["ok"], false);
+    assert_eq!(deep["status"], "UNHEALTHY");
+    assert_eq!(deep["sandbox"], false);
     assert_eq!(deep["sandbox_blocked"], true);
     assert_eq!(deep["payments_live"], false);
+    assert_eq!(deep["database_connected"], false);
+    assert_eq!(deep["storage_mode"], "DATABASE_MISSING");
+    assert_eq!(deep["merchants_count"], 0);
+    let errs = deep["errors"].as_array().unwrap();
+    assert!(errs.iter().any(|e| e.as_str().unwrap_or("").contains("SANDBOX_BLOCKED")));
+    assert!(errs.iter().any(|e| e.as_str().unwrap_or("").contains("DATABASE_MISSING")));
 
     // 2. Simulador 360pay devuelve 503 SANDBOX_BLOCKED
     let (st, _, sbx) = json_call(
@@ -1632,4 +1650,96 @@ async fn launch_frentes_1_and_5_guards_e2e() {
         assert_eq!(st, StatusCode::SERVICE_UNAVAILABLE, "path {path} should be 503");
         assert_eq!(body["error"]["code"], "FEATURE_OFF", "path {path} should be FEATURE_OFF");
     }
+}
+
+#[tokio::test]
+async fn rust_prod_sandbox_off_by_default_and_health_fails_visibly_without_db() {
+    use std::collections::HashMap;
+
+    // 1. Producción detectada por Railway (sin NODE_ENV, sin KUOTA_SANDBOX, sin DATABASE_URL)
+    let env_prod: HashMap<String, String> = [
+        ("RAILWAY_ENVIRONMENT".to_string(), "production".to_string()),
+        ("KUOTA_PUBLIC_ORIGIN".to_string(), "https://kuota-app-production.up.railway.app".to_string()),
+    ]
+    .into_iter()
+    .collect();
+    let cfg_prod = AppConfig::from_lookup(|k| env_prod.get(k).cloned(), true);
+    assert!(cfg_prod.is_prod);
+    assert!(!cfg_prod.sandbox, "en producción sandbox debe quedar apagado por defecto");
+    assert!(!cfg_prod.sandbox_blocked);
+
+    let app_prod = build_app(Arc::new(AppState::initialize(cfg_prod).await));
+
+    let (st_health, _, health) = json_call(&app_prod, Method::GET, "/api/v1/health", None, None).await;
+    assert_eq!(st_health, StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(health["ok"], false);
+    assert_eq!(health["status"], "UNHEALTHY");
+    assert_eq!(health["sandbox"], false);
+    assert_eq!(health["database_connected"], false);
+    assert_eq!(health["storage_mode"], "DATABASE_MISSING");
+    assert!(health["database_error"].as_str().unwrap_or("").contains("DATABASE_URL"));
+
+    let (st_deep, _, deep) = json_call(&app_prod, Method::GET, "/api/v1/health/deep", None, None).await;
+    assert_eq!(st_deep, StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(deep["ok"], false);
+    assert_eq!(deep["status"], "UNHEALTHY");
+    assert_eq!(deep["environment"], "production");
+    assert_eq!(deep["sandbox"], false);
+    assert_eq!(deep["database_connected"], false);
+    assert_eq!(deep["storage_mode"], "DATABASE_MISSING");
+    assert_eq!(deep["migrations_applied"], 0);
+    assert_eq!(deep["merchants_count"], 0, "en producción no se deben sembrar comercios demo");
+    assert!(deep["errors"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|e| e.as_str().unwrap_or("").contains("DATABASE_MISSING")));
+
+    // Los simuladores de pago deben rechazar cualquier intento en producción
+    let (st_sim, _, _) = json_call(
+        &app_prod,
+        Method::POST,
+        "/api/v1/sandbox/360pay/pay",
+        None,
+        Some(json!({ "code": "lnk_fake" })),
+    )
+    .await;
+    assert_eq!(st_sim, StatusCode::NOT_FOUND);
+
+    let (st_ord, _, _) = json_call(
+        &app_prod,
+        Method::POST,
+        "/api/v1/sandbox/360pay/pay-order",
+        None,
+        Some(json!({ "order_id": "ord_fake" })),
+    )
+    .await;
+    assert_eq!(st_ord, StatusCode::FORBIDDEN);
+
+    // 2. Sin KUOTA_SANDBOX fuera de producción -> sandbox apagado (sin unwrap_or(true)) y health 503 sin DB
+    let cfg_default_dev = AppConfig::from_lookup(|_| None, false);
+    assert!(!cfg_default_dev.is_prod);
+    assert!(!cfg_default_dev.sandbox);
+    let app_default_dev = build_app(Arc::new(AppState::initialize(cfg_default_dev).await));
+    let (st_dev, _, deep_dev) = json_call(&app_default_dev, Method::GET, "/api/v1/health/deep", None, None).await;
+    assert_eq!(st_dev, StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(deep_dev["ok"], false);
+    assert_eq!(deep_dev["storage_mode"], "DATABASE_MISSING");
+    assert_eq!(deep_dev["database_connected"], false);
+
+    // 3. DATABASE_URL presente pero inválida/inalcanzable -> DATABASE_UNREACHABLE y 503 en ambos health
+    let env_bad_db: HashMap<String, String> = [
+        ("KUOTA_ENV".to_string(), "production".to_string()),
+        ("DATABASE_URL".to_string(), "postgres://invalid-url-without-host".to_string()),
+    ]
+    .into_iter()
+    .collect();
+    let cfg_bad_db = AppConfig::from_lookup(|k| env_bad_db.get(k).cloned(), true);
+    let app_bad_db = build_app(Arc::new(AppState::initialize(cfg_bad_db).await));
+    let (st_bad, _, deep_bad) = json_call(&app_bad_db, Method::GET, "/api/v1/health/deep", None, None).await;
+    assert_eq!(st_bad, StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(deep_bad["ok"], false);
+    assert_eq!(deep_bad["storage_mode"], "DATABASE_UNREACHABLE");
+    assert_eq!(deep_bad["database_connected"], false);
+    assert!(deep_bad["database_error"].as_str().unwrap_or("").contains("No se pudo conectar"));
 }

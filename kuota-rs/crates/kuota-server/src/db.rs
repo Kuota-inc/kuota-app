@@ -43,7 +43,20 @@ pub fn discover_migrations(dir: &Path) -> Vec<(String, String)> {
 pub async fn apply_migrations(pool: &PgPool, dir: &Path) -> Result<usize, String> {
     let discovered = discover_migrations(dir);
     if discovered.is_empty() {
-        tracing::info!(dir = %dir.display(), "Sin carpeta de migraciones SQL local; omitiendo auto-migración");
+        if let Ok(cnt) = count_applied_migrations(pool).await
+            && cnt > 0
+        {
+            tracing::info!(
+                dir = %dir.display(),
+                total_migrations = cnt,
+                "Sin carpeta de migraciones SQL local; usando conteo existente en schema_migrations"
+            );
+            return Ok(cnt);
+        }
+        tracing::warn!(
+            dir = %dir.display(),
+            "Sin carpeta de migraciones SQL local y 0 migraciones registradas en schema_migrations"
+        );
         return Ok(0);
     }
 
