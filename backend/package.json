@@ -17,7 +17,7 @@
   },
   "dependencies": {
     "@vercel/blob": "^2.9.0",
-    "@vercel/functions": "^3.12.1",
+    "@vercel/functions": "^4.0.8",
     "@vercel/schedules": "^0.0.4",
     "cors": "^2.8.5",
     "dotenv": "^18.0.10",
