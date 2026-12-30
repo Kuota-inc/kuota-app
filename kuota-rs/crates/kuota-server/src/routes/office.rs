@@ -5,7 +5,7 @@
 
 use crate::routes::growth;
 use crate::routes::kyc::save_kyc_record;
-use crate::security::{api_error, require_admin, require_admin_in_prod};
+use crate::security::{api_error, require_admin};
 use crate::state::AppState;
 use axum::{
     extract::{Path, State},
@@ -193,7 +193,7 @@ pub async fn update_merchant_plan(
     Path(merchant_id): Path<String>,
     Json(payload): Json<UpdateMerchantPlanPayload>,
 ) -> Response {
-    if let Err(res) = require_admin_in_prod(&state, &headers) {
+    if let Err(res) = require_admin(&state, &headers) {
         return res;
     }
     let plan = payload.plan_id.trim().to_uppercase();
@@ -230,7 +230,7 @@ pub async fn approve_merchant_kyc(
     headers: HeaderMap,
     Path(merchant_id): Path<String>,
 ) -> Response {
-    if let Err(res) = require_admin_in_prod(&state, &headers) {
+    if let Err(res) = require_admin(&state, &headers) {
         return res;
     }
     let now_iso = Utc::now().to_rfc3339();
@@ -442,7 +442,7 @@ pub async fn get_kyc_face_metrics(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
 ) -> Response {
-    if let Err(res) = require_admin_in_prod(&state, &headers) {
+    if let Err(res) = require_admin(&state, &headers) {
         return res;
     }
     let st = state.store.read().await;
