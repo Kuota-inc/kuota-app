@@ -78,25 +78,30 @@ pub async fn apply_migrations(pool: &PgPool, dir: &Path) -> Result<usize, String
         .filter_map(|r| r.try_get::<String, _>("version").ok())
         .collect();
 
+    let pending: Vec<(String, String)> = discovered.iter().filter(|(f, _)| !applied.contains(f)).cloned().collect();
+    if pending.is_empty() {
+        tracing::info!(total_migrations = applied.len(), "Migraciones PostgreSQL al día");
+        return Ok(applied.len());
+    }
+
+    // S0-sec2 · G-14: cada migración viaja en UNA sola consulta simple junto con su registro en
+    // `schema_migrations`. PostgreSQL ejecuta una consulta simple de varias sentencias como una única
+    // transacción implícita: o se aplica todo (SQL + registro) o nada. El candado consultivo de
+    // transacción evita que dos instancias que arrancan a la vez apliquen la misma migración.
+    const MIGRATION_LOCK_KEY: i64 = 0x4B55_4F54_415F_4D47; // "KUOTA_MG"
     let mut newly_applied = 0usize;
-    for (filename, sql) in &discovered {
-        if applied.contains(filename) {
-            continue;
-        }
+    for (filename, sql) in pending {
         let checksum = kuota_crypto::sha256_hex(sql.as_bytes());
-        if let Err(err) = sqlx::raw_sql(sql).execute(pool).await {
-            tracing::warn!(migration = %filename, error = %err, "Migración SQL omitida o ya aplicada parcialmente");
+        let safe_name = filename.replace('\'', "''");
+        let atomic_sql = format!(
+            "SELECT pg_advisory_xact_lock({MIGRATION_LOCK_KEY});\n{sql}\n;\nINSERT INTO public.schema_migrations (version, checksum, applied_at) VALUES ('{safe_name}', '{checksum}', '{}') ON CONFLICT (version) DO NOTHING;",
+            Utc::now().to_rfc3339()
+        );
+        if let Err(err) = sqlx::raw_sql(&atomic_sql).execute(pool).await {
+            tracing::warn!(migration = %filename, error = %err, "Migración SQL revertida completa; se reintentará en el próximo arranque");
             continue;
         }
-        let _ = sqlx::query(
-            "INSERT INTO public.schema_migrations (version, checksum, applied_at) VALUES ($1, $2, $3) ON CONFLICT (version) DO NOTHING",
-        )
-        .bind(filename)
-        .bind(&checksum)
-        .bind(Utc::now().to_rfc3339())
-        .execute(pool)
-        .await;
-        applied.insert(filename.clone());
+        applied.insert(filename);
         newly_applied += 1;
     }
 

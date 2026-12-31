@@ -2,6 +2,47 @@
 
 Registro cronológico (entradas nuevas arriba).
 
+## [2026-12-31] S0-sec2 · Toma de cuentas, OTP, migrador y cobros honestos (G-02 / G-11 / G-14 / G-20, parcial)
+- Hecho (rama `stream/0-sec2-rust-hardening`):
+  - **Tomas de cuenta cerradas (P0, sin autenticación):**
+    - `POST /onboarding/sessions/{id}/complete` sobrescribía cualquier comercio existente si se mandaba su celular, ponía el PIN `847295` y devolvía tokens de sesión. Ahora:
+      - responde `409 MERCHANT_EXISTS` si el celular ya tiene comercio;
+      - exige celular (antes caía a `999000111`);
+      - crea el comercio con un PIN aleatorio que nadie conoce hasta `security-pin`.
+    - `POST /onboarding/sessions/{id}/security-pin` aceptaba `X-Merchant-Id` o caía a `mer_gamarra_01`, así que cambiaba el PIN de cualquier comercio y devolvía tokens. Ahora:
+      - el comercio sale solo de la sesión de onboarding completada (si no existe, `404`);
+      - el PIN se fija una sola vez (`409 PIN_ALREADY_SET`).
+    - `POST /buyer/register`:
+      - exige PIN (antes `847295` por defecto);
+      - rechaza celulares duplicados (`409 BUYER_EXISTS`).
+  - **Celular verificado en producción:** `auth/register`, `buyer/register` y onboarding `complete` exigen un OTP verificado para ese celular en los últimos 30 min (`403 PHONE_NOT_VERIFIED`).
+  - **OTP (B-04 / G-11, paridad parcial en memoria):**
+    - vence a los 10 min;
+    - máximo 5 intentos por código;
+    - espera de 60 s entre envíos y máximo 5 envíos por celular y hora;
+    - comparación en tiempo constante;
+    - códigos de recuperación de PIN con propósito propio, de un solo uso, y la recuperación cierra las sesiones previas;
+    - `ACCOUNT_NOT_FOUND` si el celular no tiene cuenta.
+  - **G-14 · migrador Rust:** cada migración corre en una sola consulta junto con su registro en `schema_migrations` (transacción implícita: todo o nada), bajo `pg_advisory_xact_lock`.
+  - **G-02 · cobros:**
+    - `payment-links/bulk` e `issue` respetan `sandbox_blocked`;
+    - `sync-360pay` ya no afirma `synced: true` sin 360 Pay real;
+    - `refund` y `dispute` exigen sesión y responden `501` en vez de inventar un reembolso `APPROVED`.
+  - **G-20 parcial:** el webhook de WhatsApp ya no reparte mensajes de números sin dueño al comercio demo en producción.
+- Archivos:
+  - `kuota-rs/crates/kuota-server/src/db.rs`
+  - `kuota-rs/crates/kuota-server/src/routes/{auth,compat_auth,compat_v3_pos_agent_buyer,whatsapp}.rs`
+  - `kuota-rs/crates/kuota-server/tests/api_e2e.rs`
+  - `docs/plan/AVANCE.md`
+- Tests: `cargo test --manifest-path kuota-rs/Cargo.toml -j 1` → 41/41 (nuevo `s0_sec2_account_takeover_and_otp_rules`, más casos de producción en el test de Modo Lanzamiento).
+- Verificador: CI de GitHub, luego smoke en producción tras el redeploy.
+- Pendiente:
+  - El OTP sigue en memoria de un solo proceso (Railway con 1 réplica): su persistencia en `otp_send_log` va con C3/S6.
+  - CORS `Any` y CSP `unsafe-inline` (G-20) requieren lista de orígenes acordada con la app Capacitor y los portales.
+  - `verify_integrity` sin Play Integrity en servidor.
+  - Rutas `buyer_simple_ok` que no persisten.
+- Bloqueos nuevos: ninguno.
+
 ## [2026-12-31] S0-sec · Endurecimiento de seguridad Rust (G-09 / G-10, parcial)
 - Hecho (rama `stream/0-sec-rust-hardening`):
   - Studio, Growth, Contenido, Office, CX y Archify quedan detrás del middleware `security::admin_gate`, que pide `X-Admin-Token` o `Authorization: Bearer <KUOTA_ADMIN_TOKEN>`.

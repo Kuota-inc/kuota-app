@@ -346,7 +346,9 @@ pub async fn ingest_whatsapp_webhook(
                 let value = &change["value"];
                 let phone_number_id = value["metadata"]["phone_number_id"].as_str();
 
-                // Resolver comercio propietario por phone_number_id o fallback al comercio principal demo
+                // Resolver comercio propietario por phone_number_id. El respaldo al comercio demo solo existe
+                // fuera de producción: en producción un número sin dueño se ignora (nunca se mezcla con otro comercio).
+                let allow_demo_fallback = !state.config.is_prod;
                 let merchant_id = {
                     let st = state.store.read().await;
                     phone_number_id
@@ -357,11 +359,12 @@ pub async fn ingest_whatsapp_webhook(
                                 .map(|c| c.merchant_id.clone())
                         })
                         .or_else(|| {
-                            st.merchants
-                                .contains_key("mer_gamarra_01")
+                            (allow_demo_fallback && st.merchants.contains_key("mer_gamarra_01"))
                                 .then(|| "mer_gamarra_01".to_string())
                         })
-                        .or_else(|| st.merchants.keys().next().cloned())
+                        .or_else(|| {
+                            if allow_demo_fallback { st.merchants.keys().next().cloned() } else { None }
+                        })
                 };
 
                 let Some(mid) = merchant_id else { continue };
