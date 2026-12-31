@@ -22,12 +22,20 @@ async fn main() {
         .expect("HOST:PORT inválido");
 
     let state = Arc::new(AppState::initialize(cfg).await);
+    if state.config.sandbox_blocked {
+        tracing::error!(
+            sandbox_blocked = true,
+            "CRITICO: KUOTA_SANDBOX=1 está prohibido en producción. El servidor arranca en modo degradado (pagos simulados bloqueados con 503)."
+        );
+    }
     let app = build_app(state.clone());
 
     tracing::info!(
         version = kuota_core::KUOTA_API_VERSION,
         storage = %state.storage_mode,
         sandbox = state.config.sandbox,
+        sandbox_blocked = state.config.sandbox_blocked,
+        payments_live = state.config.payments_live(),
         web_dist = %state.config.web_dist_dir.display(),
         "Kuota Rust Server escuchando en http://{addr}"
     );

@@ -204,11 +204,18 @@ pub async fn pay_order_sandbox(
     State(state): State<Arc<AppState>>,
     Json(body): Json<SandboxPayOrderRequest>,
 ) -> impl IntoResponse {
-    if !state.config.sandbox {
+    if state.config.sandbox_blocked {
         return api_error(
-            StatusCode::FORBIDDEN,
+            StatusCode::SERVICE_UNAVAILABLE,
+            "SANDBOX_BLOCKED_IN_PRODUCTION",
+            "El simulador de pagos está bloqueado en producción (KUOTA_SANDBOX=1).",
+        );
+    }
+    if state.config.is_prod || !state.config.sandbox {
+        return api_error(
+            if state.config.is_prod { StatusCode::SERVICE_UNAVAILABLE } else { StatusCode::FORBIDDEN },
             "SANDBOX_DISABLED",
-            "El pago simulado solo está disponible en modo Sandbox.",
+            "El pago simulado solo está disponible fuera de producción en modo Sandbox.",
         );
     }
     let now_iso = Utc::now().to_rfc3339();

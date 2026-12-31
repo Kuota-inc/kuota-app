@@ -29,10 +29,21 @@ import { getMediaStorageProvider } from '../services/mediaStorage.service.js';
 import { isFcmConfigured } from '../services/pushNotification.service.js';
 import { upstashRedisEnabled } from '../integrations/upstashRedis.js';
 import { getFaceMatchMetrics } from '../services/faceMatch.service.js';
+import { getUsageCostsReport } from '../services/usageCaps.service.js';
+import { syncMerchantIdentityLevel } from '../services/kyc.service.js';
+import { isLaunchFeatureEnabled, featureOffResponse } from '../security/features.js';
 import { dispatchDuePaymentReminders } from './paymentLink.routes.js';
 
 export const internalRouter = Router();
 internalRouter.use(rateLimit({ name: 'internal-admin', windowMs: 60_000, max: 120 }));
+// Frente 4: aceptar X-Admin-Token además de Authorization: Bearer <token> (sin modificar security/auth.ts).
+internalRouter.use((req, _res, next) => {
+  const xAdmin = headerString(req, 'x-admin-token');
+  if (xAdmin && !req.headers.authorization) {
+    req.headers.authorization = `Bearer ${xAdmin}`;
+  }
+  next();
+});
 internalRouter.use(requireAdmin(secrets.adminToken));
 
 // P1-9: Identidad del operador: si se envió X-Admin-Actor en la cabecera autenticada,
@@ -236,8 +247,14 @@ internalRouter.get('/kyc', async (req, res) => {
 
 // Telemetría de deriva y puerta de modo shadow (sin PII ni imágenes).
 internalRouter.get('/kyc/face-metrics', async (req, res) => {
+  if (!isLaunchFeatureEnabled('FACE_MATCH')) return featureOffResponse(res, 'FACE_MATCH');
   const days = Number(req.query.days ?? 7);
   res.json(await getFaceMatchMetrics(Number.isFinite(days) ? days : 7));
+});
+
+// Frente 4 · Gasto diario y mensual por servicio (WHATSAPP, GEMINI, DIDIT, SMS) y por comercio.
+internalRouter.get('/costs', async (_req, res) => {
+  res.json(await getUsageCostsReport());
 });
 
 // Resolución manual de casos KYC en zona gris / IN_REVIEW con etiquetado obligatorio para recalibración.
@@ -271,7 +288,17 @@ internalRouter.post('/kyc/:publicId/review', async (req, res) => {
       kyc.id
     );
     await coreDb.run(
-      'UPDATE merchant_profiles SET kyc_status = ?, updated_at = utc_now_text() WHERE session_id = ?',
+      `UPDATE merchant_profiles
+       SET kyc_status = ?,
+           identity_level = CASE
+             WHEN ? = 'APPROVED' AND ruc_verified = TRUE AND settlement_account_masked IS NOT NULL THEN 2
+             WHEN ? = 'APPROVED' THEN GREATEST(identity_level, 1)
+             ELSE identity_level
+           END,
+           updated_at = utc_now_text()
+       WHERE session_id = ?`,
+      decision,
+      decision,
       decision,
       kyc.session_id
     );
@@ -318,6 +345,9 @@ internalRouter.post('/ruc-reviews/:merchantId/:decision', async (req, res) => {
     'UPDATE merchant_profiles SET ruc_verified = ?, ruc_review_status = ?, ruc_review_at = ?, ruc = CASE WHEN ? THEN ruc ELSE NULL END WHERE id = ?',
     decision === 'APPROVED', decision, nowIso(), decision === 'APPROVED', m.id
   );
+  if (decision === 'APPROVED') {
+    await syncMerchantIdentityLevel(m.id);
+  }
   await audit({ actorType: 'ADMIN', actorId: actor(req), action: 'RUC_REVIEW', target: m.id, result: 'OK', ip: clientIp(req), details: { decision } });
   res.json({ merchant_id: m.id, ruc_review_status: decision });
 });

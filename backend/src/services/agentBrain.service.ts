@@ -852,7 +852,8 @@ async function callSingleProvider(
         maxOutputTokens: 700,
         thinkingBudget: 128,
         timeoutMs: 9500,
-        merchantCustomKey: customKey
+        merchantCustomKey: customKey,
+        merchantId: String(input.merchant?.id || input.cfg?.merchant_id || '') || null
       });
       if (!gemRes?.rawText) return null;
       rawText = gemRes.rawText;

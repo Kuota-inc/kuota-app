@@ -13,6 +13,7 @@ import { isCancelled, promptPin } from '../../api/payments';
 import { AnimatedAmount } from '../../components/AnimatedAmount';
 import { useToast } from '../../components/toast-context';
 import { LoadState } from '../../components/LoadState';
+import { usePublicFeatures } from '../../hooks/usePublicFeatures';
 import { readSwr, writeSwr } from '../../lib/swrCache';
 import {
   ArrowLeft,
@@ -54,15 +55,20 @@ export const Phase4HubScreen: React.FC<Phase4HubScreenProps> = ({
   onOpenProfile
 }) => {
   const toast = useToast();
+  const publicFeatures = usePublicFeatures();
   const reduced = useReducedMotion();
   const swrScope = getMerchantId() || 'anon';
   const cachedP4 = readSwr<any>('phase4_bundle', swrScope);
-  const [tab, setTab] = useState<Phase4Tab>(initialTab);
-  const [prevInitialTab, setPrevInitialTab] = useState<Phase4Tab>(initialTab);
-  if (initialTab !== prevInitialTab) {
-    setPrevInitialTab(initialTab);
-    setTab(initialTab);
+  const safeInitialTab: Phase4Tab =
+    !publicFeatures.credit && (initialTab === 'bnpl' || initialTab === 'credit') ? 'cashback' : initialTab;
+  const [tab, setTab] = useState<Phase4Tab>(safeInitialTab);
+  const [prevInitialTab, setPrevInitialTab] = useState<Phase4Tab>(safeInitialTab);
+  if (safeInitialTab !== prevInitialTab) {
+    setPrevInitialTab(safeInitialTab);
+    setTab(safeInitialTab);
   }
+  const activeTab: Phase4Tab =
+    !publicFeatures.credit && (tab === 'bnpl' || tab === 'credit') ? 'cashback' : tab;
   const [loading, setLoading] = useState(() => !cachedP4);
   const [loadError, setLoadError] = useState(false);
 
@@ -106,14 +112,14 @@ export const Phase4HubScreen: React.FC<Phase4HubScreenProps> = ({
 
   const loadAll = useCallback(() => {
     Promise.all([
-      v3Api.getBnpl(),
+      publicFeatures.credit ? v3Api.getBnpl().catch(() => null) : Promise.resolve(null),
       v3Api.getCashback(),
       v3Api.getNetworkSuppliers(),
       v3Api.getMySupplier(),
-      v3Api.getCreditLine().catch(() => null),
-      v3Api.getCreditLevels().catch(() => []),
-      v3Api.getCreditScore().catch(() => null),
-      v3Api.getActiveCreditPurchase().catch(() => null)
+      publicFeatures.credit ? v3Api.getCreditLine().catch(() => null) : Promise.resolve(null),
+      publicFeatures.credit ? v3Api.getCreditLevels().catch(() => []) : Promise.resolve([]),
+      publicFeatures.credit ? v3Api.getCreditScore().catch(() => null) : Promise.resolve(null),
+      publicFeatures.credit ? v3Api.getActiveCreditPurchase().catch(() => null) : Promise.resolve(null)
     ])
       .then(([b, c, s, ms, cl, lv, sc, ac]) => {
         setBnpl(b);
@@ -162,7 +168,7 @@ export const Phase4HubScreen: React.FC<Phase4HubScreenProps> = ({
         toast.error('No pudimos cargar Capital y Red Kuota.');
       })
       .finally(() => setLoading(false));
-  }, [toast]);
+  }, [toast, publicFeatures.credit]);
 
   useEffect(() => {
     loadAll();
@@ -180,7 +186,7 @@ export const Phase4HubScreen: React.FC<Phase4HubScreenProps> = ({
 
   // Simulación automática cuando cambia monto, cuotas o nivel en la pestaña Crédito
   useEffect(() => {
-    if (tab !== 'credit') return;
+    if (!publicFeatures.credit || activeTab !== 'credit') return;
     const cents = Math.round(Number(creditAmountPen) * 100);
     const t = window.setTimeout(() => {
       if (!Number.isFinite(cents) || cents < 5000) {
@@ -190,7 +196,7 @@ export const Phase4HubScreen: React.FC<Phase4HubScreenProps> = ({
       v3Api.simulateCredit(cents, creditInstallments, currentCreditLevel).then(setSimulation).catch(() => setSimulation(null));
     }, 220);
     return () => window.clearTimeout(t);
-  }, [tab, creditAmountPen, creditInstallments, currentCreditLevel]);
+  }, [activeTab, publicFeatures.credit, creditAmountPen, creditInstallments, currentCreditLevel]);
 
   const buyableSuppliers = suppliers.filter((s) => !s.is_self);
   const selectedBnplSupplier = buyableSuppliers.find((s) => s.id === bnplSupplierId) || buyableSuppliers[0];
@@ -397,22 +403,29 @@ export const Phase4HubScreen: React.FC<Phase4HubScreenProps> = ({
 
         <div className="grid grid-cols-4 gap-1 p-1 bg-[#FFFEFF] border border-[#AFC5F6]/70 rounded-full">
           {(
-            [
-              { id: 'bnpl', label: 'BNPL' },
-              { id: 'credit', label: 'Crédito' },
-              { id: 'cashback', label: 'Cashback' },
-              { id: 'network', label: 'Red' }
-            ] as const
+            (
+              publicFeatures.credit
+                ? ([
+                    { id: 'bnpl', label: 'BNPL' },
+                    { id: 'credit', label: 'Crédito' },
+                    { id: 'cashback', label: 'Cashback' },
+                    { id: 'network', label: 'Red' }
+                  ] as const)
+                : ([
+                    { id: 'cashback', label: 'Cashback' },
+                    { id: 'network', label: 'Red' }
+                  ] as const)
+            )
           ).map((t) => (
             <button
               key={t.id}
               type="button"
               onClick={() => setTab(t.id)}
               className={`relative py-2 rounded-full text-xs font-semibold cursor-pointer transition-colors ${
-                tab === t.id ? 'text-white' : 'text-[#4A5F7E]'
+                activeTab === t.id ? 'text-white' : 'text-[#4A5F7E]'
               }`}
             >
-              {tab === t.id && (
+              {activeTab === t.id && (
                 <m.span
                   layoutId="phase4-tab-pill"
                   transition={reduced ? { duration: 0 } : { type: 'spring', stiffness: 500, damping: 34 }}
@@ -425,20 +438,20 @@ export const Phase4HubScreen: React.FC<Phase4HubScreenProps> = ({
         </div>
       </div>
 
-      {loading && !bnpl ? (
+      {loading && !cashback ? (
         <LoadState error={loadError} onRetry={() => { setLoading(true); loadAll(); }} />
-      ) : !bnpl || !cashback ? (
+      ) : !cashback || (publicFeatures.credit && (activeTab === 'bnpl') && !bnpl) ? (
         <LoadState error={true} onRetry={() => { setLoading(true); loadAll(); }} />
       ) : (
         <m.div
-          key={tab}
+          key={activeTab}
           initial={reduced ? false : { opacity: 0, y: 8 }}
           animate={{ opacity: 1, y: 0 }}
           transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
           className="p-4 space-y-4"
         >
           {/* ── TAB 1: BNPL DIARIO 0% ─────────────────────────────────────── */}
-          {tab === 'bnpl' && (
+          {publicFeatures.credit && activeTab === 'bnpl' && bnpl && (
             <>
               <section className="p-5 rounded-[28px] lg-hero-sapphire text-white space-y-3.5">
                 <div className="relative z-10 flex items-center justify-between gap-2">
@@ -646,7 +659,7 @@ export const Phase4HubScreen: React.FC<Phase4HubScreenProps> = ({
           )}
 
           {/* ── TAB 2: CRÉDITO POR NIVELES ────────────────────────────────── */}
-          {tab === 'credit' && (
+          {publicFeatures.credit && activeTab === 'credit' && (
             <>
               <section className="p-5 rounded-[28px] lg-hero-sapphire text-white space-y-3.5">
                 <div className="relative z-10 flex items-center justify-between gap-2">
@@ -907,7 +920,7 @@ export const Phase4HubScreen: React.FC<Phase4HubScreenProps> = ({
           )}
 
           {/* ── TAB 3: CASHBACK 2.5% ──────────────────────────────────────── */}
-          {tab === 'cashback' && (
+          {activeTab === 'cashback' && (
             <>
               <section className="p-5 rounded-[28px] lg-hero-sapphire text-white space-y-3.5">
                 <div className="relative z-10 flex items-center justify-between">
@@ -936,13 +949,15 @@ export const Phase4HubScreen: React.FC<Phase4HubScreenProps> = ({
                     <p className="font-display font-bold tabular-nums">{soles(cashback.wallet.total_withdrawn_cents)}</p>
                   </div>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => { setUseCashback(true); setTab('bnpl'); }}
-                  className="relative z-10 w-full h-12 rounded-full bg-[#FFFEFF] text-[#1A3BB0] text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer active:scale-[0.98] transition"
-                >
-                  <BadgePercent size={15} /> Usar en Red (+5% extra)
-                </button>
+                {publicFeatures.credit && (
+                  <button
+                    type="button"
+                    onClick={() => { setUseCashback(true); setTab('bnpl'); }}
+                    className="relative z-10 w-full h-12 rounded-full bg-[#FFFEFF] text-[#1A3BB0] text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer active:scale-[0.98] transition"
+                  >
+                    <BadgePercent size={15} /> Usar en Red (+5% extra)
+                  </button>
+                )}
               </section>
 
               {/* Explicación matemática exacta */}
@@ -1040,7 +1055,7 @@ export const Phase4HubScreen: React.FC<Phase4HubScreenProps> = ({
           )}
 
           {/* ── TAB 4: RED DE PROVEEDORES UNIFICADA ───────────────────────── */}
-          {tab === 'network' && (
+          {activeTab === 'network' && (
             <>
               {/* Volverme proveedor desde la misma interfaz (Doc. Producto p. 6) */}
               <section className="p-4 rounded-3xl bg-gradient-to-br from-indigo-900 to-[#1a3bb0] text-white space-y-3 shadow-md">
@@ -1198,7 +1213,7 @@ export const Phase4HubScreen: React.FC<Phase4HubScreenProps> = ({
                       </div>
                     )}
 
-                    {!sup.is_self && (
+                    {!sup.is_self && publicFeatures.credit && (
                       <div className="grid grid-cols-2 gap-2">
                         <button
                           type="button"

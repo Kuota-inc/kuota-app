@@ -12,6 +12,7 @@ import { getMerchantProfile } from '../security/merchantContext.js';
 import { addHours, formatSoles, nowIso } from '../security/time.js';
 import { computeCashbackCents } from '../services/cashback.service.js';
 import { computeScore } from '../services/scoring.service.js';
+import { requireLaunchFeature } from '../security/features.js';
 
 export const phase4Router = Router();
 
@@ -452,6 +453,7 @@ phase4Router.put('/network/my-supplier', phase4Limiter, async (req, res) => {
 });
 
 // ── 3. BNPL Diario 0% con escala de días de gracia ────────────────────────────
+phase4Router.use('/bnpl', requireLaunchFeature('CREDIT'));
 
 phase4Router.get('/bnpl', async (req, res) => {
   const merchant = (await getMerchantProfile(req)) as Record<string, any>;

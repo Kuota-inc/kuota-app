@@ -4,7 +4,7 @@
 // confirmación con PIN, idempotencia, eventos inmutables y bitácora.
 import { Router } from 'express';
 import { paymentsDb as db } from '../db/client.js';
-import { config } from '../security/config.js';
+import { config, isSandboxBlocked } from '../security/config.js';
 import { computeFees, planOf } from '../security/pricing.js';
 import { randomId, randomToken } from '../security/crypto.js';
 import { audit } from '../security/audit.js';
@@ -116,6 +116,14 @@ paymentLinkRouter.use(requireMerchant);
 
 // PRD 08: crear link (borrador). Límites, antifraude y PIN antes de crear.
 paymentLinkRouter.post('/', requireFeature('LINK_CREATE'), idempotent, async (req, res) => {
+  if (isSandboxBlocked()) {
+    return fail(
+      res,
+      503,
+      'SANDBOX_BLOCKED_IN_PRODUCTION',
+      'Cobros pausados: el servidor arrancó en modo degradado porque KUOTA_SANDBOX=1 está activo en producción.'
+    );
+  }
   const pi = await verifyRequestPlayIntegrity(req, 'CREATE_LINK');
   if (!pi.allowed) {
     return fail(res, 403, 'PLAY_INTEGRITY_FAILED', 'Por seguridad, instala la versión oficial de Kuota desde Google Play para emitir cobros.');
@@ -510,7 +518,7 @@ paymentLinkRouter.post('/:id/reminders', reminderLimiter, async (req, res) => {
     const id = randomId('rem', 8);
     const ts = nowIso();
     if (phoneDigits.length === 9) {
-      const wa = await sendWhatsAppText(`+51${phoneDigits}`, msg);
+      const wa = await sendWhatsAppText(`+51${phoneDigits}`, msg, undefined, { merchantId });
       delivery = { delivered: wa.delivered, provider: wa.provider };
     }
     await db
@@ -742,6 +750,14 @@ paymentLinkRouter.patch('/:id/customer', async (req, res) => {
 
 // PRD 08: emitir (activar). Repetirlo sobre un link activo devuelve lo mismo.
 paymentLinkRouter.post('/:id/issue', async (req, res) => {
+  if (isSandboxBlocked()) {
+    return fail(
+      res,
+      503,
+      'SANDBOX_BLOCKED_IN_PRODUCTION',
+      'Cobros pausados: el servidor arrancó en modo degradado porque KUOTA_SANDBOX=1 está activo en producción.'
+    );
+  }
   const auth = req.auth!;
   const found = await ownedLink(String(req.params.id), auth.merchantId);
   if (!found) return fail(res, 404, 'LINK_NOT_FOUND', 'Link no encontrado.');
@@ -773,6 +789,14 @@ paymentLinkRouter.post('/:id/issue', async (req, res) => {
 });
 
 paymentLinkRouter.post('/:id/sync-360pay', rateLimit({ name: 'pay360-sync', windowMs: 60_000, max: 20 }), async (req, res) => {
+  if (isSandboxBlocked()) {
+    return fail(
+      res,
+      503,
+      'SANDBOX_BLOCKED_IN_PRODUCTION',
+      'Sincronización de pagos pausada: modo degradado por KUOTA_SANDBOX=1 en producción.'
+    );
+  }
   const auth = req.auth!;
   const found = await ownedLink(String(req.params.id), auth.merchantId);
   if (!found) return fail(res, 404, 'LINK_NOT_FOUND', 'Link no encontrado.');
@@ -828,7 +852,7 @@ export async function dispatchDuePaymentReminders(): Promise<{ processed: number
     const phoneDigits = String(link.customer_phone ?? '').replace(/\D/g, '').replace(/^51(?=\d{9}$)/, '');
     if (phoneDigits.length === 9) {
       const msg = `Hola${link.customer_name ? ' ' + link.customer_name : ''}, te recordamos tu cobro pendiente de ${formatSoles(link.amount_cents)}${link.concept ? ' por ' + link.concept : ''}: ${payUrl(link.token)}`;
-      await sendWhatsAppText(`+51${phoneDigits}`, msg);
+      await sendWhatsAppText(`+51${phoneDigits}`, msg, undefined, { merchantId: r.merchant_id });
     }
     await db.prepare("UPDATE public.payment_reminders SET status = 'SENT', sent_at = ? WHERE id = ?").run(nowIso(), r.id);
     sent += 1;

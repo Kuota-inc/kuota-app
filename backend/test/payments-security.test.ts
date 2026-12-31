@@ -84,13 +84,14 @@ async function login(merchantId = 'mer_carlos', pin = DEMO_MERCHANT_PIN, deviceI
 }
 
 async function createMerchant(id: string, pin: string, kyc = 'APPROVED') {
+  const identityLevel = kyc === 'APPROVED' ? 2 : kyc === 'IN_PROGRESS' ? 1 : 0;
   await db.run(
     "INSERT INTO users (id, phone, role, status, created_at) VALUES (?, ?, 'MERCHANT', 'ACTIVE', ?)",
     `usr_${id}`,
     `+519${crypto.randomInt(10_000_000, 99_999_999)}`,
     sqlTime(new Date(Date.now() - 60 * 86_400_000))
   );
-  await db.prepare('INSERT INTO merchant_profiles (id, user_id, business_name, ruc, kyc_status) VALUES (?, ?, ?, ?, ?)').run(id, `usr_${id}`, `Comercio ${id}`, '20123456789', kyc);
+  await db.prepare('INSERT INTO merchant_profiles (id, user_id, business_name, ruc, kyc_status, identity_level) VALUES (?, ?, ?, ?, ?, ?)').run(id, `usr_${id}`, `Comercio ${id}`, '20123456789', kyc, identityLevel);
   await db.prepare('INSERT INTO merchant_credentials (merchant_id, pin_hash, pin_updated_at) VALUES (?, ?, ?)').run(id, await hashPin(pin), new Date().toISOString());
   await db.prepare('INSERT INTO credit_scores (merchant_id, score, level) VALUES (?, 600, 1)').run(id);
 }

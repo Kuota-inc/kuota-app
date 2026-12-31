@@ -1,6 +1,7 @@
 // Entrada de webhooks de 360pay y simulador del pago del cliente (solo desarrollo).
 import { Router } from 'express';
-import { config } from '../security/config.js';
+import { config, isProductionEnv, isSandboxBlocked, isSandboxEnabled } from '../security/config.js';
+import { isLaunchFeatureEnabled, featureOffResponse } from '../security/features.js';
 import { randomId, randomToken, sha256Hex } from '../security/crypto.js';
 import { audit } from '../security/audit.js';
 import { getMerchant } from '../security/auth.js';
@@ -20,6 +21,14 @@ export const webhookRouter = Router();
 export const sandboxRouter = Router();
 
 webhookRouter.post('/360pay', rateLimit({ name: 'webhook', windowMs: 60_000, max: 600 }), async (req, res) => {
+  if (isSandboxBlocked()) {
+    return fail(
+      res,
+      503,
+      'SANDBOX_BLOCKED_IN_PRODUCTION',
+      'Pagos pausados: el servidor arrancó en modo degradado porque KUOTA_SANDBOX=1 está activo en producción.'
+    );
+  }
   if (!req.rawBody) return fail(res, 415, 'JSON_REQUIRED', 'Se espera un cuerpo application/json.');
   const result = await handleGatewayWebhook({
     rawBody: req.rawBody,
@@ -73,7 +82,17 @@ sandboxRouter.post(
   rateLimit({ name: 'sandbox-pay', windowMs: 60_000, max: 30 }),
   requireFeature('PUBLIC_PAY'),
   async (req, res) => {
-    if (!config.sandboxEnabled) return fail(res, 404, 'NOT_FOUND', 'No disponible.');
+    if (isSandboxBlocked()) {
+      return fail(
+        res,
+        503,
+        'SANDBOX_BLOCKED_IN_PRODUCTION',
+        'El simulador de pagos está bloqueado en producción (KUOTA_SANDBOX=1).'
+      );
+    }
+    if (isProductionEnv() || !isSandboxEnabled()) {
+      return fail(res, isProductionEnv() ? 503 : 404, isProductionEnv() ? 'SANDBOX_DISABLED_IN_PRODUCTION' : 'NOT_FOUND', 'No disponible.');
+    }
     const ip = clientIp(req);
     const token = tokenFromPublicCode(req.body?.code);
     const link = token ? await getLinkByToken(token) : null;
@@ -153,7 +172,17 @@ sandboxRouter.post(
   '/360pay/pay-order',
   rateLimit({ name: 'sandbox-pay-order', windowMs: 60_000, max: 40 }),
   async (req, res) => {
-    if (!config.sandboxEnabled) return fail(res, 404, 'NOT_FOUND', 'No disponible.');
+    if (isSandboxBlocked()) {
+      return fail(
+        res,
+        503,
+        'SANDBOX_BLOCKED_IN_PRODUCTION',
+        'El simulador de pagos está bloqueado en producción (KUOTA_SANDBOX=1).'
+      );
+    }
+    if (isProductionEnv() || !isSandboxEnabled()) {
+      return fail(res, isProductionEnv() ? 503 : 404, isProductionEnv() ? 'SANDBOX_DISABLED_IN_PRODUCTION' : 'NOT_FOUND', 'No disponible.');
+    }
     const orderId = typeof req.body?.order_id === 'string' ? req.body.order_id.trim() : '';
     const paymentCode = typeof req.body?.payment_code === 'string' ? req.body.payment_code.trim() : '';
     const method = ['YAPE', 'PLIN', 'CARD', 'BANK'].includes(req.body?.method) ? req.body.method : 'YAPE';
@@ -209,6 +238,15 @@ sandboxRouter.post(
  * emite la alerta al comercio.
  */
 webhookRouter.post('/openpay', rateLimit({ name: 'webhook-openpay', windowMs: 60_000, max: 300 }), async (req, res) => {
+  if (!isLaunchFeatureEnabled('OPENPAY')) return featureOffResponse(res, 'OPENPAY');
+  if (isSandboxBlocked()) {
+    return fail(
+      res,
+      503,
+      'SANDBOX_BLOCKED_IN_PRODUCTION',
+      'Pagos pausados: modo degradado por KUOTA_SANDBOX=1 en producción.'
+    );
+  }
   const raw = req.rawBody?.toString('utf8') ?? '';
   if (!raw) return fail(res, 415, 'JSON_REQUIRED', 'Se espera un cuerpo application/json.');
 
@@ -295,7 +333,18 @@ sandboxRouter.post(
   rateLimit({ name: 'sandbox-openpay', windowMs: 60_000, max: 30 }),
   requireFeature('PUBLIC_PAY'),
   async (req, res) => {
-    if (!config.sandboxEnabled) return fail(res, 404, 'NOT_FOUND', 'No disponible.');
+    if (!isLaunchFeatureEnabled('OPENPAY')) return featureOffResponse(res, 'OPENPAY');
+    if (isSandboxBlocked()) {
+      return fail(
+        res,
+        503,
+        'SANDBOX_BLOCKED_IN_PRODUCTION',
+        'El simulador de pagos está bloqueado en producción (KUOTA_SANDBOX=1).'
+      );
+    }
+    if (isProductionEnv() || !isSandboxEnabled()) {
+      return fail(res, isProductionEnv() ? 503 : 404, isProductionEnv() ? 'SANDBOX_DISABLED_IN_PRODUCTION' : 'NOT_FOUND', 'No disponible.');
+    }
     const { purchase_id } = req.body ?? {};
     if (!purchase_id) return fail(res, 422, 'MISSING_PURCHASE_ID', 'Falta purchase_id.');
 

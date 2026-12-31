@@ -3,7 +3,7 @@ use axum::{
     http::{header, Method, Request, StatusCode},
 };
 use http_body_util::BodyExt;
-use kuota_server::{build_app, config::AppConfig, state::AppState};
+use kuota_server::{build_app, config::{AppConfig, LaunchFeatures}, state::AppState};
 use serde_json::{json, Value};
 use std::sync::Arc;
 use tower::ServiceExt;
@@ -22,7 +22,10 @@ async fn test_app_custom(
         database_url: None,
         migrate_database_url: None,
         migrations_dir: "../backend/migrations".into(),
+        is_prod: false,
         sandbox,
+        sandbox_blocked: false,
+        features: LaunchFeatures::all_enabled(),
         session_secret: "test-session-secret-0123456789abcdef".into(),
         pin_pepper: "test-pin-pepper-0123456789abcdef".into(),
         audit_secret: "test-audit-secret-0123456789abcdef".into(),
@@ -49,6 +52,7 @@ async fn test_app_custom(
         whatsapp_access_token: None,
         gemini_api_key: None,
         pay360_api_key: None,
+        pay360_base_url: "https://sandbox.api.360pay.pe/v1".into(),
         livekit_url: "wss://cx.kuota.pro".into(),
         livekit_api_key: Some("devkey_test".into()),
         livekit_api_secret: Some("super_secret_livekit_key_0123456789".into()),
@@ -1530,4 +1534,121 @@ async fn option_b_face_worker_shadow_prefilter_and_fail_closed_e2e() {
         .body(Body::from(json!({ "decision": "reject", "label": "IMPOSTOR" }).to_string()))
         .unwrap();
     assert_eq!(down_app.clone().oneshot(downgrade_req).await.unwrap().status(), StatusCode::CONFLICT);
+}
+
+#[tokio::test]
+async fn launch_mode_blocks_sandbox_in_prod_and_gates_disabled_modules() {
+    // 1. Modo degradado en producción con KUOTA_SANDBOX=1: sandbox_blocked=true, payments_live=false y 503 en simulador/links
+    let cfg = AppConfig {
+        host: "127.0.0.1".into(),
+        port: 8080,
+        public_origin: "https://kuota-app-production.up.railway.app".into(),
+        database_url: None,
+        migrate_database_url: None,
+        migrations_dir: "../backend/migrations".into(),
+        is_prod: true,
+        sandbox: false,
+        sandbox_blocked: true,
+        features: LaunchFeatures::launch_defaults(),
+        session_secret: "test-session-secret-0123456789abcdef".into(),
+        pin_pepper: "test-pin-pepper-0123456789abcdef".into(),
+        audit_secret: "test-audit-secret-0123456789abcdef".into(),
+        admin_token: "test-admin-token-0123456789abcdef".into(),
+        max_sse_connections: 1000,
+        web_dist_dir: "crates/kuota-web/dist".into(),
+        reniec_api_token: None,
+        reniec_provider: "DECOLECTA".into(),
+        didit_api_key: None,
+        didit_workflow_id: None,
+        didit_webhook_secret: Some("test-didit-webhook-secret".into()),
+        didit_callback_url: Some("https://app.kuota.pro/kyc/callback".into()),
+        didit_per_merchant_daily_cap: 3,
+        didit_global_daily_cap: 100,
+        local_face_match_mode: "OFF".into(),
+        face_worker_url: None,
+        face_worker_secret: None,
+        face_threshold_low: 0.30,
+        face_threshold_high: 0.45,
+        face_worker_timeout_ms: 2_000,
+        whatsapp_verify_token: "test-meta-verify-token".into(),
+        whatsapp_app_secret: Some("test-meta-app-secret".into()),
+        whatsapp_phone_number_id: None,
+        whatsapp_access_token: None,
+        gemini_api_key: None,
+        pay360_api_key: None,
+        pay360_base_url: "https://sandbox.api.360pay.pe/v1".into(),
+        livekit_url: "wss://cx.kuota.pro".into(),
+        livekit_api_key: None,
+        livekit_api_secret: None,
+        android_package: "pe.kuota.app".into(),
+        android_sha256_fingerprints: vec![],
+        sentry_dsn: None,
+    };
+    let state = Arc::new(AppState::initialize(cfg).await);
+    let app = build_app(state);
+
+    let (st, _, deep) = json_call(&app, Method::GET, "/api/v1/health/deep", None, None).await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(deep["sandbox_blocked"], true);
+    assert_eq!(deep["payments_live"], false);
+    assert_eq!(deep["sandbox"], false);
+
+    // OTP honesto en producción: sin WhatsApp real responde 502 y nunca expone el código.
+    for path in ["/api/v1/onboarding/otp/send", "/api/v1/auth/pin/recover/otp/start"] {
+        let (st, _, otp) = json_call(&app, Method::POST, path, None, Some(json!({ "phone": "987654321" }))).await;
+        assert_eq!(st, StatusCode::BAD_GATEWAY, "{path} debe responder 502 sin entrega real");
+        assert_eq!(otp["error"]["code"], "OTP_DELIVERY_FAILED");
+        assert!(otp.get("dev_code").is_none(), "{path} no debe exponer dev_code en producción");
+    }
+
+    let (st, _, sb_link) = json_call(
+        &app,
+        Method::POST,
+        "/api/v1/sandbox/360pay/pay",
+        None,
+        Some(json!({ "code": "lnk_demo" })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(sb_link["error"]["code"], "SANDBOX_BLOCKED_IN_PRODUCTION");
+
+    let (st, _, sb_order) = json_call(
+        &app,
+        Method::POST,
+        "/api/v1/sandbox/360pay/pay-order",
+        None,
+        Some(json!({ "order_id": "ord_demo" })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(sb_order["error"]["code"], "SANDBOX_BLOCKED_IN_PRODUCTION");
+
+    // 2. GET /api/v1/public/features expone las 8 banderas apagadas y agentic_commerce encendido
+    let (st, _, feats) = json_call(&app, Method::GET, "/api/v1/public/features", None, None).await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(feats["cx_voice"], false);
+    assert_eq!(feats["openpay"], false);
+    assert_eq!(feats["openwa"], false);
+    assert_eq!(feats["face_match"], false);
+    assert_eq!(feats["tiktok"], false);
+    assert_eq!(feats["office"], false);
+    assert_eq!(feats["archify"], false);
+    assert_eq!(feats["credit"], false);
+    assert_eq!(feats["agentic_commerce"], true);
+
+    // 3. Módulos apagados devuelven 503 FEATURE_OFF en español
+    for (method, path) in [
+        (Method::GET, "/api/v1/credit/line"),
+        (Method::GET, "/api/v1/merchants/me/bnpl"),
+        (Method::GET, "/api/v1/cx/overview"),
+        (Method::GET, "/api/v1/office/overview"),
+        (Method::GET, "/api/v1/archify/audits"),
+        (Method::POST, "/api/v1/sandbox/openpay/pay"),
+        (Method::GET, "/api/v1/openwa/status"),
+        (Method::GET, "/api/v1/tiktok/feed"),
+    ] {
+        let (st, _, body) = json_call(&app, method, path, None, None).await;
+        assert_eq!(st, StatusCode::SERVICE_UNAVAILABLE, "path {path} debe responder 503");
+        assert_eq!(body["error"]["code"], "FEATURE_OFF", "path {path} debe responder FEATURE_OFF");
+    }
 }

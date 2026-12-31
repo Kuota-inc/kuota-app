@@ -13,7 +13,9 @@ import { pay360Enabled } from '../integrations/pay360.js';
 import { lookupReniecDni, ReniecError, reniecEnabled, reniecProviderName } from '../integrations/reniec.js';
 import { dniOcrCapabilities, scanPeruvianDniImage } from '../services/dniOcr.service.js';
 import { audit } from '../security/audit.js';
-import { sendOtpMessage } from '../integrations/messaging.js';
+import { sendOtpMessage, ServiceQuotaError } from '../integrations/messaging.js';
+import { checkOtpSendAllowed, logOtpSend } from '../services/otpGuard.service.js';
+import { isProductionEnv } from '../security/config.js';
 import { config } from '../security/config.js';
 import { RUC_NOT_YOURS, rucOwnership } from '../security/rucOwnership.js';
 import { rateLimit } from '../security/guards.js';
@@ -94,25 +96,66 @@ const normPhone9 = (v: unknown) => {
 onboardingRouter.post('/otp/send', otpLimiter, async (req, res) => {
   const p9 = normPhone9(req.body?.phone);
   if (!p9) return fail(res, 422, 'PHONE_INVALID', 'Ingresa un celular peruano de 9 dígitos.');
+  const phoneE164 = `+51${p9}`;
+  const ip = clientIp(req);
   const purpose = typeof req.body?.purpose === 'string' ? req.body.purpose.slice(0, 32) : 'REGISTER';
   const channel = req.body?.channel === 'SMS' ? 'SMS' : 'WHATSAPP';
+
+  // Frente 2: topes por teléfono (60 s, 5/h, 10/día) y tope global diario en otp_send_log.
+  const rate = await checkOtpSendAllowed(phoneE164);
+  if (!rate.allowed) {
+    if (rate.retryAfterSec) res.setHeader('Retry-After', String(rate.retryAfterSec));
+    return fail(res, rate.status ?? 429, rate.code ?? 'OTP_RATE_LIMITED', rate.message ?? 'Demasiados intentos de envío.');
+  }
+
   const code = String(randomInt(100000, 1000000));
   const id = 'otp_' + randomToken(12);
   const expiresAt = addMinutes(new Date(), 10).toISOString();
+
+  let delivery;
+  try {
+    delivery = await sendOtpMessage(phoneE164, code, channel);
+  } catch (err) {
+    if (err instanceof ServiceQuotaError) {
+      await logOtpSend({ phone: phoneE164, ip, purpose, provider: channel, delivered: false, simulated: false, errorCode: err.code });
+      return fail(res, 429, err.code, err.message);
+    }
+    throw err;
+  }
+
+  await logOtpSend({
+    phone: phoneE164,
+    ip,
+    purpose,
+    provider: delivery.provider,
+    delivered: delivery.delivered,
+    simulated: delivery.simulated,
+    errorCode: delivery.error_code ?? null
+  });
+
+  // Frente 2: en producción `simulated: true` jamás cuenta como entrega; si no hubo envío real,
+  // responder 502 OTP_DELIVERY_FAILED y NO crear registro en phone_otps (sin sesión de registro).
+  if (isProductionEnv() && (!delivery.delivered || delivery.simulated)) {
+    return fail(
+      res,
+      502,
+      'OTP_DELIVERY_FAILED',
+      delivery.error || 'No pudimos enviar el código de verificación. Inténtalo nuevamente en unos minutos.'
+    );
+  }
+
   await db
     .prepare('INSERT INTO phone_otps (id, phone, purpose, code_hash, attempts, expires_at, created_at) VALUES (?, ?, ?, ?, 0, ?, ?)')
-    .run(id, `+51${p9}`, purpose, sha256Hex(`${id}:${code}`), expiresAt, nowIso());
-  const delivery = await sendOtpMessage(`+51${p9}`, code, channel);
-  if (config.isProd && !config.sandboxEnabled && !delivery.delivered) {
-    return fail(res, 502, 'OTP_DELIVERY_FAILED', 'No pudimos enviar el código por WhatsApp ni SMS. Inténtalo nuevamente.');
-  }
+    .run(id, phoneE164, purpose, sha256Hex(`${id}:${code}`), expiresAt, nowIso());
+
   // CORE-13: dev_code jamás puede exponerse en producción (ni con KUOTA_SANDBOX=1).
-  const exposeCode = !config.isProd && process.env.NODE_ENV !== 'production';
+  const exposeCode = !isProductionEnv();
   res.status(201).json({
     otp_id: id,
     phone_masked: `+51 ••• ••• ${p9.slice(-3)}`,
     channel,
     delivered: delivery.delivered,
+    simulated: delivery.simulated,
     delivery_provider: delivery.provider,
     expires_at: expiresAt,
     ...(exposeCode ? { dev_code: code } : {})

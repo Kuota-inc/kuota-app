@@ -4,7 +4,7 @@
 // "${" ni barras invertidas dentro de él.
 import { Router } from 'express';
 import { db } from '../db/database.js';
-import { config } from '../security/config.js';
+import { isSandboxBlocked, isSandboxEnabled } from '../security/config.js';
 import { getMerchant } from '../security/auth.js';
 import { getLinkByToken, linkSignatureValid, merchantPublicIdentity, tokenFromPublicCode } from '../security/links.js';
 import { formatSoles } from '../security/time.js';
@@ -149,7 +149,7 @@ h1,h2,.brand,.m-name,.amount,.pay,.method .t b{font-family:'Plus Jakarta Sans','
     <div class="brand"><img src="/brand/KuotaLogotipo.png" alt="Kuota"></div>
     <div class="secure"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg>Pago seguro</div>
   </div>
-  ${sandbox ? '<div class="sim"><span>🧪</span><span><b>Modo de prueba · simulado.</b> Este pago no mueve dinero real: el banco aún no está conectado.</span></div>' : ''}
+  ${sandbox ? '<div class="sim" data-simulated-banner="true" role="status"><span>🧪</span><span><b>Pago simulado (modo prueba).</b> Este pago no mueve dinero real: el banco aún no está conectado.</span></div>' : ''}
   <div class="card" id="card">
     <div class="skel">
       <div class="sk" style="height:56px;margin-bottom:18px"></div>
@@ -280,18 +280,19 @@ function showErr(msg){
 }
 
 function doPay(){
-  if(!link)return;
+  if(!link||!SANDBOX)return;
   var e=document.getElementById("err");if(e)e.style.display="none";
   setBusy(true);
   fetch("/api/v1/sandbox/360pay/pay",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({code:code,method:method})})
-  .then(function(r){return r.json()})
-  .then(function(d){
+  .then(function(r){return r.json().then(function(d){return {ok:r.ok,status:r.status,data:d}})})
+  .then(function(res){
+    var d=res.data||{};
     var st=d.webhook&&d.webhook.status;
-    if(d.error||st==="REJECTED"||st==="IGNORED"){
+    if(!res.ok||d.error||(st!=="PROCESSED"&&st!=="DUPLICATE")){
       var c=d.error&&d.error.code;
       if(c==="LINK_ALREADY_PAID"){showPaid(link,null);return;}
       setBusy(false);
-      showErr(c==="NOT_FOUND"?"El pago en línea aún no está disponible para este comercio.":((d.error&&d.error.message)||"No se pudo completar el pago. Inténtalo de nuevo."));
+      showErr(c==="NOT_FOUND"||res.status===503?"El pago en línea no está disponible en este momento.":((d.error&&d.error.message)||"No se pudo confirmar el pago con la pasarela. Inténtalo de nuevo."));
       return;
     }
     showPaid(link,d.webhook&&d.webhook.payment_id);
@@ -569,13 +570,14 @@ function renderOrder(d){
     '<div class="code-row"><div class="val" id="pcode">'+esc(pcode)+'</div><button type="button" class="copy" id="copy-btn">Copiar código</button></div>'+
     (pay.expires_at?'<div class="exp">Vence: '+esc(lima(pay.expires_at))+'</div>':"")+'</div>'+
     (SANDBOX
-      ? '<div class="sec-label">Confirmar pago ahora (Yape · Plin · Banco)</div>'+
+      ? '<div class="sim" data-simulated-banner="true" role="status" style="margin-bottom:14px"><span>🧪</span><span><b>Pago simulado (modo prueba).</b> Este pago no mueve dinero real.</span></div>'+
+        '<div class="sec-label">Confirmar pago ahora (simulador · Yape · Plin · Banco)</div>'+
         '<div class="methods" id="methods">'+
         '<button type="button" class="method sel" data-m="YAPE">Yape</button>'+
         '<button type="button" class="method" data-m="PLIN">Plin</button>'+
         '<button type="button" class="method" data-m="BANK">Banco / Tarjeta</button></div>'+
         '<div class="err" id="err"></div>'+
-        '<button type="button" class="pay" id="pay-btn"><span>Pagar S/ '+money(d.total_cents)+' con 360 Pay</span></button>'
+        '<button type="button" class="pay" id="pay-btn"><span>Pagar S/ '+money(d.total_cents)+' (simulado)</span></button>'
       : '<div class="err" id="err"></div>')+
     '<ol class="steps">'+
     '<li><span>Abre <b>Yape</b> (<i>Yapear Servicios</i>), <b>Plin</b> o tu banca móvil (BCP, BBVA, Interbank, Scotiabank).</span></li>'+
@@ -670,6 +672,14 @@ payPageRouter.get('/order/:orderId/og.svg', async (req, res) => {
 });
 
 payPageRouter.get('/order/:orderId', async (req, res) => {
+  if (isSandboxBlocked()) {
+    res.setHeader('Cache-Control', 'no-store');
+    res.setHeader('X-Robots-Tag', 'noindex, nofollow');
+    return res
+      .status(503)
+      .type('html')
+      .send('<!DOCTYPE html><html lang="es"><head><meta charset="utf-8"><title>Pagos pausados · Kuota</title></head><body style="font-family:system-ui,sans-serif;padding:32px;text-align:center"><h1>Pagos temporalmente pausados</h1><p>El servidor está en modo degradado de seguridad. Intenta nuevamente en unos minutos.</p></body></html>');
+  }
   const orderId = String(req.params.orderId || '').trim();
   const origin = requestOrigin(req);
   const info = await resolveOrderOgData(orderId);
@@ -690,7 +700,7 @@ payPageRouter.get('/order/:orderId', async (req, res) => {
   res.setHeader('Cache-Control', 'no-store');
   res.setHeader('X-Robots-Tag', 'noindex, nofollow');
   res.setHeader('Referrer-Policy', 'no-referrer');
-  res.type('html').send(orderPayHtml(config.sandboxEnabled, og));
+  res.type('html').send(orderPayHtml(isSandboxEnabled(), og));
 });
 
 payPageRouter.get('/:code/og.svg', async (req, res) => {
@@ -717,6 +727,14 @@ payPageRouter.get('/:code/og.svg', async (req, res) => {
 
 // GET /pay/:code — página HTML sin sesión con OpenGraph dinámico para WhatsApp
 payPageRouter.get('/:code', async (req, res) => {
+  if (isSandboxBlocked()) {
+    res.setHeader('Cache-Control', 'no-store');
+    res.setHeader('X-Robots-Tag', 'noindex, nofollow');
+    return res
+      .status(503)
+      .type('html')
+      .send('<!DOCTYPE html><html lang="es"><head><meta charset="utf-8"><title>Pagos pausados · Kuota</title></head><body style="font-family:system-ui,sans-serif;padding:32px;text-align:center"><h1>Pagos temporalmente pausados</h1><p>El servidor está en modo degradado de seguridad. Intenta nuevamente en unos minutos.</p></body></html>');
+  }
   const code = String(req.params.code || '').trim();
   const origin = requestOrigin(req);
   const info = await resolvePayOgData(code);
@@ -739,5 +757,5 @@ payPageRouter.get('/:code', async (req, res) => {
   res.setHeader('Cache-Control', 'no-store');
   res.setHeader('X-Robots-Tag', 'noindex, nofollow');
   res.setHeader('Referrer-Policy', 'no-referrer');
-  res.type('html').send(payHtml(config.sandboxEnabled, og));
+  res.type('html').send(payHtml(isSandboxEnabled(), og));
 });

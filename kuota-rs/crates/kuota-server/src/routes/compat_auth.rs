@@ -19,7 +19,7 @@ use kuota_core::{
     identity::{normalize_pe_phone, validate_dni, validate_ruc},
     pin_policy::pin_problem,
 };
-use kuota_crypto::{hash_pin, random_id, sha256_hex, verify_pin};
+use kuota_crypto::{hash_pin, random_id, random_token, sha256_bytes, sha256_hex, verify_pin};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::collections::HashMap;
@@ -233,8 +233,23 @@ pub async fn send_otp(
         );
     };
     let otp_id = random_id("otp", 6);
-    let code = format!("{:06}", (Utc::now().timestamp_subsec_micros() % 900_000) + 100_000);
+    let code = secure_otp_code();
     let expires_at = (Utc::now() + Duration::minutes(10)).to_rfc3339();
+
+    // Modo Lanzamiento · Frente 2 (paridad Rust): el OTP solo cuenta como entregado si Meta lo aceptó.
+    // En producción, sin entrega real, se responde 502 y no se guarda el código (no hay sesión de registro).
+    let delivered = if state.config.whatsapp_live() {
+        deliver_otp_whatsapp(&state, &phone, &code).await.is_ok()
+    } else {
+        false
+    };
+    if state.config.is_prod && !delivered {
+        return api_error(
+            StatusCode::BAD_GATEWAY,
+            "OTP_DELIVERY_FAILED",
+            "No pudimos enviar el código de verificación. Inténtalo nuevamente en unos minutos.",
+        );
+    }
     let rec = json!({
         "otp_id": otp_id,
         "phone": phone,
@@ -251,10 +266,63 @@ pub async fn send_otp(
         "channel": body.channel.unwrap_or_else(|| "WHATSAPP".into()),
         "expires_at": expires_at
     });
-    if state.config.sandbox || !state.config.whatsapp_live() {
+    out["delivered"] = json!(delivered);
+    out["simulated"] = json!(!delivered);
+    // El código jamás viaja en la respuesta de producción.
+    if !state.config.is_prod && (state.config.sandbox || !delivered) {
         out["dev_code"] = json!(code);
     }
     Json(out).into_response()
+}
+
+/// Código OTP de 6 dígitos derivado de bytes aleatorios criptográficos (no del reloj).
+fn secure_otp_code() -> String {
+    let digest = sha256_bytes(random_token(16).as_bytes());
+    let n = u32::from_be_bytes([digest[0], digest[1], digest[2], digest[3]]);
+    format!("{:06}", (n % 900_000) + 100_000)
+}
+
+/// Envía el OTP con la plantilla oficial AUTHENTICATION de Meta WhatsApp Cloud API.
+/// Devuelve `Err` con el estado HTTP o el error de red si Meta no aceptó el mensaje.
+async fn deliver_otp_whatsapp(state: &AppState, phone: &str, code: &str) -> Result<(), String> {
+    let (Some(pid), Some(tok)) = (
+        state.config.whatsapp_phone_number_id.clone(),
+        state.config.whatsapp_access_token.clone(),
+    ) else {
+        return Err("WHATSAPP_NOT_CONFIGURED".into());
+    };
+    let digits: String = phone.chars().filter(|c| c.is_ascii_digit()).collect();
+    let to = if digits.len() == 9 && digits.starts_with('9') { format!("51{digits}") } else { digits };
+    let template = std::env::var("WHATSAPP_OTP_TEMPLATE_NAME").unwrap_or_else(|_| "kuota_otp_auth".into());
+    let lang = std::env::var("WHATSAPP_OTP_TEMPLATE_LANG").unwrap_or_else(|_| "es".into());
+    let with_button = std::env::var("WHATSAPP_OTP_TEMPLATE_HAS_BUTTON").map(|v| v != "0").unwrap_or(true);
+    let mut components = vec![json!({ "type": "body", "parameters": [{ "type": "text", "text": code }] })];
+    if with_button {
+        components.push(json!({
+            "type": "button", "sub_type": "url", "index": "0",
+            "parameters": [{ "type": "text", "text": code }]
+        }));
+    }
+    let url = format!("https://graph.facebook.com/v21.0/{pid}/messages");
+    let res = state
+        .http
+        .post(&url)
+        .bearer_auth(&tok)
+        .json(&json!({
+            "messaging_product": "whatsapp",
+            "recipient_type": "individual",
+            "to": to,
+            "type": "template",
+            "template": { "name": template, "language": { "code": lang }, "components": components }
+        }))
+        .send()
+        .await
+        .map_err(|e| e.to_string())?;
+    if res.status().is_success() {
+        Ok(())
+    } else {
+        Err(format!("HTTP {}", res.status().as_u16()))
+    }
 }
 
 #[derive(Debug, Deserialize)]
@@ -277,7 +345,7 @@ pub async fn verify_otp(
     };
     let expected = rec["code"].as_str().unwrap_or("");
     let submitted = body.code.trim();
-    if submitted != expected && !(state.config.sandbox && submitted == "123456") {
+    if submitted != expected && !(state.config.sandbox && !state.config.is_prod && submitted == "123456") {
         return api_error(
             StatusCode::UNPROCESSABLE_ENTITY,
             "OTP_INVALID",

@@ -1,13 +1,50 @@
 // KYC del comercio con Didit: crea la sesión de verificación, recibe la decisión
-// y asigna el nivel. Nunca guarda imágenes; solo el resultado y su referencia.
+// y asigna el nivel de identidad (`identity_level`: 0, 1 o 2). Nunca guarda imágenes.
 //
-// Niveles (ver security/limits.ts):
-//   Básico   → DNI y teléfono declarados (kyc_status distinto de APPROVED)
-//   Ampliado → Didit aprobó documento + prueba de vida + rostro y el DNI coincide (APPROVED)
+// Niveles (ver security/limits.ts y docs/IDENTIDAD-NIVELES.md):
+//   Nivel 0 (UNVERIFIED) → registro sin verificar (límite 0, sin crédito)
+//   Nivel 1 (BASIC)      → DNI validado en RENIEC + OCR + selfie anti-spoof pasivo + consentimiento Ley 29733
+//   Nivel 2 (EXTENDED)   → Didit con prueba de vida aprobada + RUC validado + cuenta de abono titular
 import { db } from '../db/database.js';
 import { didit, diditEnabled, type DiditCheck, type DiditDecision } from '../integrations/didit.js';
 import { checkAndLogDiditSession } from '../security/diditGuard.js';
 import { applySecondOpinionToKycOutcome, getLatestFaceVerificationForKyc } from './faceMatch.service.js';
+
+/**
+ * Recalcula y sincroniza `identity_level` de un comercio según los requisitos de Nivel 2:
+ * Didit aprobado (`kyc_status = 'APPROVED'`) + RUC validado (`ruc_verified = TRUE`) + cuenta de abono registrada.
+ * Si Didit está aprobado pero aún faltan RUC o cuenta de abono, garantiza al menos Nivel 1.
+ */
+export async function syncMerchantIdentityLevel(merchantId: string): Promise<0 | 1 | 2> {
+  const row = await db.get<{
+    kyc_status: string | null;
+    ruc_verified: boolean | null;
+    settlement_account_masked: string | null;
+    identity_level: number | null;
+  }>(
+    'SELECT kyc_status, ruc_verified, settlement_account_masked, identity_level FROM merchant_profiles WHERE id = ?',
+    merchantId
+  );
+  if (!row) return 0;
+  const approved = String(row.kyc_status || '').toUpperCase() === 'APPROVED';
+  const hasRuc = row.ruc_verified === true;
+  const hasSettlement = Boolean(row.settlement_account_masked && row.settlement_account_masked.trim().length > 0);
+  const current = Number(row.identity_level ?? 0);
+  const next: 0 | 1 | 2 =
+    approved && hasRuc && hasSettlement
+      ? 2
+      : approved
+        ? (Math.max(current, 1) >= 2 ? 2 : 1)
+        : current >= 2
+          ? 2
+          : current === 1
+            ? 1
+            : 0;
+  if (next !== current) {
+    await db.run('UPDATE merchant_profiles SET identity_level = ?, updated_at = utc_now_text() WHERE id = ?', next, merchantId);
+  }
+  return next;
+}
 
 export type KycOutcome = 'APPROVED' | 'REJECTED' | 'IN_REVIEW' | 'IN_PROGRESS';
 
@@ -147,8 +184,38 @@ export async function applyDecision(sessionId: string, status: string, decision:
       outcome,
       kyc.id
     );
-    if (merchant) await db.run('UPDATE merchant_profiles SET kyc_status = ?, updated_at = utc_now_text() WHERE id = ?', outcome, merchant.id);
-    if (provider) await db.run('UPDATE provider_profiles SET kyc_status = ?, updated_at = utc_now_text() WHERE id = ?', outcome, provider.id);
+    if (merchant) {
+      await db.run(
+        `UPDATE merchant_profiles
+         SET kyc_status = ?,
+             identity_level = CASE
+               WHEN ? = 'APPROVED' AND ruc_verified = TRUE AND settlement_account_masked IS NOT NULL THEN 2
+               WHEN ? = 'APPROVED' THEN GREATEST(identity_level, 1)
+               ELSE identity_level
+             END,
+             updated_at = utc_now_text()
+         WHERE id = ?`,
+        outcome,
+        outcome,
+        outcome,
+        merchant.id
+      );
+    }
+    if (provider) {
+      await db.run(
+        `UPDATE provider_profiles
+         SET kyc_status = ?,
+             identity_level = CASE
+               WHEN ? = 'APPROVED' THEN 2
+               ELSE identity_level
+             END,
+             updated_at = utc_now_text()
+         WHERE id = ?`,
+        outcome,
+        outcome,
+        provider.id
+      );
+    }
   });
   return { publicId: kyc.public_id, outcome, reason };
 }

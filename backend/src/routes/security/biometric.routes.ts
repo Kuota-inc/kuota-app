@@ -1,7 +1,7 @@
 // Biometría verificada en el servidor (EC P-256 Keystore / Enclave Seguro): registro, retos firmados, login sin PIN y revocación.
 import { Router, type Request, type Response } from 'express';
 import { paymentsDb as db, db as coreDb } from '../../db/client.js';
-import { config, secrets } from '../../security/config.js';
+import { config, isProductionEnv, secrets } from '../../security/config.js';
 import { createPublicKey, createVerify, randomBytes, randomInt } from 'node:crypto';
 import { hmac, randomId, randomToken, safeEqual, sha256Hex } from '../../security/crypto.js';
 import { audit } from '../../security/audit.js';
@@ -22,7 +22,8 @@ import {
   revokeSessions,
   verifyIdentityToken
 } from '../../security/auth.js';
-import { sendOtpMessage } from '../../integrations/messaging.js';
+import { sendOtpMessage, ServiceQuotaError } from '../../integrations/messaging.js';
+import { checkOtpSendAllowed, logOtpSend } from '../../services/otpGuard.service.js';
 import { alertMerchant } from '../../security/events.js';
 import { clientIp, fail, headerString } from '../../security/http.js';
 import { addHours, addMinutes, nowIso } from '../../security/time.js';
@@ -145,9 +146,40 @@ biometricRouter.post('/biometric/enroll/start', biometricLimiter, async (req, re
     return fail(res, 422, 'PHONE_NOT_REGISTERED', 'No encontramos un celular verificado asociado a tu cuenta.');
   }
   const phoneE164 = `+51${rawPhone}`;
+  const rate = await checkOtpSendAllowed(phoneE164);
+  if (!rate.allowed) {
+    if (rate.retryAfterSec) res.setHeader('Retry-After', String(rate.retryAfterSec));
+    return fail(res, rate.status ?? 429, rate.code ?? 'OTP_RATE_LIMITED', rate.message ?? 'Demasiados intentos de envío.');
+  }
+
   const code = String(randomInt(100000, 1000000));
   const otpId = randomId('otp', 8);
   const expiresAt = addMinutes(new Date(), 10).toISOString();
+
+  let delivery;
+  try {
+    delivery = await sendOtpMessage(phoneE164, code, channel, { merchantId });
+  } catch (err) {
+    if (err instanceof ServiceQuotaError) {
+      await logOtpSend({ phone: phoneE164, ip, purpose: 'BIOMETRIC_ENROLL', provider: channel, delivered: false, simulated: false, errorCode: err.code });
+      return fail(res, 429, err.code, err.message);
+    }
+    throw err;
+  }
+
+  await logOtpSend({
+    phone: phoneE164,
+    ip,
+    purpose: 'BIOMETRIC_ENROLL',
+    provider: delivery.provider,
+    delivered: delivery.delivered,
+    simulated: delivery.simulated,
+    errorCode: delivery.error_code ?? null
+  });
+
+  if (isProductionEnv() && (!delivery.delivered || delivery.simulated)) {
+    return fail(res, 502, 'OTP_DELIVERY_FAILED', 'No pudimos enviar el código biométrico. Inténtalo nuevamente en unos minutos.');
+  }
 
   await coreDb.run(
     `INSERT INTO public.phone_otps (id, phone, purpose, code_hash, attempts, expires_at, created_at)
@@ -159,17 +191,18 @@ biometricRouter.post('/biometric/enroll/start', biometricLimiter, async (req, re
     nowIso()
   );
 
-  const delivery = await sendOtpMessage(phoneE164, code, channel);
-  await audit({ actorType: 'MERCHANT', actorId: merchantId, action: 'BIOMETRIC_ENROLL_OTP_SENT', result: 'OK', ip, deviceId, details: { channel, provider: delivery.provider } });
+  await audit({ actorType: 'MERCHANT', actorId: merchantId, action: 'BIOMETRIC_ENROLL_OTP_SENT', result: 'OK', ip, deviceId, details: { channel, provider: delivery.provider, simulated: delivery.simulated } });
 
   res.status(201).json({
     otp_id: otpId,
     phone_masked: `+51 ••• ••• ${rawPhone.slice(-3)}`,
     channel,
+    delivered: delivery.delivered,
+    simulated: delivery.simulated,
     delivery_provider: delivery.provider,
     expires_at: expiresAt,
     // CORE-13: dev_code jamás puede viajar en respuestas HTTP de producción (ni siquiera con KUOTA_SANDBOX=1).
-    ...(!config.isProd && process.env.NODE_ENV !== 'production' ? { dev_code: code } : {})
+    ...(!isProductionEnv() ? { dev_code: code } : {})
   });
 });
 

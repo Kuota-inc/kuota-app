@@ -28,12 +28,14 @@ pub async fn health_deep(State(state): State<Arc<AppState>>) -> Json<DeepHealthR
         true
     };
     Json(DeepHealthResponse {
-        ok: pg_ok,
+        ok: pg_ok && !state.config.sandbox_blocked,
         engine: "kuota-rust-axum-tokio".into(),
         version: KUOTA_API_VERSION.into(),
         latest_app_version_code: KUOTA_LATEST_APP_VERSION_CODE,
         storage_mode: state.storage_mode.clone(),
         sandbox: state.config.sandbox,
+        payments_live: state.config.payments_live(),
+        sandbox_blocked: state.config.sandbox_blocked,
         migrations_applied,
         active_sse_connections: state.active_sse.load(Ordering::Relaxed),
         max_sse_connections: state.config.max_sse_connections,
@@ -43,6 +45,22 @@ pub async fn health_deep(State(state): State<Arc<AppState>>) -> Json<DeepHealthR
         orders_count: st.orders.len(),
         uptime_seconds: state.started_at.elapsed().as_secs(),
     })
+}
+
+/// Frente 5 · Banderas públicas de lanzamiento para ocultar módulos apagados en el frontend.
+pub async fn public_features(State(state): State<Arc<AppState>>) -> Json<Value> {
+    let f = &state.config.features;
+    Json(json!({
+        "cx_voice": f.cx_voice,
+        "openpay": f.openpay,
+        "openwa": f.openwa,
+        "face_match": f.face_match,
+        "tiktok": f.tiktok,
+        "office": f.office,
+        "archify": f.archify,
+        "credit": f.credit,
+        "agentic_commerce": true,
+    }))
 }
 
 /// Digital Asset Links oficial para Android App Links (`pe.kuota.app`).

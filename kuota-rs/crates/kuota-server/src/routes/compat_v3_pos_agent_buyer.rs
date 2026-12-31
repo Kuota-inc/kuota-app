@@ -363,6 +363,20 @@ pub async fn sandbox_360pay_link(
     State(state): State<Arc<AppState>>,
     Json(body): Json<Value>,
 ) -> Response {
+    if state.config.sandbox_blocked {
+        return api_error(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "SANDBOX_BLOCKED_IN_PRODUCTION",
+            "El simulador de pagos está bloqueado en producción (KUOTA_SANDBOX=1).",
+        );
+    }
+    if state.config.is_prod || !state.config.sandbox {
+        return api_error(
+            if state.config.is_prod { StatusCode::SERVICE_UNAVAILABLE } else { StatusCode::FORBIDDEN },
+            "SANDBOX_DISABLED",
+            "El simulador de 360pay solo está disponible fuera de producción.",
+        );
+    }
     let code = body["code"].as_str().unwrap_or("");
     let now_iso = Utc::now().to_rfc3339();
     let paid = {

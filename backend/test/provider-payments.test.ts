@@ -15,7 +15,7 @@ process.env.NODE_ENV = 'test';
 const { useTestDatabase } = await import('./helpers.js');
 const dropTestDatabase = await useTestDatabase();
 const { createApp } = await import('../src/app.js');
-const { closeDatabases } = await import('../src/db/database.js');
+const { db, closeDatabases } = await import('../src/db/database.js');
 const { resetRateLimits } = await import('../src/security/guards.js');
 const { secrets } = await import('../src/security/config.js');
 
@@ -92,6 +92,7 @@ describe('Kuota Payments en el perfil Provider', () => {
     // Mismo flujo que el Emprendedor: paywall y luego vender.
     assert.equal((await call('GET', '/merchants/me/profile-access', undefined, hdr)).body.next_step, 'PAYWALL');
     assert.equal((await call('POST', '/merchants/me/sales/activate', { plan: 'BASIC' }, hdr)).status, 200);
+    await db.run('UPDATE merchant_profiles SET identity_level = 1 WHERE id = ?', again.body.merchant_id);
     const linkKey = crypto.randomBytes(12).toString('hex');
     let link = await call('POST', '/payment-links', { amount_cents: 30000, concept: 'Rollo de tela' }, { ...hdr, 'Idempotency-Key': linkKey });
     if ((link.status === 403 || link.status === 428) && link.body?.error?.code === 'STEP_UP_REQUIRED') {

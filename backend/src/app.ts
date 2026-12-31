@@ -32,7 +32,15 @@ import { mcpBuyerRouter, mcpConnectorRouter, mcpRouter, mcpStoreRouter, ucpRoute
 import { MCP_TOOLS } from './routes/agent/mcpTools.js';
 import { mcpOAuthRouter, mcpOAuthWellKnownRouter } from './routes/mcpOAuth.routes.js';
 import { phase4Router } from './routes/phase4.routes.js';
-import { assertProductionEnv, config, isAllowedOrigin } from './security/config.js';
+import { assertProductionEnv, config, isAllowedOrigin, isProductionEnv, isSandboxBlocked } from './security/config.js';
+import {
+  featureOffMiddleware,
+  getPublicFeatures,
+  isLaunchFeatureEnabled,
+  requireLaunchFeature
+} from './security/features.js';
+import { isPay360Production, pay360Enabled } from './integrations/pay360.js';
+import { getDailyUsageSummary } from './services/usageCaps.service.js';
 import { getRateLimiterBackend, rateLimit } from './security/guards.js';
 import { httpCompression } from './security/compression.js';
 import { requestTracing } from './security/observability.js';
@@ -46,8 +54,71 @@ import { redisPing, upstashRedisEnabled } from './integrations/upstashRedis.js';
 import { getAssetLinksCertFingerprints } from './integrations/playIntegrity.js';
 import { KUOTA_API_VERSION, KUOTA_LATEST_APP_VERSION_CODE } from './version.js';
 
+const EXPRESS_MONEY_WRITE_PREFIXES = [
+  '/api/v1/payment-links',
+  '/api/v1/webhooks/360pay',
+  '/api/v1/webhooks/openpay',
+  '/api/v1/credit/purchases',
+  '/api/v1/merchants/me/bnpl',
+  '/api/v1/merchants/me/cashback/withdraw'
+];
+
+/** Frente 6 · Bloquea escrituras cruzadas de dinero en el backend Express (Studio/portales). */
+export function isExpressMoneyWritesBlocked(env: NodeJS.ProcessEnv = process.env): boolean {
+  if (env.KUOTA_EXPRESS_BLOCK_MONEY_WRITES === '1') return true;
+  if (env.NODE_ENV === 'production' && Boolean(env.VERCEL) && env.KUOTA_ALLOW_EXPRESS_MONEY_WRITES !== '1') {
+    return true;
+  }
+  return false;
+}
+
+/**
+ * Frente 6 · Verificación de fuente única de verdad en el arranque del Express.
+ * Si alguna variable de entorno indica que la app móvil apunta a Express (Vercel/host local)
+ * en lugar del backend Rust en Railway, registra una advertencia crítica en el log.
+ */
+export function checkExpressSingleSourceOfTruth(env: NodeJS.ProcessEnv = process.env): {
+  misrouted: boolean;
+  detectedUrl: string | null;
+} {
+  const candidates = [
+    env.KUOTA_APP_API_BASE,
+    env.KUOTA_MOBILE_API_BASE,
+    env.VITE_API_BASE,
+    env.KUOTA_PUBLIC_API_BASE
+  ]
+    .map((v) => (v || '').trim())
+    .filter(Boolean);
+
+  const vercelHost = (env.VERCEL_URL || '').trim().toLowerCase();
+  const pointsToExpress = (url: string): boolean => {
+    const lower = url.toLowerCase();
+    if (lower.includes('kuota-app-production.up.railway.app')) return false;
+    if (lower.includes('kuota-studio.vercel.app') || lower.includes('.vercel.app')) return true;
+    if (vercelHost && lower.includes(vercelHost)) return true;
+    return false;
+  };
+
+  const detectedUrl = candidates.find(pointsToExpress) ?? null;
+  if (detectedUrl) {
+    console.error(
+      JSON.stringify({
+        ts: new Date().toISOString(),
+        level: 'critical',
+        event: 'express_mobile_api_misrouted',
+        detected_url: detectedUrl,
+        expected_backend: 'https://kuota-app-production.up.railway.app/api/v1',
+        msg: `[ARQUITECTURA-CRITICA] La app móvil apunta al backend Express (${detectedUrl}) en lugar del backend Rust en Railway. Ver docs/BACKEND-DE-PRODUCCION.md.`
+      })
+    );
+    return { misrouted: true, detectedUrl };
+  }
+  return { misrouted: false, detectedUrl: null };
+}
+
 export async function createApp() {
-  assertProductionEnv(); // P0-9: falla antes de aceptar tráfico si faltan vars críticas
+  assertProductionEnv(); // P0-9 + Frente 1: modo degradado si NODE_ENV=production && KUOTA_SANDBOX=1
+  checkExpressSingleSourceOfTruth(); // Frente 6: advertencia crítica si la app móvil apunta a Express
   await initDatabase();
   const app = express();
   app.disable('x-powered-by');
@@ -121,8 +192,42 @@ export async function createApp() {
     (process.env.KUOTA_APK_DOWNLOAD_URL || '').trim() || 'https://github.com/Kuota-inc/kuota-app/releases/latest';
 
   app.use('/api/v1', (req: Request, res: Response, next: NextFunction) => {
-    const minCode = Number(process.env.KUOTA_MIN_APP_VERSION_CODE || 0);
+    // Frente 6: advertencia crítica si tráfico de la app móvil llega al Express en producción.
+    const ua = String(req.headers['user-agent'] || '');
     const clientKind = String(req.headers['x-kuota-client'] || '').toLowerCase();
+    const hasAppVer = Boolean(req.headers['x-app-version-code']);
+    if (
+      isProductionEnv() &&
+      clientKind !== 'studio' &&
+      (clientKind === 'android' || hasAppVer || /pe\.kuota\.app|KuotaAndroid|Capacitor/i.test(ua))
+    ) {
+      console.error(
+        JSON.stringify({
+          ts: new Date().toISOString(),
+          level: 'critical',
+          event: 'express_mobile_request_warning',
+          path: req.originalUrl,
+          method: req.method,
+          msg: '[ARQUITECTURA-CRITICA] Tráfico de la app móvil detectado en el backend Express (solo Studio/portales). La app debe apuntar al backend Rust en Railway.'
+        })
+      );
+    }
+
+    // Frente 6: bloquear escrituras cruzadas de dinero en Express cuando esté configurado como solo Studio.
+    if (
+      isExpressMoneyWritesBlocked() &&
+      ['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method.toUpperCase()) &&
+      EXPRESS_MONEY_WRITE_PREFIXES.some((p) => req.originalUrl.startsWith(p))
+    ) {
+      return res.status(503).json({
+        error: {
+          code: 'EXPRESS_MONEY_WRITES_BLOCKED',
+          message: 'Las escrituras de dinero están bloqueadas en el backend Express (solo Studio y portales). Usa el backend Rust en Railway.'
+        }
+      });
+    }
+
+    const minCode = Number(process.env.KUOTA_MIN_APP_VERSION_CODE || 0);
     // Kuota Studio web siempre se sirve actualizado desde el backend: no bloquearlo con KUOTA_MIN_APP_VERSION_CODE (solo APK).
     if (minCode > 0 && clientKind !== 'studio' && req.path !== '/health' && req.path !== '/health/deep') {
       const clientCode = Number(req.headers['x-app-version-code']);
@@ -159,10 +264,26 @@ export async function createApp() {
   app.use('/api/v1/store', storeRouter);
   app.use('/api/v1/ucp', ucpRouter);
   app.use('/api/v1/mcp', mcpRouter);
+  // Frente 5 · Módulos apagados en lanzamiento: responden 503 FEATURE_OFF en español y no se montan si están en 0.
+  app.use('/api/v1/agent/openwa', requireLaunchFeature('OPENWA'));
+  app.use('/api/v1/openwa', requireLaunchFeature('OPENWA'));
+  app.use('/api/v1/cx', requireLaunchFeature('CX_VOICE'));
+  app.use('/api/v1/tiktok', requireLaunchFeature('TIKTOK'));
+  app.use('/api/v1/office', requireLaunchFeature('OFFICE'));
+  app.use('/api/v1/archify', requireLaunchFeature('ARCHIFY'));
+  app.use('/api/v1/kyc/face-match', requireLaunchFeature('FACE_MATCH'));
   app.use('/api/v1/agent', agentRouter);
   app.use('/api/v1/buyer', buyerRouter);
-  app.use('/api/v1/credit', creditRouter);
+  if (isLaunchFeatureEnabled('CREDIT')) {
+    app.use('/api/v1/credit', requireLaunchFeature('CREDIT'), creditRouter);
+  } else {
+    app.use('/api/v1/credit', featureOffMiddleware('CREDIT'));
+  }
   app.use('/api/v1/payment-links', paymentLinkRouter);
+  if (!isLaunchFeatureEnabled('OPENPAY')) {
+    app.use('/api/v1/webhooks/openpay', featureOffMiddleware('OPENPAY'));
+    app.use('/api/v1/sandbox/openpay', featureOffMiddleware('OPENPAY'));
+  }
   app.use('/api/v1/webhooks', webhookRouter);
   app.use('/api/v1/sandbox', sandboxRouter);
   app.use('/api/v1/internal', internalRouter);
@@ -221,11 +342,18 @@ export async function createApp() {
     const payDbLatencyMs = Date.now() - tp0;
     const metaWaConfigured = Boolean(process.env.WHATSAPP_PHONE_NUMBER_ID && process.env.WHATSAPP_ACCESS_TOKEN);
     const allDbOk = dbOk && payDbOk;
+    const sandboxBlocked = isSandboxBlocked();
+    const paymentsLive = pay360Enabled() && isPay360Production();
     const outbox = dbOk ? await getOutboxMetrics() : { pending: 0, processing: 0, dead: 0, completed_total: 0 };
+    const usageToday = dbOk ? await getDailyUsageSummary().catch(() => null) : null;
     const redis = await redisPing();
     res.status(allDbOk ? 200 : 503).json({
-      status: allDbOk ? 'ok' : 'degraded',
+      status: allDbOk && !sandboxBlocked ? 'ok' : 'degraded',
       version: KUOTA_API_VERSION,
+      payments_live: paymentsLive,
+      sandbox_blocked: sandboxBlocked,
+      usage_today: usageToday,
+      features: getPublicFeatures(),
       checks: {
         postgres: { status: dbOk ? 'ok' : 'down', latency_ms: dbLatencyMs, pooler: isPoolerActive() },
         postgres_payments: { status: payDbOk ? 'ok' : 'down', latency_ms: payDbLatencyMs },

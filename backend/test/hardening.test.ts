@@ -35,7 +35,7 @@ process.env.DIDIT_BASE_URL = `http://127.0.0.1:${(diditMock.address() as Address
 const { useTestDatabase } = await import('./helpers.js');
 const dropTestDatabase = await useTestDatabase();
 const { createApp } = await import('../src/app.js');
-const { closeDatabases } = await import('../src/db/database.js');
+const { db, closeDatabases } = await import('../src/db/database.js');
 const { resetRateLimits } = await import('../src/security/guards.js');
 
 let base = '';
@@ -79,6 +79,8 @@ async function register(phone: string, dni: string, pin: string) {
   const done = await call('POST', `/onboarding/sessions/${id}/complete`, { business_name: 'Bodega QA', phone });
   assert.equal(done.status, 201);
   assert.equal((await call('POST', `/onboarding/sessions/${id}/security-pin`, { pin })).status, 200);
+  // Frente 3: las pruebas de crédito y cobros requieren identidad verificada (Nivel 2 para crédito).
+  await db.run("UPDATE merchant_profiles SET kyc_status = 'APPROVED', identity_level = 2 WHERE id = ?", done.body.merchant_id);
   return { sessionId: id, merchantId: done.body.merchant_id as string };
 }
 

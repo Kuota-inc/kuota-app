@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import { db } from '../db/database.js';
 import { config } from '../security/config.js';
+import { getPublicFeatures } from '../security/features.js';
 import { rateLimit } from '../security/guards.js';
 import { fail } from '../security/http.js';
 import { formatSoles } from '../security/time.js';
@@ -10,6 +11,12 @@ import { KUOTA_LEGAL_VERSION } from './legal.routes.js';
 import { requestOrigin } from './store.routes.js';
 
 export const publicRouter = Router();
+
+// Frente 5 · Banderas de lanzamiento públicas para ocultar módulos apagados en la app.
+publicRouter.get('/features', (_req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  res.json(getPublicFeatures());
+});
 
 publicRouter.get('/stats', async (_req, res) => {
   try {
