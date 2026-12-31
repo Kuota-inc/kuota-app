@@ -671,18 +671,31 @@ pub async fn agent_brain_test(
     .into_response()
 }
 
+/// Detalle de conversación: solo mensajes del comercio con sesión activa (nunca de otros comercios).
 pub async fn agent_conversation_detail(
     State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
     Path(id): Path<String>,
-) -> Json<Value> {
+) -> Response {
+    let mid = match require_session(&state, &headers, UserRole::Merchant).await {
+        Ok(id) => id,
+        Err(r) => return r,
+    };
     let st = state.store.read().await;
-    let msgs: Vec<_> = st.agent_conversations.iter().cloned().collect();
+    let own = st.agent_conversations.iter().filter(|m| m.merchant_id == mid);
+    let by_conversation: Vec<_> = own
+        .clone()
+        .filter(|m| m.id == id || m.customer_phone == id)
+        .cloned()
+        .collect();
+    let msgs: Vec<_> = if by_conversation.is_empty() { own.cloned().collect() } else { by_conversation };
     Json(json!({
         "conversation": { "id": id, "status": "ACTIVE", "taken_over": false },
         "messages": msgs,
         "payment_request": Value::Null,
         "meta_cloud_live": state.config.whatsapp_live()
     }))
+    .into_response()
 }
 
 pub async fn agent_takeover_or_msg(Json(body): Json<Value>) -> Json<Value> {

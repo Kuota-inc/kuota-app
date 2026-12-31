@@ -237,6 +237,15 @@ pub fn require_admin(state: &AppState, headers: &axum::http::HeaderMap) -> Resul
     ))
 }
 
+/// Middleware para superficies internas (Studio, Growth, Contenido, Office, CX, Archify):
+/// exige token de administración antes de llegar al handler.
+pub async fn admin_gate(State(state): State<Arc<AppState>>, req: Request<Body>, next: Next) -> Response {
+    if let Err(res) = require_admin(&state, req.headers()) {
+        return res;
+    }
+    next.run(req).await
+}
+
 /// Envía eventos HTTP 5xx a Sentry vía Envelope API en Rust puro (sin PII) cuando `SENTRY_DSN` está configurado.
 fn spawn_sentry_envelope(
     http: reqwest::Client,

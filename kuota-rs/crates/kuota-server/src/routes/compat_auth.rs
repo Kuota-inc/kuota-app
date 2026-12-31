@@ -1623,7 +1623,16 @@ pub async fn verify_integrity(Json(body): Json<Value>) -> Json<Value> {
     }))
 }
 
-pub async fn biometric_stub_ok() -> Json<Value> {
+/// Biometría con llave de hardware aún sin verificación criptográfica en el motor Rust.
+/// En producción responde 503 para que la app use el PIN; nunca entrega tokens sin verificar.
+pub async fn biometric_stub_ok(State(state): State<Arc<AppState>>) -> Response {
+    if state.config.is_prod {
+        return api_error(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "BIOMETRIC_NOT_AVAILABLE",
+            "El ingreso con huella aún no está disponible. Ingresa con tu PIN.",
+        );
+    }
     Json(json!({
         "ok": true,
         "enrolled": true,
@@ -1634,6 +1643,7 @@ pub async fn biometric_stub_ok() -> Json<Value> {
         "biometricToken": random_id("btk", 12),
         "expiresAt": (Utc::now() + Duration::minutes(15)).to_rfc3339()
     }))
+    .into_response()
 }
 
 pub async fn geo_ip_lookup() -> Json<Value> {
