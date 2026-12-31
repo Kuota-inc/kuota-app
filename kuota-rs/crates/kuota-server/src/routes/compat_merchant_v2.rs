@@ -606,8 +606,13 @@ pub async fn activate_sales_profile() -> Json<Value> {
 
 pub async fn lookup_contact(
     State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
     Json(body): Json<Value>,
-) -> Json<Value> {
+) -> Response {
+    let mid = match require_session(&state, &headers, UserRole::Merchant).await {
+        Ok(id) => id,
+        Err(r) => return r,
+    };
     let raw = body["phone"].as_str().unwrap_or("");
     let digits: String = raw.chars().filter(|c| c.is_ascii_digit()).collect();
     let local = if digits.len() == 11 && digits.starts_with("51") {
@@ -620,12 +625,13 @@ pub async fn lookup_contact(
         return Json(json!({
             "phone_masked": format!("+51 {}", local),
             "registered": true,
-            "is_self": false,
+            "is_self": m.summary.id == mid,
             "kind": "EMPRENDEDOR",
             "display_name": m.summary.business_name,
             "verified": m.summary.ruc_verified,
             "avatar_url": Value::Null
-        }));
+        }))
+        .into_response();
     }
     Json(json!({
         "phone_masked": format!("+51 {}", local),
@@ -636,6 +642,7 @@ pub async fn lookup_contact(
         "verified": false,
         "avatar_url": Value::Null
     }))
+    .into_response()
 }
 
 #[derive(Debug, Deserialize)]
@@ -1133,10 +1140,48 @@ pub async fn get_boletas(
     .into_response()
 }
 
-pub async fn get_boleta_html(Path(id): Path<String>) -> Html<String> {
+fn esc_html(s: &str) -> String {
+    s.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
+        .replace('\'', "&#39;")
+}
+
+/// Comprobante en HTML solo para el comercio dueño de la venta (sesión obligatoria, sin reflejar entrada).
+pub async fn get_boleta_html(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+) -> Response {
+    let mid = match require_session(&state, &headers, UserRole::Merchant).await {
+        Ok(id) => id,
+        Err(r) => return r,
+    };
+    let st = state.store.read().await;
+    let Some(sale) = st
+        .sales
+        .iter()
+        .find(|s| s.id == id && s.merchant_id == mid && s.boleta_number.is_some())
+    else {
+        return api_error(StatusCode::NOT_FOUND, "BOLETA_NOT_FOUND", "Comprobante no encontrado.");
+    };
+    let business = st
+        .merchants
+        .get(&mid)
+        .map(|m| m.summary.business_name.clone())
+        .unwrap_or_default();
+    let customer = if sale.payer_name.is_empty() { "Cliente general" } else { sale.payer_name.as_str() };
     Html(format!(
-        "<!doctype html><html lang='es'><body style='font-family:system-ui;padding:24px'><h2>Boleta Electrónica Kuota</h2><p>Comprobante ID: <strong>{id}</strong></p><p>Emitida por motor Rust Kuota Perú.</p></body></html>"
+        "<!doctype html><html lang='es'><body style='font-family:system-ui;padding:24px'><h2>Boleta Electrónica</h2><p><strong>{}</strong></p><p>N.° {}</p><p>Cliente: {}</p><p>Concepto: {}</p><p>Total: {}</p><p>Fecha: {}</p></body></html>",
+        esc_html(&business),
+        esc_html(sale.boleta_number.as_deref().unwrap_or_default()),
+        esc_html(customer),
+        esc_html(&sale.concept),
+        esc_html(&format_soles(sale.amount_cents)),
+        esc_html(&sale.occurred_at.to_string()),
     ))
+    .into_response()
 }
 
 pub async fn resend_boleta(Path(id): Path<String>) -> Json<Value> {

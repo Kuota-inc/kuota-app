@@ -2,6 +2,38 @@
 
 Registro cronológico (entradas nuevas arriba).
 
+## [2026-12-31] S0-sec · Endurecimiento de seguridad Rust (G-09 / G-10, parcial)
+- Hecho (rama `stream/0-sec-rust-hardening`):
+  - Studio, Growth, Contenido, Office, CX y Archify quedan detrás del middleware `security::admin_gate`, que pide `X-Admin-Token` o `Authorization: Bearer <KUOTA_ADMIN_TOKEN>`.
+    - Los módulos apagados siguen en `503 FEATURE_OFF`.
+    - Los webhooks `cx/livekit/webhook` y `cx/sip/event` quedan fuera del gate.
+  - `GET /public/complaints` (datos personales) exige token de administración. El `POST` sigue público.
+  - `contacts/lookup`, `agent/conversations/{id}` y `boletas/{id}/pdf` exigen sesión de comercio.
+    - La conversación ahora filtra por `merchant_id`; antes devolvía las de todos los comercios.
+    - La boleta solo se devuelve si pertenece al comercio, con HTML escapado. Esto cierra el XSS reflejado.
+  - `biometric_stub_ok` responde `503 BIOMETRIC_NOT_AVAILABLE` en producción, así que ya no emite `biometricToken` falsos y la app usa el PIN.
+  - `/dev/settle-pending` y `/agent/simulate-inbound` responden `404` en producción.
+- Archivos:
+  - `kuota-rs/crates/kuota-server/src/security.rs`
+  - `kuota-rs/crates/kuota-server/src/routes/{mod,compat_auth,compat_merchant_v2,compat_v3_pos_agent_buyer,landing}.rs`
+  - `kuota-rs/crates/kuota-server/tests/api_e2e.rs`
+  - `docs/plan/{AVANCE,BLOQUEOS}.md`
+- Tests:
+  - `cargo test --manifest-path kuota-rs/Cargo.toml -j 1`.
+  - Las e2e nuevas cubren:
+    - `401` sin token o con token incorrecto en las 12 rutas internas;
+    - boleta: `401` sin sesión, `404` sin reflejo para un id con `<script>`, `200` para una boleta propia;
+    - contactos y conversación: `401` sin sesión;
+    - en producción: biometría `503` y simuladores `404`.
+- Verificador: CI de GitHub (Kuota CI + Kuota Rust CI), luego smoke en producción tras el redeploy en Railway.
+- Pendiente de G-09/G-10 (no entra en esta rama):
+  - `verify_integrity` sigue confiando en `body.rooted` (requiere verificar Play Integrity en servidor).
+  - Los webhooks CX no tienen firma (módulo apagado en producción).
+  - `agent_takeover_or_msg` y varias rutas `buyer_simple_ok` responden éxito sin persistir.
+  - Studio usa `default_merchant_id()` (portal demo, ahora solo para administración).
+  - G-11, G-12, G-14, G-20 y G-02 se abordan en las olas S1..S10.
+- Bloqueos nuevos: ninguno. Las pestañas demo Leptos de `kuota-web` (Studio/Office/Growth/Contenido) ya no muestran datos sin token de administración; se registra en `BLOQUEOS.md` como B-05.
+
 ## [2026-12-31] Fase 0 · Inventario completo y GAP-MAP
 - Hecho: Inventario solo lectura sobre `stream/0-fase0-inventario` (`998313e`). Generados los 5 artefactos de Fase 0 (`CATALOGO-ENDPOINTS.md`, `ESQUEMA-Y-MIGRACIONES.md`, `PANTALLAS-Y-FLUJOS.md`, `DEUDA-TECNICA.md`, `BACKLOG-CLASIFICADO.csv`) y consolidado `GAP-MAP.md` (27 huecos de código, 8 de diseño/UX, 10 bloqueados por legal/negocio/credenciales).
 - Archivos: `docs/plan/CATALOGO-ENDPOINTS.md`, `docs/plan/ESQUEMA-Y-MIGRACIONES.md`, `docs/plan/PANTALLAS-Y-FLUJOS.md`, `docs/plan/DEUDA-TECNICA.md`, `docs/plan/BACKLOG-CLASIFICADO.csv`, `docs/plan/GAP-MAP.md`, `docs/plan/AVANCE.md` (sin cambios de código ni `BLOQUEOS.md`).

@@ -414,7 +414,11 @@ pub async fn create_complaint(
     }
 }
 
-pub async fn list_complaints(State(state): State<Arc<AppState>>) -> Json<serde_json::Value> {
+/// Lista del Libro de Reclamaciones: contiene datos personales, solo con token de administración.
+pub async fn list_complaints(State(state): State<Arc<AppState>>, headers: axum::http::HeaderMap) -> Response {
+    if let Err(res) = crate::security::require_admin(&state, &headers) {
+        return res;
+    }
     let st = state.store.read().await;
-    Json(json!({ "items": st.complaints }))
+    Json(json!({ "items": st.complaints })).into_response()
 }

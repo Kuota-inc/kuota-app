@@ -37,6 +37,11 @@ async fn feature_off(label: &'static str) -> impl IntoResponse {
         &format!("{label} no está habilitado en esta etapa de lanzamiento de Kuota."),
     )
 }
+
+/// Rutas de desarrollo (simuladores) que no existen en producción.
+async fn not_in_production() -> impl IntoResponse {
+    api_error(StatusCode::NOT_FOUND, "NOT_FOUND", "Ruta no disponible en producción.")
+}
 use std::sync::Arc;
 use tower_http::{
     limit::RequestBodyLimitLayer,
@@ -44,6 +49,7 @@ use tower_http::{
 };
 
 pub fn router(state: Arc<AppState>) -> Router {
+    let is_prod = state.config.is_prod;
     let api_v1 = Router::new()
         // Salud, estadísticas reales, FAQ, Legal, Catálogos y Geo
         .route("/health", get(health::health_ok))
@@ -197,7 +203,6 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route("/payment-links/{link_id}/dispute", post(compat_v3_pos_agent_buyer::link_dispute))
         .route("/payment-links/{link_id}/pay-sandbox", post(payments::pay_link_sandbox))
         .route("/sandbox/360pay/pay", post(compat_v3_pos_agent_buyer::sandbox_360pay_link))
-        .route("/dev/settle-pending", post(compat_v3_pos_agent_buyer::dev_settle_pending))
         // Tienda Agentic & Catálogo comercio + Órdenes 360 Pay + Kuota Lens IA
         .route("/store/me", get(compat_v3_pos_agent_buyer::get_my_store).put(compat_v3_pos_agent_buyer::save_my_store))
         .route("/store/me/publish", post(compat_v3_pos_agent_buyer::publish_or_pause_store))
@@ -250,7 +255,6 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route("/agent/payments", get(compat_v3_pos_agent_buyer::agent_payments))
         .route("/agent/payments/{id}/cancel", post(compat_v3_pos_agent_buyer::buyer_simple_ok))
         .route("/agent/charge", post(compat_v3_pos_agent_buyer::buyer_simple_ok))
-        .route("/agent/simulate-inbound", post(whatsapp::simulate_inbound))
         // Conciliación Bancaria en Tiempo Real
         .route("/merchants/me/reconciliation/overview", get(reconciliation::get_overview))
         .route("/merchants/me/reconciliation/vouchers", post(reconciliation::ingest_voucher))
@@ -300,8 +304,23 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route("/merchants/me/network/my-supplier", get(compat_v3_pos_agent_buyer::get_my_supplier).put(compat_v3_pos_agent_buyer::get_my_supplier))
         // MCP alias bajo /api/v1/mcp (Agentic Commerce siempre activo)
         .route("/mcp", post(mcp::handle_mcp_rpc))
-        // Ecosistema Kuota 100% Rust: Landing, Studio, Growth y Contenido
-        .route("/public/complaints", get(landing::list_complaints).post(landing::create_complaint))
+        // Libro de Reclamaciones: el registro es público; el listado (PII) exige token de administración en el handler.
+        .route("/public/complaints", get(landing::list_complaints).post(landing::create_complaint));
+
+    // Simuladores de desarrollo: nunca montados en producción.
+    let api_v1 = if is_prod {
+        api_v1
+            .route("/dev/settle-pending", any(not_in_production))
+            .route("/agent/simulate-inbound", any(not_in_production))
+    } else {
+        api_v1
+            .route("/dev/settle-pending", post(compat_v3_pos_agent_buyer::dev_settle_pending))
+            .route("/agent/simulate-inbound", post(whatsapp::simulate_inbound))
+    };
+
+    // Superficies internas del ecosistema (Studio, Growth, Contenido, Office, CX, Archify):
+    // todas detrás de `security::admin_gate`. Los módulos apagados responden 503 FEATURE_OFF sin token.
+    let admin_v1: Router<Arc<AppState>> = Router::new()
         .route("/studio/overview", get(studio::get_overview))
         .route("/studio/theme", put(studio::update_theme))
         .route("/studio/orders/{order_id}/status", post(studio::update_order_status))
@@ -345,8 +364,8 @@ pub fn router(state: Arc<AppState>) -> Router {
             .route("/webhooks/openpay", any(|| feature_off("Openpay")))
     };
 
-    let api_v1 = if f.office {
-        api_v1
+    let (api_v1, admin_v1) = if f.office {
+        let admin_v1 = admin_v1
             .route("/office/overview", get(office::get_overview))
             .route("/office/golive-readiness", get(office::get_golive_readiness))
             .route("/office/merchants", get(office::list_merchants))
@@ -356,33 +375,44 @@ pub fn router(state: Arc<AppState>) -> Router {
             .route("/office/kyc/face-metrics", get(office::get_kyc_face_metrics))
             .route("/office/complaints/{sheet_number}/resolve", post(office::resolve_complaint))
             .route("/office/leads", post(office::create_lead))
-            .route("/office/leads/{lead_id}/stage", post(office::update_lead_stage))
+            .route("/office/leads/{lead_id}/stage", post(office::update_lead_stage));
+        (api_v1, admin_v1)
     } else {
-        api_v1.route("/office/{*rest}", any(|| feature_off("Kuota Office")))
+        (api_v1.route("/office/{*rest}", any(|| feature_off("Kuota Office"))), admin_v1)
     };
 
-    let api_v1 = if f.cx_voice {
-        api_v1
+    let (api_v1, admin_v1) = if f.cx_voice {
+        let admin_v1 = admin_v1
             .route("/cx/overview", get(cx::get_overview))
             .route("/cx/calls", post(cx::create_call))
             .route("/cx/calls/{call_id}/resolve", post(cx::resolve_call))
             .route("/cx/voice/turn", post(cx::process_voice_turn))
-            .route("/cx/livekit/token", post(cx::mint_livekit_token))
+            .route("/cx/livekit/token", post(cx::mint_livekit_token));
+        // Webhooks de LiveKit/SIP: llegan de proveedores externos, quedan fuera del gate de administración.
+        let api_v1 = api_v1
             .route("/cx/livekit/webhook", post(cx::ingest_livekit_or_sip_webhook))
-            .route("/cx/sip/event", post(cx::ingest_livekit_or_sip_webhook))
+            .route("/cx/sip/event", post(cx::ingest_livekit_or_sip_webhook));
+        (api_v1, admin_v1)
     } else {
-        api_v1.route("/cx/{*rest}", any(|| feature_off("Kuota CX Voz")))
+        (api_v1.route("/cx/{*rest}", any(|| feature_off("Kuota CX Voz"))), admin_v1)
     };
 
-    let api_v1 = if f.archify {
-        api_v1
+    let (api_v1, admin_v1) = if f.archify {
+        let admin_v1 = admin_v1
             .route("/archify/audits", get(archify::list_audits))
             .route("/archify/audits/run", post(archify::run_audit))
             .route("/archify/audits/{audit_id}/export", get(archify::export_audit_markdown))
-            .route("/archify/scan-url", post(archify::scan_live_url))
+            .route("/archify/scan-url", post(archify::scan_live_url));
+        (api_v1, admin_v1)
     } else {
-        api_v1.route("/archify/{*rest}", any(|| feature_off("Kuota Archify")))
+        (api_v1.route("/archify/{*rest}", any(|| feature_off("Kuota Archify"))), admin_v1)
     };
+
+    let admin_v1 = admin_v1.route_layer(axum::middleware::from_fn_with_state(
+        state.clone(),
+        crate::security::admin_gate,
+    ));
+    let api_v1 = api_v1.merge(admin_v1);
 
     let api_v1 = if !f.openwa {
         api_v1

@@ -38,3 +38,10 @@ Bloqueos que no son de código. Formato: qué se necesita, por qué bloquea, qu�
 - **Por qué no se cerró aquí:** es lógica nueva grande en el backend canónico; según el prompt maestro corresponde a streams con contrato (C3 identidad y roles, S6) y no a un parche fuera de proceso.
 - **Mientras tanto:** la migración `0160` ya crea las tablas en la base compartida, así que el port no necesita migración nueva.
 
+
+## B-05 · Portales demo Leptos sin token de administración
+
+- **Fecha:** 2026-12-31 (S0-sec)
+- **Qué cambió:** Studio, Growth, Contenido, Office, CX, Archify y el listado del Libro de Reclamaciones del motor Rust ahora piden `X-Admin-Token`. Las pestañas demo de `kuota-web` (Leptos/WASM) llaman a esas rutas sin token, así que en producción quedan vacías.
+- **Qué falta:** decidir entre dos caminos: un login real de operador para esos portales (contrato C3, roles), o retirar las pestañas demo de la build pública. No se tocó la interfaz original de Kuota App, que no usa esas rutas.
+- **Qué se necesita del dueño:** elegir uno de los dos caminos. El token `KUOTA_ADMIN_TOKEN` nunca va dentro del WASM público.
