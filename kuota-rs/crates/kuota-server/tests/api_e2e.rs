@@ -1593,6 +1593,14 @@ async fn launch_mode_blocks_sandbox_in_prod_and_gates_disabled_modules() {
     assert_eq!(deep["payments_live"], false);
     assert_eq!(deep["sandbox"], false);
 
+    // OTP honesto en producción: sin WhatsApp real responde 502 y nunca expone el código.
+    for path in ["/api/v1/onboarding/otp/send", "/api/v1/auth/pin/recover/otp/start"] {
+        let (st, _, otp) = json_call(&app, Method::POST, path, None, Some(json!({ "phone": "987654321" }))).await;
+        assert_eq!(st, StatusCode::BAD_GATEWAY, "{path} debe responder 502 sin entrega real");
+        assert_eq!(otp["error"]["code"], "OTP_DELIVERY_FAILED");
+        assert!(otp.get("dev_code").is_none(), "{path} no debe exponer dev_code en producción");
+    }
+
     let (st, _, sb_link) = json_call(
         &app,
         Method::POST,

@@ -8,6 +8,16 @@ fn opt_env(key: &str) -> Option<String> {
         .filter(|s| !s.is_empty())
 }
 
+/// Producción si `NODE_ENV` o `KUOTA_ENV` valen `production`, o si Railway reporta el entorno
+/// `production` (`RAILWAY_ENVIRONMENT_NAME`). El servicio Rust en Railway no define `NODE_ENV`,
+/// así que sin la señal de Railway el modo lanzamiento quedaría inactivo en producción.
+pub fn detect_production(node_env: Option<&str>, kuota_env: Option<&str>, railway_env: Option<&str>) -> bool {
+    [node_env, kuota_env, railway_env]
+        .into_iter()
+        .flatten()
+        .any(|v| v.trim().eq_ignore_ascii_case("production"))
+}
+
 fn feature_flag_env(key: &str, default_on: bool) -> bool {
     match opt_env(key).map(|v| v.to_lowercase()).as_deref() {
         Some("1" | "true" | "on") => true,
@@ -147,14 +157,17 @@ impl AppConfig {
         let migrations_dir = env::var("KUOTA_MIGRATIONS_DIR")
             .map(PathBuf::from)
             .unwrap_or_else(|_| PathBuf::from("../backend/migrations"));
-        let is_prod = matches!(
-            opt_env("NODE_ENV").or_else(|| opt_env("KUOTA_ENV")).map(|s| s.to_lowercase()).as_deref(),
-            Some("production")
+        let is_prod = detect_production(
+            opt_env("NODE_ENV").as_deref(),
+            opt_env("KUOTA_ENV").as_deref(),
+            opt_env("RAILWAY_ENVIRONMENT_NAME")
+                .or_else(|| opt_env("RAILWAY_ENVIRONMENT"))
+                .as_deref(),
         );
-        let sandbox_env_explicit_on = matches!(
-            opt_env("KUOTA_SANDBOX").map(|s| s.to_lowercase()).as_deref(),
-            Some("1" | "true")
-        );
+        // Cualquier valor de KUOTA_SANDBOX distinto de 0/false cuenta como "sandbox pedido".
+        let sandbox_env_explicit_on = opt_env("KUOTA_SANDBOX")
+            .map(|v| v != "0" && !v.eq_ignore_ascii_case("false"))
+            .unwrap_or(false);
         let sandbox_blocked = is_prod && sandbox_env_explicit_on;
         let sandbox = if is_prod {
             false
@@ -283,5 +296,20 @@ impl AppConfig {
         }
         let lower = self.pay360_base_url.to_lowercase();
         !lower.contains("sandbox") && !lower.contains("localhost") && !lower.contains("127.0.0.1")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::detect_production;
+
+    #[test]
+    fn detects_production_from_node_kuota_or_railway() {
+        assert!(detect_production(Some("production"), None, None));
+        assert!(detect_production(None, Some("PRODUCTION"), None));
+        // Railway en producción no define NODE_ENV: basta con RAILWAY_ENVIRONMENT_NAME.
+        assert!(detect_production(None, None, Some("production")));
+        assert!(!detect_production(None, None, None));
+        assert!(!detect_production(Some("development"), Some("test"), Some("staging")));
     }
 }

@@ -22,3 +22,19 @@ Bloqueos que no son de código. Formato: qué se necesita, por qué bloquea, qu�
 
 - **Fecha:** 2026-12-31
 - **Nota:** la migración de Modo Lanzamiento se renumeró de `0070` a `0160_v5_26_launch_mode.sql` en ambas carpetas para no chocar con los rangos reservados del prompt maestro (`0070`–`0159`). No requiere acción del dueño; queda registrado para que el coordinador no reasigne `0160`. El siguiente rango libre para streams nuevos empieza en `0161`.
+
+## B-03 · Estado real de producción (Railway, servicio `kuota-app`, leído el 2026-12-31)
+
+- **Lectura (solo nombres de variables, sin valores):** el servicio Rust no define `NODE_ENV` ni `KUOTA_ENV`; sí define `KUOTA_SANDBOX` (y `/api/v1/health/deep` responde `sandbox: true`) y Railway inyecta `RAILWAY_ENVIRONMENT_NAME`. No existen `WHATSAPP_PHONE_NUMBER_ID`, `WHATSAPP_ACCESS_TOKEN` ni `WHATSAPP_APP_SECRET`.
+- **Hallazgo de seguridad (producción actual, antes de esta rama):** el `send_otp` de Rust nunca envía el código y lo devuelve como `dev_code` en la respuesta cuando WhatsApp no está configurado; `/auth/pin/recover/otp/start` usa la misma función, y `verify_otp` acepta `123456` mientras `sandbox` sea `true`. Con solo conocer el celular de un comercio se puede restablecer su PIN. El código OTP además salía del reloj (predecible).
+- **Corrección en esta rama:** Rust detecta producción también por `RAILWAY_ENVIRONMENT_NAME=production`; en producción el OTP nunca expone `dev_code`, se envía por la plantilla AUTHENTICATION de Meta cuando hay credenciales, responde `502 OTP_DELIVERY_FAILED` si no hubo entrega, se genera con bytes aleatorios y el atajo `123456` queda solo fuera de producción.
+- **Qué se necesita del dueño:** cargar en Railway `WHATSAPP_PHONE_NUMBER_ID`, `WHATSAPP_ACCESS_TOKEN` y `WHATSAPP_APP_SECRET` con una plantilla `kuota_otp_auth` aprobada. Hasta entonces, al desplegar esta rama, **registro y recuperación de PIN por OTP responden 502 en producción**, y el webhook de WhatsApp responde 503 por falta de firma.
+- **Otros efectos del despliegue:** cobros con link en `503` (B-01) y módulos `CREDIT`, `CX_VOICE`, `OFFICE`, `ARCHIFY`, `OPENPAY`, `OPENWA`, `TIKTOK`, `FACE_MATCH` en `503 FEATURE_OFF` salvo que se activen con `KUOTA_FEATURE_*=1` en Railway.
+
+## B-04 · Paridad Rust de los frentes 2, 3 y 4
+
+- **Fecha:** 2026-12-31
+- **Qué falta:** `identity_level` en límites de cobro y crédito, topes de `otp_send_log` (60 s / 5 h / 10 día / global) y `usage_counters` con `GET /internal/costs` están implementados solo en Express. Rust (producción) tiene el OTP honesto de B-03 pero no esos topes ni niveles.
+- **Por qué no se cerró aquí:** es lógica nueva grande en el backend canónico; según el prompt maestro corresponde a streams con contrato (C3 identidad y roles, S6) y no a un parche fuera de proceso.
+- **Mientras tanto:** la migración `0160` ya crea las tablas en la base compartida, así que el port no necesita migración nueva.
+
