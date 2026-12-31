@@ -10,6 +10,7 @@
 //! - Guardrails duros de Agentic Commerce Fase 1 (límites obligatorios, tope por orden/mes, máx. 3 impagas).
 
 pub mod buyer_guardrails;
+pub mod contracts;
 pub mod domain;
 pub mod identity;
 pub mod lens;

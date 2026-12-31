@@ -10,3 +10,6 @@ description = "Motor de dominio compartido de Kuota Perú (native + WASM + Andro
 serde.workspace = true
 regex.workspace = true
 unicode-normalization.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true
