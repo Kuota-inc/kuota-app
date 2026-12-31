@@ -2,7 +2,9 @@
 import { Router } from 'express';
 import { normalizeDoc } from '../../security/identityDoc.js';
 import { paymentsDb as db, db as coreDb } from '../../db/client.js';
-import { config } from '../../security/config.js';
+import { config, isProductionEnv } from '../../security/config.js';
+import { sendOtpMessage, ServiceQuotaError } from '../../integrations/messaging.js';
+import { checkOtpSendAllowed, logOtpSend } from '../../services/otpGuard.service.js';
 import { randomInt } from 'node:crypto';
 import { hashPin, pinProblem, randomId, randomToken, safeEqual, sha256Hex } from '../../security/crypto.js';
 import { audit } from '../../security/audit.js';
@@ -23,7 +25,6 @@ import {
   setMerchantPinHash
 } from '../../security/auth.js';
 import { didit, diditRecoveryEnabled } from '../../integrations/didit.js';
-import { sendOtpMessage } from '../../integrations/messaging.js';
 import { checkAndLogDiditSession } from '../../security/diditGuard.js';
 import { alertMerchant, alertProvider } from '../../security/events.js';
 import { clientIp, fail } from '../../security/http.js';
@@ -278,10 +279,53 @@ pinRecoveryRouter.post('/pin/recover/otp/start', authLimiter, async (req, res) =
     return fail(res, 422, 'PHONE_INVALID', 'Ingresa un celular peruano válido de 9 dígitos.');
   }
   const phone = `+51${p9}`;
+  const ip = clientIp(req);
   const channel = req.body?.channel === 'SMS' ? 'SMS' : 'WHATSAPP';
+
+  // Frente 2: topes por teléfono (60 s, 5/h, 10/día) y tope global diario en otp_send_log.
+  const rate = await checkOtpSendAllowed(phone);
+  if (!rate.allowed) {
+    if (rate.retryAfterSec) res.setHeader('Retry-After', String(rate.retryAfterSec));
+    return fail(res, rate.status ?? 429, rate.code ?? 'OTP_RATE_LIMITED', rate.message ?? 'Demasiados intentos de envío.');
+  }
+
   const code = String(randomInt(100000, 1000000));
   const otpId = randomId('otp', 8);
   const expiresAt = addMinutes(new Date(), 10).toISOString();
+
+  let delivery;
+  try {
+    delivery = await sendOtpMessage(phone, code, channel);
+  } catch (err) {
+    if (err instanceof ServiceQuotaError) {
+      await logOtpSend({ phone, ip, purpose: 'PIN_RECOVER', provider: channel, delivered: false, simulated: false, errorCode: err.code });
+      return fail(res, 429, err.code, err.message);
+    }
+    throw err;
+  }
+
+  await logOtpSend({
+    phone,
+    ip,
+    purpose: 'PIN_RECOVER',
+    provider: delivery.provider,
+    delivered: delivery.delivered,
+    simulated: delivery.simulated,
+    errorCode: delivery.error_code ?? null
+  });
+
+  // En producción el código nunca sale en la respuesta y simulated:true jamás cuenta como entrega.
+  if (isProductionEnv() && (!delivery.delivered || delivery.simulated)) {
+    await audit({
+      actorType: 'SYSTEM',
+      action: 'PIN_RECOVERY_OTP_UNDELIVERED',
+      result: 'FAILED',
+      ip,
+      details: { channel, provider: delivery.provider, simulated: delivery.simulated, error_code: delivery.error_code ?? null, phone: `+51 ••• ••• ${p9.slice(-3)}` }
+    });
+    return fail(res, 502, 'OTP_DELIVERY_FAILED', 'No pudimos enviar el código de recuperación. Escríbenos por el WhatsApp oficial de soporte.');
+  }
+
   await coreDb
     .prepare(
       `INSERT INTO public.phone_otps (id, phone, purpose, code_hash, attempts, expires_at, created_at)
@@ -289,26 +333,13 @@ pinRecoveryRouter.post('/pin/recover/otp/start', authLimiter, async (req, res) =
     )
     .run(otpId, phone, sha256Hex(`${otpId}:${code}`), expiresAt, nowIso());
 
-  const delivery = await sendOtpMessage(phone, code, channel);
-  // En producción el código nunca sale en la respuesta, ni con sandbox activo. Si el canal real no
-  // entregó, se corta acá con un error claro y queda el rastro en la bitácora.
-  if (config.isProd && !delivery.delivered) {
-    await audit({
-      actorType: 'SYSTEM',
-      action: 'PIN_RECOVERY_OTP_UNDELIVERED',
-      result: 'FAILED',
-      ip: clientIp(req),
-      details: { channel, provider: delivery.provider, phone: `+51 ••• ••• ${p9.slice(-3)}` }
-    });
-    return fail(res, 502, 'OTP_DELIVERY_FAILED', 'No pudimos enviar el código de recuperación. Escríbenos por el WhatsApp oficial de soporte.');
-  }
-
-  const exposeCode = shouldExposeOtpCode({ nodeEnv: process.env.NODE_ENV, isProd: config.isProd, sandboxEnabled: config.sandboxEnabled });
+  const exposeCode = shouldExposeOtpCode({ nodeEnv: process.env.NODE_ENV, isProd: isProductionEnv(), sandboxEnabled: config.sandboxEnabled });
   res.status(201).json({
     otp_id: otpId,
     phone_masked: `+51 ••• ••• ${p9.slice(-3)}`,
     channel,
     delivered: delivery.delivered,
+    simulated: delivery.simulated,
     delivery_provider: delivery.provider,
     expires_at: expiresAt,
     ...(exposeCode ? { dev_code: code } : {})

@@ -61,6 +61,13 @@ pub async fn create_link(
     headers: HeaderMap,
     Json(body): Json<CreateLinkRequest>,
 ) -> impl IntoResponse {
+    if state.config.sandbox_blocked {
+        return api_error(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "SANDBOX_BLOCKED_IN_PRODUCTION",
+            "Cobros pausados: el servidor arrancó en modo degradado porque KUOTA_SANDBOX=1 está activo en producción.",
+        );
+    }
     let merchant_id = match require_session(&state, &headers, UserRole::Merchant).await {
         Ok(id) => id,
         Err(resp) => return resp,
@@ -140,11 +147,18 @@ pub async fn pay_link_sandbox(
     headers: HeaderMap,
     Path(link_id): Path<String>,
 ) -> impl IntoResponse {
-    if !state.config.sandbox {
+    if state.config.sandbox_blocked {
         return api_error(
-            StatusCode::FORBIDDEN,
+            StatusCode::SERVICE_UNAVAILABLE,
+            "SANDBOX_BLOCKED_IN_PRODUCTION",
+            "El simulador de pagos está bloqueado en producción (KUOTA_SANDBOX=1).",
+        );
+    }
+    if state.config.is_prod || !state.config.sandbox {
+        return api_error(
+            if state.config.is_prod { StatusCode::SERVICE_UNAVAILABLE } else { StatusCode::FORBIDDEN },
             "SANDBOX_DISABLED",
-            "El pago simulado solo está disponible en modo Sandbox.",
+            "El pago simulado solo está disponible fuera de producción en modo Sandbox.",
         );
     }
     let merchant_id = match require_session(&state, &headers, UserRole::Merchant).await {

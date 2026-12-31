@@ -6,6 +6,7 @@ import { useToast } from '../../components/toast-context';
 import { LoadState } from '../../components/LoadState';
 import { AnimatedAmount } from '../../components/AnimatedAmount';
 import { useDialog } from '../../hooks/useDialog';
+import { usePublicFeatures } from '../../hooks/usePublicFeatures';
 import { AiProductScannerModal } from '../../components/AiProductScannerModal';
 import {
   ArrowLeft,
@@ -62,6 +63,7 @@ export const MyProductsScreen: React.FC<MyProductsScreenProps> = ({
   initialActivateCode = null
 }) => {
   const toast = useToast();
+  const publicFeatures = usePublicFeatures();
   const [products, setProducts] = useState<V2ProductItem[]>([]);
   const [isFormal, setIsFormal] = useState(false);
   const [loading, setLoading] = useState(true);
@@ -154,8 +156,14 @@ export const MyProductsScreen: React.FC<MyProductsScreenProps> = ({
     }
   };
 
-  const agenticStore = products.find((p) => p.code === 'AGENTIC_STORE') ?? null;
-  const restProducts = products.filter((p) => p.code !== 'AGENTIC_STORE');
+  const visibleProducts = products.filter((p) => {
+    if (!publicFeatures.credit && (p.code === 'BNPL_DAILY' || p.code === 'LEVEL_CREDIT')) {
+      return false;
+    }
+    return true;
+  });
+  const agenticStore = visibleProducts.find((p) => p.code === 'AGENTIC_STORE') ?? null;
+  const restProducts = visibleProducts.filter((p) => p.code !== 'AGENTIC_STORE');
   const inUse = restProducts.filter((p) => p.status === 'ACTIVE');
   const available = restProducts.filter((p) => p.status === 'AVAILABLE' || p.status === 'REQUIRES_RUC');
   const upcoming = restProducts.filter((p) => p.status === 'UPCOMING');

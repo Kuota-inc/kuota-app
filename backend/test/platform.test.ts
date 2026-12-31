@@ -131,12 +131,13 @@ describe('Migraciones', () => {
         '0065_v5_25_expense_tags_note.sql',
         '0066_face_match.sql',
         '0068_v5_25_kyc_hardening_and_biometric_consent.sql',
-        '0069_v5_25_kyc_face_evaluations.sql'
+        '0069_v5_25_kyc_face_evaluations.sql',
+        '0160_v5_26_launch_mode.sql'
       ]
     );
     await migrate(db);
     const again = await db.get<{ n: number }>('SELECT COUNT(*) AS n FROM public.schema_migrations');
-    assert.equal(again!.n, 68);
+    assert.equal(again!.n, 69);
   });
 
   test('las tablas de dinero viven en el esquema payments', async () => {
@@ -212,6 +213,7 @@ describe('Aislamiento del módulo de pagos (roles)', () => {
 
 describe('Flujos del núcleo sobre Postgres', () => {
   test('inicio, catálogos y crédito de la cuenta demo', async () => {
+    await db.run("UPDATE public.merchant_profiles SET identity_level = 2 WHERE id = 'mer_carlos'");
     for (const url of ['/health', '/public/stats', '/catalogs/business-categories', '/merchants/me/home', '/merchants/me/kuotear', '/credit/line', '/credit/levels']) {
       const r = await call('GET', url);
       assert.equal(r.status, 200, url);

@@ -47,11 +47,12 @@ describe('Nivel 1 · Meta WhatsApp OTP Template (anti-#131047)', () => {
     assert.equal(otp.provider, 'META_WHATSAPP');
   });
 
-  test('sin credenciales Meta opera en sandbox limpio sin lanzar errores', async () => {
+  test('sin credenciales Meta opera en sandbox honesto (delivered: false, simulated: true) sin lanzar errores', async () => {
     delete process.env.WHATSAPP_PHONE_NUMBER_ID;
     delete process.env.WHATSAPP_ACCESS_TOKEN;
     const res = await sendOtpMessage('987654321', '123456', 'WHATSAPP');
-    assert.equal(res.delivered, true);
+    assert.equal(res.delivered, false);
+    assert.equal(res.simulated, true);
     assert.equal(res.provider, 'SANDBOX');
   });
 });

@@ -4,6 +4,7 @@
 // - Timeout 10 s; máximo 1 reintento solo en error de red o HTTP 5xx (nunca en 4xx).
 // - Nunca envía PII (DNI, nombre, teléfono ni correo): solo request_id opaco e imágenes.
 import { canonicalJson, hmac } from '../security/crypto.js';
+import { isLaunchFeatureEnabled } from '../security/features.js';
 
 const DEFAULT_TIMEOUT_MS = 10_000;
 
@@ -63,6 +64,7 @@ export class FaceVisionError extends Error {
 }
 
 export function faceMatchEnabled(): boolean {
+  if (!isLaunchFeatureEnabled('FACE_MATCH')) return false;
   const raw = (process.env.FACE_MATCH_ENABLED || '').trim().toLowerCase();
   return raw === '1' || raw === 'true';
 }

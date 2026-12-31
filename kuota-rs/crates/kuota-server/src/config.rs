@@ -8,6 +8,68 @@ fn opt_env(key: &str) -> Option<String> {
         .filter(|s| !s.is_empty())
 }
 
+fn feature_flag_env(key: &str, default_on: bool) -> bool {
+    match opt_env(key).map(|v| v.to_lowercase()).as_deref() {
+        Some("1" | "true" | "on") => true,
+        Some("0" | "false" | "off") => false,
+        _ => default_on,
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct LaunchFeatures {
+    pub cx_voice: bool,
+    pub openpay: bool,
+    pub openwa: bool,
+    pub face_match: bool,
+    pub tiktok: bool,
+    pub office: bool,
+    pub archify: bool,
+    pub credit: bool,
+}
+
+impl LaunchFeatures {
+    pub fn from_env(is_prod: bool) -> Self {
+        let default_on = !is_prod;
+        Self {
+            cx_voice: feature_flag_env("KUOTA_FEATURE_CX_VOICE", default_on),
+            openpay: feature_flag_env("KUOTA_FEATURE_OPENPAY", default_on),
+            openwa: feature_flag_env("KUOTA_FEATURE_OPENWA", default_on),
+            face_match: feature_flag_env("KUOTA_FEATURE_FACE_MATCH", default_on),
+            tiktok: feature_flag_env("KUOTA_FEATURE_TIKTOK", default_on),
+            office: feature_flag_env("KUOTA_FEATURE_OFFICE", default_on),
+            archify: feature_flag_env("KUOTA_FEATURE_ARCHIFY", default_on),
+            credit: feature_flag_env("KUOTA_FEATURE_CREDIT", default_on),
+        }
+    }
+
+    pub fn all_enabled() -> Self {
+        Self {
+            cx_voice: true,
+            openpay: true,
+            openwa: true,
+            face_match: true,
+            tiktok: true,
+            office: true,
+            archify: true,
+            credit: true,
+        }
+    }
+
+    pub fn launch_defaults() -> Self {
+        Self {
+            cx_voice: false,
+            openpay: false,
+            openwa: false,
+            face_match: false,
+            tiktok: false,
+            office: false,
+            archify: false,
+            credit: false,
+        }
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct AppConfig {
     pub host: String,
@@ -16,7 +78,10 @@ pub struct AppConfig {
     pub database_url: Option<String>,
     pub migrate_database_url: Option<String>,
     pub migrations_dir: PathBuf,
+    pub is_prod: bool,
     pub sandbox: bool,
+    pub sandbox_blocked: bool,
+    pub features: LaunchFeatures,
     pub session_secret: String,
     pub pin_pepper: String,
     pub audit_secret: String,
@@ -44,6 +109,7 @@ pub struct AppConfig {
     pub whatsapp_access_token: Option<String>,
     pub gemini_api_key: Option<String>,
     pub pay360_api_key: Option<String>,
+    pub pay360_base_url: String,
     // Kuota CX (LiveKit WebRTC / VoIP)
     pub livekit_url: String,
     pub livekit_api_key: Option<String>,
@@ -81,9 +147,25 @@ impl AppConfig {
         let migrations_dir = env::var("KUOTA_MIGRATIONS_DIR")
             .map(PathBuf::from)
             .unwrap_or_else(|_| PathBuf::from("../backend/migrations"));
-        let sandbox = env::var("KUOTA_SANDBOX")
-            .map(|v| v != "0" && !v.eq_ignore_ascii_case("false"))
-            .unwrap_or(true);
+        let is_prod = matches!(
+            opt_env("NODE_ENV").or_else(|| opt_env("KUOTA_ENV")).map(|s| s.to_lowercase()).as_deref(),
+            Some("production")
+        );
+        let sandbox_env_explicit_on = matches!(
+            opt_env("KUOTA_SANDBOX").map(|s| s.to_lowercase()).as_deref(),
+            Some("1" | "true")
+        );
+        let sandbox_blocked = is_prod && sandbox_env_explicit_on;
+        let sandbox = if is_prod {
+            false
+        } else {
+            env::var("KUOTA_SANDBOX")
+                .map(|v| v != "0" && !v.eq_ignore_ascii_case("false"))
+                .unwrap_or(true)
+        };
+        let features = LaunchFeatures::from_env(is_prod);
+        let pay360_base_url = opt_env("KUOTA_360PAY_BASE_URL")
+            .unwrap_or_else(|| "https://sandbox.api.360pay.pe/v1".into());
         let session_secret = env::var("KUOTA_SESSION_SECRET")
             .unwrap_or_else(|_| "kuota-rust-dev-session-secret-change-in-prod".into());
         let pin_pepper = env::var("KUOTA_PIN_PEPPER")
@@ -107,7 +189,10 @@ impl AppConfig {
             database_url,
             migrate_database_url,
             migrations_dir,
+            is_prod,
             sandbox,
+            sandbox_blocked,
+            features,
             session_secret,
             pin_pepper,
             audit_secret,
@@ -162,6 +247,7 @@ impl AppConfig {
             whatsapp_access_token: opt_env("WHATSAPP_ACCESS_TOKEN"),
             gemini_api_key: opt_env("GEMINI_API_KEY"),
             pay360_api_key: opt_env("KUOTA_360PAY_API_KEY"),
+            pay360_base_url,
             livekit_url: opt_env("LIVEKIT_URL").unwrap_or_else(|| "wss://cx.kuota.pro".into()),
             livekit_api_key: opt_env("LIVEKIT_API_KEY"),
             livekit_api_secret: opt_env("LIVEKIT_API_SECRET"),
@@ -189,5 +275,13 @@ impl AppConfig {
 
     pub fn livekit_live(&self) -> bool {
         self.livekit_api_key.is_some() && self.livekit_api_secret.is_some()
+    }
+
+    pub fn payments_live(&self) -> bool {
+        if self.pay360_api_key.is_none() {
+            return false;
+        }
+        let lower = self.pay360_base_url.to_lowercase();
+        !lower.contains("sandbox") && !lower.contains("localhost") && !lower.contains("127.0.0.1")
     }
 }

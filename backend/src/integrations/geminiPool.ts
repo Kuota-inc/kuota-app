@@ -4,6 +4,8 @@
 //  2) Rechazo HTTP 400 `INVALID_ARGUMENT` cuando se envía `thinkingBudget: 0` a modelos Gemini 3.5 con razonamiento obligatorio -> usa `thinkingBudget: 128` (1.57 s medidos en producción).
 //  3) Rotación round-robin + failover instantáneo (< 100 ms) entre múltiples claves de distintos proyectos GCP (`GEMINI_API_KEYS` + `GEMINI_API_KEY`) ante picos 429 / 503, filtrando siempre bloques internos `{ thought: true }`.
 
+import { consumeServiceQuota, ServiceQuotaError } from '../services/usageCaps.service.js';
+
 export const DEFAULT_GEMINI_MODEL = 'gemini-3.5-flash-lite';
 
 const FALLBACK_GEMINI_MODELS = [
@@ -154,6 +156,8 @@ export interface GeminiPoolCallOptions {
   thinkingBudget?: number; // default 128 (> 0 para compatibilidad con Gemini 3.5)
   timeoutMs?: number;
   merchantCustomKey?: string | null;
+  merchantId?: string | null;
+  skipQuota?: boolean;
 }
 
 export interface GeminiPoolCallResult {
@@ -167,18 +171,39 @@ export interface GeminiPoolCallResult {
  * Ejecuta `generateContent` rotando claves y modelos automáticamente ante errores 404/429/500/503/timeout.
  */
 export async function callGeminiWithPool(opts: GeminiPoolCallOptions): Promise<GeminiPoolCallResult | null> {
+  const hasMerchantKey = isLikelyGeminiApiKey(opts.merchantCustomKey);
   const keys = resolveGeminiKeyPool(opts.merchantCustomKey);
   if (keys.length === 0) return null;
+
+  // Frente 4: si se usa la clave de plataforma (comercio sin clave propia), contabilizar ANTES de salir a la red.
+  // Si el comercio configuró su propia clave Gemini (`ai_api_key_enc`), se prioriza sin descontar cuota de plataforma.
+  if (!opts.skipQuota && !hasMerchantKey) {
+    await consumeServiceQuota({
+      merchantId: opts.merchantId ?? '__platform__',
+      service: 'GEMINI',
+      usesPlatformCredential: true
+    });
+  }
 
   const models = buildGeminiModelCascade(opts.preferredModel);
   const useJsonMime = opts.jsonMode !== false && (!opts.tools || opts.tools.length === 0);
   const budget = typeof opts.thinkingBudget === 'number' && opts.thinkingBudget >= 64 ? opts.thinkingBudget : 128;
   const perAttemptTimeoutMs = Math.max(3000, Math.min(14_000, opts.timeoutMs ?? 9500));
+  let platformQuotaConsumedOnFallback = !hasMerchantKey;
 
   for (const model of models) {
     // Probar hasta 3 claves distintas del pool por modelo si ocurre 429/403/503
     const maxKeysForModel = Math.min(keys.length, 3);
     for (let kIdx = 0; kIdx < maxKeysForModel; kIdx++) {
+      // Si la clave propia del comercio falló y caemos al pool de plataforma, contar contra el comercio antes de salir.
+      if (!opts.skipQuota && hasMerchantKey && kIdx > 0 && !platformQuotaConsumedOnFallback) {
+        await consumeServiceQuota({
+          merchantId: opts.merchantId ?? '__platform__',
+          service: 'GEMINI',
+          usesPlatformCredential: true
+        });
+        platformQuotaConsumedOnFallback = true;
+      }
       const apiKey = keys[kIdx]!;
       const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`;
 
@@ -254,7 +279,8 @@ export async function callGeminiWithPool(opts: GeminiPoolCallOptions): Promise<G
           json: parsed,
           rawResponse: data
         };
-      } catch {
+      } catch (err) {
+        if (err instanceof ServiceQuotaError) throw err;
         // Timeout o error de red -> probar siguiente clave / modelo
         continue;
       }

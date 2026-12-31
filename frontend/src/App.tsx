@@ -65,6 +65,7 @@ import { v3Api } from './api/v3';
 import { deviceId, forgetSession, isCancelled, logout as logoutPayments, unlockWithPin } from './api/payments';
 import { useDeviceMode } from './hooks/useDeviceMode';
 import { useConsumerHardware } from './hooks/useConsumerHardware';
+import { usePublicFeatures } from './hooks/usePublicFeatures';
 import { useDialog } from './hooks/useDialog';
 import { identifyUser, initAnalytics, resetUser, track, trackScreen } from './lib/analytics';
 
@@ -178,6 +179,7 @@ function AppShell() {
   const [isNotificationsOpen, setIsNotificationsOpen] = useState<boolean>(false);
   const [notificationsSeen, setNotificationsSeen] = useState<boolean>(false);
   const [sessionId, setSessionId] = useState<string>('ses_v2_default');
+  const publicFeatures = usePublicFeatures();
   const device = useDeviceMode();
   useConsumerHardware();
   const appToast = useToast();
@@ -949,11 +951,15 @@ function AppShell() {
               } else if (code === 'AGENTIC_STORE') {
                 goTo('agentic_store');
               } else if (code === 'BNPL_DAILY') {
-                setPhase4Tab('bnpl');
-                goTo('phase4_hub');
+                if (publicFeatures.credit) {
+                  setPhase4Tab('bnpl');
+                  goTo('phase4_hub');
+                }
               } else if (code === 'LEVEL_CREDIT') {
-                setPhase4Tab('credit');
-                goTo('phase4_hub');
+                if (publicFeatures.credit) {
+                  setPhase4Tab('credit');
+                  goTo('phase4_hub');
+                }
               } else {
                 setProfileFocus('validator');
                 goTo('dashboard');

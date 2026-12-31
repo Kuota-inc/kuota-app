@@ -92,8 +92,8 @@ describe('Proveedor: Inicio y Conciliación (Kuota Payments + aKuotas!)', () => 
     const accessToken = paySes.body.access_token as string;
     const identityToken = paySes.body.identity_token as string;
 
-    // Activar Kuota Payments para el comercio del proveedor
-    await paymentsDb.run('UPDATE merchant_profiles SET payments_active = TRUE, ruc_verified = TRUE WHERE id = ?', merchantId);
+    // Activar Kuota Payments para el comercio del proveedor (Nivel 1 verificado para emitir cobros)
+    await paymentsDb.run('UPDATE merchant_profiles SET payments_active = TRUE, ruc_verified = TRUE, identity_level = 1 WHERE id = ?', merchantId);
 
     const authHeaders = {
       Authorization: `Bearer ${accessToken}`,

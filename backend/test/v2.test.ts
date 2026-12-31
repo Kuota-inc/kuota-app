@@ -21,7 +21,7 @@ process.env.NODE_ENV = 'test';
 const { useTestDatabase } = await import('./helpers.js');
 const dropTestDatabase = await useTestDatabase();
 const { createApp } = await import('../src/app.js');
-const { closeDatabases } = await import('../src/db/database.js');
+const { db, closeDatabases } = await import('../src/db/database.js');
 const { secrets } = await import('../src/security/config.js');
 
 let base = '';
@@ -282,6 +282,9 @@ describe('Kuota App v2 — Comercio unificado, Agente, Boletas y Comprador', () 
       Authorization: `Bearer ${sess.body.access_token}`
     };
 
+    // Frente 3: otorgar Nivel 1 verificado al comercio formalizado de prueba antes de crear cobros.
+    await db.run('UPDATE merchant_profiles SET identity_level = 1 WHERE id = ?', merchantId);
+
     // Crear producto en Mi catálogo (V5) para validar cruce automático en V2
     const prodDenim = await call('POST', '/merchants/me/products', { name: 'Casaca Denim', price_cents: 12000 }, merchantHeaders);
     assert.equal(prodDenim.status, 201);
@@ -541,7 +544,8 @@ describe('Kuota App v2 — Comercio unificado, Agente, Boletas y Comprador', () 
     const staleMe = await call('GET', '/buyer/me', undefined, oldBuyerHeaders);
     assert.equal(staleMe.status, 401);
 
-    // APK-056 recuperación de PIN por OTP (restaura PIN para Comercio + Comprador)
+    // APK-056 recuperación de PIN por OTP (restaura PIN para Comercio + Comprador; simula >60 s desde el OTP de registro)
+    await db.run("DELETE FROM public.otp_send_log WHERE phone = '+51988112233'");
     const recStart = await call('POST', '/auth/pin/recover/otp/start', { phone: '988112233' });
     assert.equal(recStart.status, 201);
     assert.ok(recStart.body.dev_code);
@@ -685,6 +689,7 @@ describe('Kuota App v2 — Comercio unificado, Agente, Boletas y Comprador', () 
     assert.equal(sess2.status, 201);
     m2Headers['X-Merchant-Token'] = sess2.body.identity_token;
     const bearer2 = { ...m2Headers, Authorization: `Bearer ${sess2.body.access_token}` };
+    await db.run('UPDATE merchant_profiles SET identity_level = 1 WHERE id = ?', comp2.body.merchant_id);
     const link2 = await call(
       'POST',
       '/payment-links',

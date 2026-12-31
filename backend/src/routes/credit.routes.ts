@@ -9,6 +9,7 @@ import { integrityGate, verifyIntegrityToken } from '../security/playIntegrity.j
 import { checkPin } from '../security/auth.js';
 import { audit } from '../security/audit.js';
 import { clientIp, headerString } from '../security/http.js';
+import { identityLevelOf } from '../security/limits.js';
 import { reconciliationCircuitBreaker } from '../security/reconciliation.js';
 
 // Pagar una cuota o liquidar una compra solo marca la deuda como pagada: no mueve dinero. Con dinero real eso regalaría
@@ -75,6 +76,15 @@ function resolveProviderInfo(purchase: any) {
 // PRD 10: Mi línea de crédito
 creditRouter.get('/line', async (req, res) => {
   const merchant = await getMerchantProfile(req);
+  const identityLevel = identityLevelOf(merchant as { identity_level?: number | null });
+  if (identityLevel < 2) {
+    return res.status(403).json({
+      error: {
+        code: 'IDENTITY_LEVEL_2_REQUIRED',
+        message: 'Para acceder a una línea de crédito necesitas identidad Nivel 2 (prueba de vida Didit aprobada, RUC validado y cuenta de abono).'
+      }
+    });
+  }
   const line = await db.prepare('SELECT * FROM credit_lines WHERE merchant_id = ?').get(merchant.id) as any;
   const level = await db.prepare('SELECT * FROM credit_levels WHERE level = ?').get(line?.level || 1) as any;
   const nextLevel = await db.prepare('SELECT * FROM credit_levels WHERE level = ?').get((line?.level || 1) + 1) as any;
@@ -178,6 +188,15 @@ creditRouter.post('/simulations', async (req, res) => {
 // P2P aKuotas: crear nueva compra al crédito
 creditRouter.post('/purchases', async (req, res) => {
   const merchant = await getMerchantProfile(req);
+  // Frente 3: exigir identity_level = 2 para otorgar línea y desembolsar compras al crédito.
+  if (identityLevelOf(merchant as { identity_level?: number | null }) < 2) {
+    return res.status(403).json({
+      error: {
+        code: 'IDENTITY_LEVEL_2_REQUIRED',
+        message: 'Solo los comercios con identidad Nivel 2 (Didit aprobado, RUC validado y cuenta de abono titular) pueden solicitar crédito.'
+      }
+    });
+  }
   const { provider_id, total_cents, installments = 3, integrity_token, integrity_nonce, pin, idempotency_key } = req.body ?? {};
 
   // Idempotency key: required, opaque string ≤ 64 chars from the client.

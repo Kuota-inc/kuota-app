@@ -202,6 +202,10 @@ pub struct DeepHealthResponse {
     pub storage_mode: String,
     pub sandbox: bool,
     #[serde(default)]
+    pub payments_live: bool,
+    #[serde(default)]
+    pub sandbox_blocked: bool,
+    #[serde(default)]
     pub migrations_applied: usize,
     pub active_sse_connections: usize,
     pub max_sse_connections: usize,

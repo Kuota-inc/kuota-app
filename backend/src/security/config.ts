@@ -10,6 +10,35 @@ import path from 'path';
 
 export const isProd = process.env.NODE_ENV === 'production';
 
+let isProdOverride: boolean | undefined;
+let sandboxEnabledOverride: boolean | undefined;
+
+/** Evaluación dinámica del entorno (permite pruebas sin reinicio de proceso). */
+export function isProductionEnv(): boolean {
+  return isProdOverride ?? process.env.NODE_ENV === 'production';
+}
+
+/**
+ * Frente 1 (Modo Lanzamiento): si NODE_ENV=production y KUOTA_SANDBOX=1,
+ * el proceso arranca en modo degradado con el simulador bloqueado (503).
+ */
+export function isSandboxBlocked(): boolean {
+  return isProductionEnv() && process.env.KUOTA_SANDBOX === '1';
+}
+
+/** El simulador de pagos solo puede activarse fuera de producción. */
+export function isSandboxEnabled(): boolean {
+  if (isProductionEnv()) return false;
+  if (sandboxEnabledOverride !== undefined) return sandboxEnabledOverride;
+  return process.env.KUOTA_SANDBOX !== '0';
+}
+
+/** 360pay de producción: API key presente y URL que no es el sandbox ni un simulador local. */
+export function liveGateway(): boolean {
+  const url = process.env.KUOTA_360PAY_BASE_URL || 'https://sandbox.api.360pay.pe/v1';
+  return Boolean((process.env.KUOTA_360PAY_API_KEY || '').trim()) && !/sandbox|localhost|127\.0\.0\.1/i.test(url);
+}
+
 export interface Secrets {
   /** Firma de links de cobro (integridad de monto, titular y vencimiento). */
   linkSigningKey: string;
@@ -72,12 +101,6 @@ function intEnv(name: string, fallback: number): number {
   return Number.isInteger(n) && n > 0 ? n : fallback;
 }
 
-/** 360pay de producción: API key presente y URL que no es el sandbox ni un simulador local. */
-function liveGateway(): boolean {
-  const url = process.env.KUOTA_360PAY_BASE_URL || 'https://sandbox.api.360pay.pe/v1';
-  return !!process.env.KUOTA_360PAY_API_KEY && !/sandbox|localhost|127\.0\.0\.1/i.test(url);
-}
-
 const DEV_ORIGINS = ['http://localhost:5173', 'http://127.0.0.1:5173', 'http://localhost', 'capacitor://localhost'];
 const PUBLIC_KUOTA_ORIGINS = [
   'https://kuota.pro',
@@ -87,14 +110,25 @@ const PUBLIC_KUOTA_ORIGINS = [
 ];
 
 export const config = {
-  isProd,
+  get isProd(): boolean {
+    return isProductionEnv();
+  },
+  set isProd(v: boolean) {
+    isProdOverride = v === (process.env.NODE_ENV === 'production') ? undefined : v;
+  },
   /** Comisión por cobro en puntos básicos (100 = 1 %). Configurable con KUOTA_FEE_BPS hasta cerrar el tarifario con 360pay. */
   feeBps: Math.min(intEnv('KUOTA_FEE_BPS', 100), 1000),
-  /** Simulador de 360pay (pago del cliente): solo fuera de producción. */
-  // En producción solo con KUOTA_SANDBOX=1 explícito (fase de pruebas sin pasarela real):
-  // mientras esté activo, cualquiera con el código de un link puede marcarlo como pagado.
-  // Nunca con la pasarela de 360pay de producción conectada: el simulador permitiría marcar cobros reales como pagados.
-  sandboxEnabled: isProd ? process.env.KUOTA_SANDBOX === '1' && !liveGateway() : process.env.KUOTA_SANDBOX !== '0',
+  /** Simulador de 360pay (pago del cliente): estrictamente deshabilitado en producción. */
+  get sandboxEnabled(): boolean {
+    return isSandboxEnabled();
+  },
+  set sandboxEnabled(v: boolean) {
+    sandboxEnabledOverride = v === (process.env.KUOTA_SANDBOX !== '0') ? undefined : v;
+  },
+  /** Modo degradado en producción cuando KUOTA_SANDBOX=1 fue configurado por error. */
+  get sandboxBlocked(): boolean {
+    return isSandboxBlocked();
+  },
   /** Base pública de la página de pago a la que apunta el link y el QR. */
   payBaseUrl: (process.env.KUOTA_PAY_BASE_URL || 'http://localhost:5173/pay').replace(/\/+$/, ''),
   // El APK carga la app desde https://localhost (WebView con esquema https): ese origen se acepta
@@ -170,15 +204,20 @@ export function isAllowedOrigin(origin: string): boolean {
  * Aquí se validan el resto de las variables críticas de operación.
  */
 export function assertProductionEnv(): void {
-  if (!isProd) return;
+  if (!isProductionEnv()) return;
 
-  // Modo sandbox/beta explícito sin pasarela real (KUOTA_SANDBOX=1 && !liveGateway()):
-  // exige https:// en KUOTA_PAY_BASE_URL pero permite pruebas sin secretos externos de Didit/Play Integrity.
-  if (config.sandboxEnabled) {
-    if (!config.payBaseUrl.startsWith('https://')) {
-      throw new Error(`[CONFIG] KUOTA_PAY_BASE_URL debe usar https:// en producción (actual: ${config.payBaseUrl}).`);
-    }
-    console.warn('[CONFIG] Ejecutando en modo SANDBOX explícito (KUOTA_SANDBOX=1, sin pasarela real). Desactivar antes de operar con dinero real.');
+  // Frente 1 · Modo Lanzamiento: si NODE_ENV=production y KUOTA_SANDBOX=1, arrancar en modo degradado
+  // registrando un error crítico y bloqueando con 503 cualquier endpoint que marque un pago como pagado.
+  if (isSandboxBlocked()) {
+    console.error(
+      JSON.stringify({
+        ts: new Date().toISOString(),
+        level: 'critical',
+        event: 'sandbox_blocked_in_production',
+        sandbox_blocked: true,
+        msg: '[CONFIG-CRITICO] KUOTA_SANDBOX=1 está prohibido en producción. El servidor arranca en modo degradado: el simulador y el marcado de pagos responden 503 hasta retirar KUOTA_SANDBOX=1.'
+      })
+    );
     return;
   }
 

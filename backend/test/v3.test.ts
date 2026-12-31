@@ -113,6 +113,8 @@ async function createMerchant(opts: { dni: string; phone: string; fullName: stri
   assert.equal(done.status, 201);
   const pinRes = await call('POST', `/onboarding/sessions/${sid}/security-pin`, { pin: opts.pin }, { 'X-Device-Id': opts.deviceId });
   assert.equal(pinRes.status, 200);
+  // Frente 3: los comercios E2E de Fase 3/4 operan cobros ampliados y crédito (Nivel 2).
+  await db.run("UPDATE merchant_profiles SET kyc_status = 'APPROVED', identity_level = 2 WHERE id = ?", done.body.merchant_id);
   return {
     id: done.body.merchant_id as string,
     headers: {
@@ -1138,10 +1140,11 @@ describe('Kuota App v3 — Fases 3 y 4 completas', () => {
     assert.equal(ov.body.openwa, undefined);
     assert.equal(ov.body.config.whatsapp_connected, true);
 
-    // 5. Envío de confirmación vía /agent/whatsapp/test
+    // 5. Envío de confirmación vía /agent/whatsapp/test (sin credenciales Meta reales, reporta SANDBOX honesto)
     const testWa = await call('POST', '/agent/whatsapp/test', { to_phone: '933643445' }, merchantA.headers);
     assert.equal(testWa.status, 200);
-    assert.equal(testWa.body.delivered, true);
+    assert.equal(testWa.body.delivered, false);
+    assert.equal(testWa.body.provider, 'SANDBOX');
 
     // 6. Desconectar limpiamente y reactivar para pruebas siguientes
     const disc = await call('POST', '/agent/whatsapp/disconnect', {}, merchantA.headers);

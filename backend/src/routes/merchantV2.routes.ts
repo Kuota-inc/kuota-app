@@ -16,6 +16,7 @@ import { decodeBase64Image } from '../services/dniOcr.service.js';
 import { startVerification } from '../services/kyc.service.js';
 import { evaluateFaceMatch, revokeBiometricConsent } from '../services/faceMatch.service.js';
 import { faceMatchEnabled } from '../integrations/faceVision.js';
+import { syncMerchantIdentityLevel } from '../services/kyc.service.js';
 import { recordLegalConsent } from './legal.routes.js';
 import { checkPin, revokeAllRefreshTokens, revokeBiometricKeys, revokeIdentityTokens, revokeSessions } from '../security/auth.js';
 import { audit } from '../security/audit.js';
@@ -1108,6 +1109,10 @@ merchantV2Router.post('/formalize', v2SensitiveLimiter, async (req, res) => {
       merchant.id
     );
 
+  if (autoApproved) {
+    await syncMerchantIdentityLevel(merchant.id);
+  }
+
   // Calcular ahorro estimado real vs POS tradicional 3.45 % (APK-049)
   const monthlyStats = (await db
     .prepare('SELECT coalesce(sum(amount_cents), 0) AS total FROM sales WHERE merchant_id = ? AND verified = 1')
@@ -1294,6 +1299,7 @@ merchantV2Router.put('/settlement-account', v2SensitiveLimiter, async (req, res)
        WHERE id = ?`
     )
     .run(bank, accountType, cci, masked, merchant.id);
+  await syncMerchantIdentityLevel(merchant.id);
   await audit({
     actorType: 'MERCHANT',
     actorId: merchant.id,
@@ -1760,16 +1766,22 @@ merchantV2Router.post('/kyc/documents', selfKycLimiter, async (req, res) => {
       kyc.id
     );
 
-  if (nextStatus === 'APPROVED' || officialName) {
+  const achievedLevel1 = reniecVerified && Boolean(req.body?.biometric_consent_accepted === true || req.body?.biometric_face_consent === true);
+  if (nextStatus === 'APPROVED' || achievedLevel1 || officialName) {
     await db
       .prepare(
         `UPDATE merchant_profiles
          SET kyc_status = CASE WHEN ? = 'APPROVED' THEN 'APPROVED' ELSE kyc_status END,
+             identity_level = CASE
+               WHEN ? = 'APPROVED' AND ruc_verified = TRUE AND settlement_account_masked IS NOT NULL THEN 2
+               WHEN ? = 'APPROVED' OR ? = TRUE THEN GREATEST(identity_level, 1)
+               ELSE identity_level
+             END,
              full_name = COALESCE(?, full_name),
              updated_at = utc_now_text()
          WHERE id = ?`
       )
-      .run(nextStatus, officialName, merchant.id);
+      .run(nextStatus, nextStatus, nextStatus, achievedLevel1, officialName, merchant.id);
   }
 
   await audit({

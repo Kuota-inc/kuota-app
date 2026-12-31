@@ -20,12 +20,23 @@ pub mod store;
 pub mod studio;
 pub mod whatsapp;
 
+use crate::security::api_error;
 use crate::state::AppState;
 use axum::{
     extract::DefaultBodyLimit,
-    routing::{delete, get, patch, post, put},
+    http::StatusCode,
+    response::IntoResponse,
+    routing::{any, delete, get, patch, post, put},
     Router,
 };
+
+async fn feature_off(label: &'static str) -> impl IntoResponse {
+    api_error(
+        StatusCode::SERVICE_UNAVAILABLE,
+        "FEATURE_OFF",
+        &format!("{label} no está habilitado en esta etapa de lanzamiento de Kuota."),
+    )
+}
 use std::sync::Arc;
 use tower_http::{
     limit::RequestBodyLimitLayer,
@@ -37,6 +48,7 @@ pub fn router(state: Arc<AppState>) -> Router {
         // Salud, estadísticas reales, FAQ, Legal, Catálogos y Geo
         .route("/health", get(health::health_ok))
         .route("/health/deep", get(health::health_deep))
+        .route("/public/features", get(health::public_features))
         .route("/public/stats", get(health::public_stats))
         .route("/public/faq", get(health::public_faq))
         .route("/faq", get(compat_auth::get_faq_v2))
@@ -280,43 +292,19 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route("/buyer/mandates/{id}/revoke", post(compat_v3_pos_agent_buyer::buyer_simple_ok))
         .route("/buyer/wallet/txns", get(compat_v3_pos_agent_buyer::buyer_empty_list))
         .route("/buyer/agent/orders", get(compat_v3_pos_agent_buyer::buyer_empty_list))
-        // Fase 4: Cashback, Red de Proveedores, BNPL 0% y Crédito por Niveles
+        // Fase 4: Cashback y Red de Proveedores (BNPL/Crédito y Openpay se montan solo si su bandera está activa)
         .route("/merchants/me/phase4/summary", get(compat_v3_pos_agent_buyer::phase4_summary))
         .route("/merchants/me/cashback", get(compat_v3_pos_agent_buyer::get_cashback))
         .route("/merchants/me/cashback/withdraw", post(compat_v3_pos_agent_buyer::buyer_simple_ok))
         .route("/merchants/me/network/suppliers", get(compat_v3_pos_agent_buyer::get_network_suppliers))
         .route("/merchants/me/network/my-supplier", get(compat_v3_pos_agent_buyer::get_my_supplier).put(compat_v3_pos_agent_buyer::get_my_supplier))
-        .route("/merchants/me/bnpl", get(compat_v3_pos_agent_buyer::get_bnpl))
-        .route("/merchants/me/bnpl/orders", post(compat_v3_pos_agent_buyer::buyer_simple_ok))
-        .route("/merchants/me/bnpl/orders/{id}/pay", post(compat_v3_pos_agent_buyer::buyer_simple_ok))
-        .route("/merchants/me/bnpl/orders/{id}/convert", post(compat_v3_pos_agent_buyer::buyer_simple_ok))
-        .route("/credit/line", get(compat_v3_pos_agent_buyer::get_credit_line))
-        .route("/credit/levels", get(compat_v3_pos_agent_buyer::get_credit_levels))
-        .route("/credit/score/me", get(compat_v3_pos_agent_buyer::get_credit_score))
-        .route("/credit/scoring/signals", post(compat_v3_pos_agent_buyer::buyer_simple_ok))
-        .route("/credit/purchases/active", get(compat_v3_pos_agent_buyer::get_active_credit_purchase))
-        .route("/credit/simulations", post(compat_v3_pos_agent_buyer::simulate_credit))
-        .route("/credit/purchases", post(compat_v3_pos_agent_buyer::buyer_simple_ok))
-        .route("/credit/installments/{id}/pay", post(compat_v3_pos_agent_buyer::buyer_simple_ok))
-        .route("/credit/purchases/{id}/settle", post(compat_v3_pos_agent_buyer::buyer_simple_ok))
-        .route("/sandbox/openpay/pay", post(compat_v3_pos_agent_buyer::buyer_simple_ok))
-        // MCP alias bajo /api/v1/mcp
+        // MCP alias bajo /api/v1/mcp (Agentic Commerce siempre activo)
         .route("/mcp", post(mcp::handle_mcp_rpc))
-        // Ecosistema Kuota 100% Rust: Landing, Studio, Office, Growth, Contenido, CX y Archify
+        // Ecosistema Kuota 100% Rust: Landing, Studio, Growth y Contenido
         .route("/public/complaints", get(landing::list_complaints).post(landing::create_complaint))
         .route("/studio/overview", get(studio::get_overview))
         .route("/studio/theme", put(studio::update_theme))
         .route("/studio/orders/{order_id}/status", post(studio::update_order_status))
-        .route("/office/overview", get(office::get_overview))
-        .route("/office/golive-readiness", get(office::get_golive_readiness))
-        .route("/office/merchants", get(office::list_merchants))
-        .route("/office/merchants/{merchant_id}/plan", post(office::update_merchant_plan))
-        .route("/office/merchants/{merchant_id}/kyc-approve", post(office::approve_merchant_kyc))
-        .route("/office/merchants/{merchant_id}/kyc-review", post(office::review_merchant_kyc))
-        .route("/office/kyc/face-metrics", get(office::get_kyc_face_metrics))
-        .route("/office/complaints/{sheet_number}/resolve", post(office::resolve_complaint))
-        .route("/office/leads", post(office::create_lead))
-        .route("/office/leads/{lead_id}/stage", post(office::update_lead_stage))
         .route("/growth/overview", get(growth::get_overview))
         .route("/growth/campaigns", post(growth::create_campaign))
         .route("/growth/campaigns/{campaign_id}/redeem", post(growth::redeem_campaign))
@@ -324,18 +312,93 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route("/growth/leads/{lead_id}/stage", post(growth::update_lead_stage))
         .route("/contenido/posts", get(contenido::list_posts).post(contenido::create_post))
         .route("/contenido/posts/{post_id}/status", post(contenido::update_post_status))
-        .route("/contenido/generate", post(contenido::generate_copy))
-        .route("/cx/overview", get(cx::get_overview))
-        .route("/cx/calls", post(cx::create_call))
-        .route("/cx/calls/{call_id}/resolve", post(cx::resolve_call))
-        .route("/cx/voice/turn", post(cx::process_voice_turn))
-        .route("/cx/livekit/token", post(cx::mint_livekit_token))
-        .route("/cx/livekit/webhook", post(cx::ingest_livekit_or_sip_webhook))
-        .route("/cx/sip/event", post(cx::ingest_livekit_or_sip_webhook))
-        .route("/archify/audits", get(archify::list_audits))
-        .route("/archify/audits/run", post(archify::run_audit))
-        .route("/archify/audits/{audit_id}/export", get(archify::export_audit_markdown))
-        .route("/archify/scan-url", post(archify::scan_live_url))
+        .route("/contenido/generate", post(contenido::generate_copy));
+
+    let f = &state.config.features;
+    let api_v1 = if f.credit {
+        api_v1
+            .route("/merchants/me/bnpl", get(compat_v3_pos_agent_buyer::get_bnpl))
+            .route("/merchants/me/bnpl/orders", post(compat_v3_pos_agent_buyer::buyer_simple_ok))
+            .route("/merchants/me/bnpl/orders/{id}/pay", post(compat_v3_pos_agent_buyer::buyer_simple_ok))
+            .route("/merchants/me/bnpl/orders/{id}/convert", post(compat_v3_pos_agent_buyer::buyer_simple_ok))
+            .route("/credit/line", get(compat_v3_pos_agent_buyer::get_credit_line))
+            .route("/credit/levels", get(compat_v3_pos_agent_buyer::get_credit_levels))
+            .route("/credit/score/me", get(compat_v3_pos_agent_buyer::get_credit_score))
+            .route("/credit/scoring/signals", post(compat_v3_pos_agent_buyer::buyer_simple_ok))
+            .route("/credit/purchases/active", get(compat_v3_pos_agent_buyer::get_active_credit_purchase))
+            .route("/credit/simulations", post(compat_v3_pos_agent_buyer::simulate_credit))
+            .route("/credit/purchases", post(compat_v3_pos_agent_buyer::buyer_simple_ok))
+            .route("/credit/installments/{id}/pay", post(compat_v3_pos_agent_buyer::buyer_simple_ok))
+            .route("/credit/purchases/{id}/settle", post(compat_v3_pos_agent_buyer::buyer_simple_ok))
+    } else {
+        api_v1
+            .route("/credit/{*rest}", any(|| feature_off("Crédito y líneas BNPL")))
+            .route("/merchants/me/bnpl", any(|| feature_off("Crédito y líneas BNPL")))
+            .route("/merchants/me/bnpl/{*rest}", any(|| feature_off("Crédito y líneas BNPL")))
+    };
+
+    let api_v1 = if f.openpay {
+        api_v1.route("/sandbox/openpay/pay", post(compat_v3_pos_agent_buyer::buyer_simple_ok))
+    } else {
+        api_v1
+            .route("/sandbox/openpay/pay", any(|| feature_off("Openpay")))
+            .route("/webhooks/openpay", any(|| feature_off("Openpay")))
+    };
+
+    let api_v1 = if f.office {
+        api_v1
+            .route("/office/overview", get(office::get_overview))
+            .route("/office/golive-readiness", get(office::get_golive_readiness))
+            .route("/office/merchants", get(office::list_merchants))
+            .route("/office/merchants/{merchant_id}/plan", post(office::update_merchant_plan))
+            .route("/office/merchants/{merchant_id}/kyc-approve", post(office::approve_merchant_kyc))
+            .route("/office/merchants/{merchant_id}/kyc-review", post(office::review_merchant_kyc))
+            .route("/office/kyc/face-metrics", get(office::get_kyc_face_metrics))
+            .route("/office/complaints/{sheet_number}/resolve", post(office::resolve_complaint))
+            .route("/office/leads", post(office::create_lead))
+            .route("/office/leads/{lead_id}/stage", post(office::update_lead_stage))
+    } else {
+        api_v1.route("/office/{*rest}", any(|| feature_off("Kuota Office")))
+    };
+
+    let api_v1 = if f.cx_voice {
+        api_v1
+            .route("/cx/overview", get(cx::get_overview))
+            .route("/cx/calls", post(cx::create_call))
+            .route("/cx/calls/{call_id}/resolve", post(cx::resolve_call))
+            .route("/cx/voice/turn", post(cx::process_voice_turn))
+            .route("/cx/livekit/token", post(cx::mint_livekit_token))
+            .route("/cx/livekit/webhook", post(cx::ingest_livekit_or_sip_webhook))
+            .route("/cx/sip/event", post(cx::ingest_livekit_or_sip_webhook))
+    } else {
+        api_v1.route("/cx/{*rest}", any(|| feature_off("Kuota CX Voz")))
+    };
+
+    let api_v1 = if f.archify {
+        api_v1
+            .route("/archify/audits", get(archify::list_audits))
+            .route("/archify/audits/run", post(archify::run_audit))
+            .route("/archify/audits/{audit_id}/export", get(archify::export_audit_markdown))
+            .route("/archify/scan-url", post(archify::scan_live_url))
+    } else {
+        api_v1.route("/archify/{*rest}", any(|| feature_off("Kuota Archify")))
+    };
+
+    let api_v1 = if !f.openwa {
+        api_v1
+            .route("/openwa/{*rest}", any(|| feature_off("OpenWA")))
+            .route("/agent/openwa/{*rest}", any(|| feature_off("OpenWA")))
+    } else {
+        api_v1
+    };
+
+    let api_v1 = if !f.tiktok {
+        api_v1.route("/tiktok/{*rest}", any(|| feature_off("Integración TikTok")))
+    } else {
+        api_v1
+    };
+
+    let api_v1 = api_v1
         .layer(RequestBodyLimitLayer::new(4 * 1024 * 1024))
         .layer(DefaultBodyLimit::max(4 * 1024 * 1024));
 

@@ -19,7 +19,7 @@ process.env.NODE_ENV = 'test';
 const { useTestDatabase } = await import('./helpers.js');
 const dropTestDatabase = await useTestDatabase();
 const { createApp } = await import('../src/app.js');
-const { closeDatabases } = await import('../src/db/database.js');
+const { db, closeDatabases } = await import('../src/db/database.js');
 const { normalizeCertDigest, internalBuildAllowlist, isAllowedInternalBuild, verifyPlayIntegrityToken } = await import(
   '../src/integrations/playIntegrity.js'
 );
@@ -69,6 +69,7 @@ before(async () => {
   });
   const done = await call('POST', `/onboarding/sessions/${sid}/complete`, {}, { 'X-Device-Id': DEVICE_ID });
   merchantId = done.body.merchant_id;
+  await db.run("UPDATE merchant_profiles SET kyc_status = 'APPROVED', identity_level = 2 WHERE id = ?", merchantId);
   const pin = await call('POST', `/onboarding/sessions/${sid}/security-pin`, { pin: PIN }, { 'X-Device-Id': DEVICE_ID });
   merchantHeaders = {
     'X-Merchant-Id': merchantId,

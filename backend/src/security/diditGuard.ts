@@ -5,13 +5,18 @@
 //   DIDIT_GLOBAL_DAILY_CAP        — sesiones Didit totales por día UTC (default 100)
 import { paymentsDb as db } from '../db/database.js';
 import { randomToken } from './crypto.js';
+import { consumeServiceQuota } from '../services/usageCaps.service.js';
 
-function perMerchantCap() { return Number(process.env.DIDIT_PER_MERCHANT_DAILY_CAP ?? 3); }
-function globalDailyCap() { return Number(process.env.DIDIT_GLOBAL_DAILY_CAP ?? 100); }
+function perMerchantCap() {
+  return Number(process.env.KUOTA_CAP_DIDIT_MERCHANT_DAY ?? process.env.DIDIT_PER_MERCHANT_DAILY_CAP ?? 3);
+}
+function globalDailyCap() {
+  return Number(process.env.KUOTA_CAP_DIDIT_DAY ?? process.env.DIDIT_GLOBAL_DAILY_CAP ?? 100);
+}
 
 /**
- * Verifica los topes y registra la nueva sesión.
- * Lanza con status 429 si se excede algún límite.
+ * Verifica los topes y registra la nueva sesión (en `usage_counters` y `didit_session_log`).
+ * Lanza con status 429 si se excede algún límite ANTES de salir a la red.
  * Llama antes de cada `didit.createSession` / `didit.createRecoverySession`.
  */
 export async function checkAndLogDiditSession(merchantKey: string, type: 'KYC' | 'RECOVERY'): Promise<void> {
@@ -39,6 +44,13 @@ export async function checkAndLogDiditSession(merchantKey: string, type: 'KYC' |
     err.code = 'DIDIT_GLOBAL_CAP_EXCEEDED';
     throw err;
   }
+
+  // Frente 4: contar en usage_counters (con alerta al 80 % y reporte /internal/costs) antes de llamar a Didit.
+  await consumeServiceQuota({
+    merchantId: merchantKey,
+    service: 'DIDIT',
+    usesPlatformCredential: true
+  });
 
   await db.prepare(
     "INSERT INTO didit_session_log (id, merchant_key, type) VALUES (?, ?, ?)"
