@@ -2,6 +2,16 @@
 
 Registro cronológico (entradas nuevas arriba).
 
+## [2026-12-31] Fase 1 · Contratos C1–C5 (`stream/1-contratos`)
+- Hecho: Definidos los 5 contratos canónicos (`C1` riel de pagos `ST-01..ST-07`, `C2` crédito aKuotas! reutilizando `effectiveAnnualRatePct` + tope BCRP, `C3` identidad/niveles/roles/RLS/OTP, `C4` eventos y analítica, `C5` `FakePaymentGateway` y `FakeCreditScoring` deterministas sin red) en paridad Rust (`kuota-core`, `#![forbid(unsafe_code)]`, compatible `wasm32`) y TypeScript (`backend/src/contracts/`). Actualizados `GAP-MAP.md` (cierres parciales de PR #72 `S0-sec` y PR #73 `S0-sec2`) y creado `PROPIEDAD-DE-ARCHIVOS.md`. Sin cambios de UI, lógica existente ni migraciones (`0070`–`0159` libres, `0160` congelada).
+- Archivos: `docs/plan/{CONTRATOS,PROPIEDAD-DE-ARCHIVOS,GAP-MAP,AVANCE}.md`, `kuota-rs/crates/kuota-core/Cargo.toml`, `kuota-rs/crates/kuota-core/src/lib.rs`, `kuota-rs/crates/kuota-core/src/contracts/{mod,payments,credit,identity,events,fakes}.rs`, `backend/src/contracts/{index,payments,credit,identity,events,fakes}.ts`, `backend/test/contracts.test.ts`.
+- Tests:
+  - Antes de la corrección wire/idempotencia: `npm run check` PASS (`259/259` tests, `oxlint` `0/0`), `cargo test --manifest-path kuota-rs/Cargo.toml -j 1` PASS (`50/50`).
+  - Tras las 8 correcciones del verificador: `cargo test -p kuota-core -j 1` PASS (`28/28`, incluye `wire_parity_tests`), `cargo check -p kuota-web --target wasm32-unknown-unknown --release -j 1` PASS (`0.50 s` / `13.95 s`), `npm --prefix backend run typecheck` PASS, `contracts.test.ts` PASS (`5/5`).
+- Verificador: **APRUEBA** — 0 bloqueantes (rechazó 1er corte por 6 divergencias `serde` vs TS y 2 bugs de idempotencia en `FakePaymentGateway`; re-auditoría tras correcciones aprobó con 0 bloqueantes, `CRLF=0`, `Cargo.lock` intacto, 0 secretos).
+- Pendiente: Merge humano del PR `[F1] Contratos C1–C5` y luego **Fase 2** (ola 1 de streams S1–S10 respetando `PROPIEDAD-DE-ARCHIVOS.md`).
+- Bloqueos nuevos: ninguno. Quedan explícitos como `PENDIENTE DE DECISIÓN`: alcance de **S9 (Bsale)**, modelo de proveedores de **S4 (`JUZ-86`)**, `JUZ-22/24/25/26/27/129`, `B-05` (pestañas demo Leptos) y divergencia preexistente de `PLANS` (`79/129` en Rust vs `80/120` en Express).
+
 ## [2026-12-31] S0-sec2 · Toma de cuentas, OTP, migrador y cobros honestos (G-02 / G-11 / G-14 / G-20, parcial)
 - Hecho (rama `stream/0-sec2-rust-hardening`):
   - **Tomas de cuenta cerradas (P0, sin autenticación):**
