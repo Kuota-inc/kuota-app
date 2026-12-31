@@ -1,6 +1,6 @@
 # Verificación Automática de la Auditoría contra el Código Actual
 
-> **Generado:** 2026-12-30 08:15 UTC  
+> **Generado:** 2026-12-31 21:26 UTC  
 > **Versión de la app en el código:** v5.25.0 (2026-12-30)  
 > **Cómo se genera:** el agente `kuota-portal-agent` ejecuta `.github/scripts/audit-verify.py` en cada push a `main`. Lee el código y compara; no usa los informes manuales como fuente de verdad.
 
@@ -10,11 +10,11 @@
 
 | Concepto | En el código hoy | Documentado en los informes | Lectura |
 | :--- | :--- | :--- | :--- |
-| Endpoints HTTP declarados en `backend/src/routes` | **348** | 14 (críticos, inventario 02) | El inventario cubre solo los críticos; hay 334 rutas sin documentar. |
+| Endpoints HTTP declarados en `backend/src/routes` | **350** | 14 (críticos, inventario 02) | El inventario cubre solo los críticos; hay 336 rutas sin documentar. |
 | Controles de seguridad (`CTL-*`) | n/d (se catalogan a mano) | 27 | Revisar si hay controles nuevos desde v4.0. |
 | Hallazgos (`FND-*`) | 6 verificados | 6 | Ver sección 2. |
-| Migraciones SQL | **68** | n/d | Las migraciones nuevas pueden afectar controles de datos. |
-| Archivos de prueba backend / frontend | **23** / **4** | n/d | |
+| Migraciones SQL | **69** | n/d | Las migraciones nuevas pueden afectar controles de datos. |
+| Archivos de prueba backend / frontend | **24** / **4** | n/d | |
 
 ### Endpoints por archivo de rutas
 
@@ -22,7 +22,7 @@
 | :--- | ---: |
 | `buyer.routes.ts` | 43 |
 | `store.routes.ts` | 39 |
-| `internal.routes.ts` | 35 |
+| `internal.routes.ts` | 36 |
 | `merchant.routes.ts` | 26 |
 | `provider.routes.ts` | 25 |
 | `agentProtocol.routes.ts` | 20 |
@@ -35,9 +35,9 @@
 | `merchantErp.routes.ts` | 9 |
 | `seo.routes.ts` | 9 |
 | `fiadoExpenses.routes.ts` | 8 |
+| `public.routes.ts` | 7 |
 | `reconciliation.routes.ts` | 7 |
 | `agentMetaSignup.routes.ts` | 6 |
-| `public.routes.ts` | 6 |
 | `webhook.routes.ts` | 6 |
 | `dev.routes.ts` | 5 |
 | `storePage.routes.ts` | 5 |
@@ -225,7 +225,7 @@ Generado por el agente a partir de `backend/src/routes/*.ts`. Es un inventario d
 | `POST` | `/expenses` |
 | `DELETE` | `/expenses/:id` |
 
-### `internal.routes.ts` (35)
+### `internal.routes.ts` (36)
 
 | Método | Ruta |
 | :--- | :--- |
@@ -248,6 +248,7 @@ Generado por el agente a partir de `backend/src/routes/*.ts`. Es un inventario d
 | `GET` | `/risk/metrics` |
 | `GET` | `/kyc` |
 | `GET` | `/kyc/face-metrics` |
+| `GET` | `/costs` |
 | `POST` | `/kyc/:publicId/review` |
 | `GET` | `/ruc-reviews` |
 | `POST` | `/ruc-reviews/:merchantId/:decision` |
@@ -444,10 +445,11 @@ Generado por el agente a partir de `backend/src/routes/*.ts`. Es un inventario d
 | :--- | :--- |
 | `POST` | `/session` |
 
-### `public.routes.ts` (6)
+### `public.routes.ts` (7)
 
 | Método | Ruta |
 | :--- | :--- |
+| `GET` | `/features` |
 | `GET` | `/stats` |
 | `GET` | `/legal/documents` |
 | `GET` | `/orders/:orderId/pay-info` |
