@@ -1753,4 +1753,207 @@ async fn launch_mode_blocks_sandbox_in_prod_and_gates_disabled_modules() {
         let (st, _, _) = json_call(&app, Method::GET, path, Some(ADM), None).await;
         assert_eq!(st, StatusCode::OK, "{path} con token de administración debe responder 200");
     }
+
+    // 7. S0-sec2: en producción no se crean cuentas sin celular verificado por OTP.
+    let (st, _, reg) = json_call(
+        &app,
+        Method::POST,
+        "/api/v1/auth/register",
+        None,
+        Some(json!({ "role": "MERCHANT", "phone": "955111222", "full_name": "Ana Prueba", "pin": "582914", "dni": "45123891" })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::FORBIDDEN, "registro sin OTP verificado: {reg}");
+    assert_eq!(reg["error"]["code"], "PHONE_NOT_VERIFIED");
+    let (st, _, breg) = json_call(
+        &app,
+        Method::POST,
+        "/api/v1/buyer/register",
+        None,
+        Some(json!({ "phone": "955111223", "full_name": "Beto Prueba", "pin": "582914" })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::FORBIDDEN);
+    assert_eq!(breg["error"]["code"], "PHONE_NOT_VERIFIED");
+    let (st, _, onb) = json_call(
+        &app,
+        Method::POST,
+        "/api/v1/onboarding/sessions/onb_inexistente/complete",
+        None,
+        Some(json!({ "business_name": "Bodega Prueba", "phone": "955111224" })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::FORBIDDEN);
+    assert_eq!(onb["error"]["code"], "PHONE_NOT_VERIFIED");
+
+    // 8. S0-sec2 · G-02: con el servidor degradado tampoco se crean links masivos.
+    let (st, _, bulk) = json_call(&app, Method::POST, "/api/v1/payment-links/bulk", None, Some(json!({ "rows": [] }))).await;
+    assert_eq!(st, StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(bulk["error"]["code"], "SANDBOX_BLOCKED_IN_PRODUCTION");
+}
+
+/// S0-sec2: toma de cuentas por onboarding y PIN, reglas del OTP y respuestas honestas de cobros.
+#[tokio::test]
+async fn s0_sec2_account_takeover_and_otp_rules() {
+    let app = test_app().await;
+
+    let (st, _, login) = json_call(
+        &app,
+        Method::POST,
+        "/api/v1/auth/login",
+        None,
+        Some(json!({ "role": "MERCHANT", "phone": "999111222", "pin": "847295" })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    let m_tok = login["token"].as_str().unwrap().to_string();
+
+    // 1. Completar onboarding con el celular de un comercio existente ya no lo sobrescribe.
+    let (st, _, takeover) = json_call(
+        &app,
+        Method::POST,
+        "/api/v1/onboarding/sessions/onb_falsa/complete",
+        None,
+        Some(json!({ "business_name": "Atacante", "phone": "999111222" })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::CONFLICT);
+    assert_eq!(takeover["error"]["code"], "MERCHANT_EXISTS");
+    let (st, _, no_phone) = json_call(
+        &app,
+        Method::POST,
+        "/api/v1/onboarding/sessions/onb_falsa/complete",
+        None,
+        Some(json!({ "business_name": "Sin celular" })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(no_phone["error"]["code"], "PHONE_INVALID");
+
+    // 2. security-pin ya no acepta X-Merchant-Id ni cae a un comercio por defecto.
+    let pin_req = Request::builder()
+        .method(Method::POST)
+        .uri("/api/v1/onboarding/sessions/onb_falsa/security-pin")
+        .header(header::CONTENT_TYPE, "application/json")
+        .header("x-merchant-id", "mer_gamarra_01")
+        .body(Body::from(json!({ "pin": "193746" }).to_string()))
+        .unwrap();
+    let pin_res = app.clone().oneshot(pin_req).await.unwrap();
+    assert_eq!(pin_res.status(), StatusCode::NOT_FOUND);
+    let (st, _, _) = json_call(
+        &app,
+        Method::POST,
+        "/api/v1/auth/login",
+        None,
+        Some(json!({ "role": "MERCHANT", "phone": "999111222", "pin": "847295" })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK, "el PIN del comercio no debe haber cambiado");
+
+    // 3. Comprador: PIN obligatorio y sin duplicados por celular.
+    let (st, _, nopin) = json_call(&app, Method::POST, "/api/v1/buyer/register", None, Some(json!({ "phone": "955222333" }))).await;
+    assert_eq!(st, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(nopin["error"]["code"], "PIN_REQUIRED");
+    let (st, _, dup) = json_call(
+        &app,
+        Method::POST,
+        "/api/v1/buyer/register",
+        None,
+        Some(json!({ "phone": "999888777", "full_name": "Duplicado", "pin": "582914" })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::CONFLICT);
+    assert_eq!(dup["error"]["code"], "BUYER_EXISTS");
+
+    // 4. OTP: espera de 60 s entre envíos y máximo 5 intentos por código.
+    let (st, _, otp) = json_call(&app, Method::POST, "/api/v1/onboarding/otp/send", None, Some(json!({ "phone": "955444333" }))).await;
+    assert_eq!(st, StatusCode::OK);
+    let (st, _, again) = json_call(&app, Method::POST, "/api/v1/onboarding/otp/send", None, Some(json!({ "phone": "955444333" }))).await;
+    assert_eq!(st, StatusCode::TOO_MANY_REQUESTS);
+    assert_eq!(again["error"]["code"], "OTP_COOLDOWN");
+    for _ in 0..5 {
+        let (st, _, bad) = json_call(
+            &app,
+            Method::POST,
+            "/api/v1/onboarding/otp/verify",
+            None,
+            Some(json!({ "otp_id": otp["otp_id"], "code": "000000" })),
+        )
+        .await;
+        assert_eq!(st, StatusCode::UNPROCESSABLE_ENTITY);
+        assert_eq!(bad["error"]["code"], "OTP_INVALID");
+    }
+    let (st, _, locked) = json_call(
+        &app,
+        Method::POST,
+        "/api/v1/onboarding/otp/verify",
+        None,
+        Some(json!({ "otp_id": otp["otp_id"], "code": otp["dev_code"] })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::TOO_MANY_REQUESTS);
+    assert_eq!(locked["error"]["code"], "OTP_TOO_MANY_ATTEMPTS");
+
+    // 5. Un OTP de registro no sirve para recuperar el PIN.
+    let (st, _, reg_otp) = json_call(
+        &app,
+        Method::POST,
+        "/api/v1/onboarding/otp/send",
+        None,
+        Some(json!({ "phone": "999888777", "purpose": "PIN_RECOVERY" })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    let (st, _, wrong_purpose) = json_call(
+        &app,
+        Method::POST,
+        "/api/v1/auth/pin/recover/otp/complete",
+        None,
+        Some(json!({ "otp_id": reg_otp["otp_id"], "code": reg_otp["dev_code"], "new_pin": "582913" })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(wrong_purpose["error"]["code"], "OTP_INVALID");
+
+    // 6. Recuperación de PIN: código de un solo uso y cierre de sesiones previas.
+    let (st, _, rec) = json_call(&app, Method::POST, "/api/v1/auth/pin/recover/otp/start", None, Some(json!({ "phone": "999111222" }))).await;
+    assert_eq!(st, StatusCode::OK);
+    let recover_body = json!({ "otp_id": rec["otp_id"], "code": rec["dev_code"], "new_pin": "582913" });
+    let (st, _, done) = json_call(&app, Method::POST, "/api/v1/auth/pin/recover/otp/complete", None, Some(recover_body.clone())).await;
+    assert_eq!(st, StatusCode::OK, "recuperación: {done}");
+    let (st, _, reused) = json_call(&app, Method::POST, "/api/v1/auth/pin/recover/otp/complete", None, Some(recover_body)).await;
+    assert_eq!(st, StatusCode::NOT_FOUND);
+    assert_eq!(reused["error"]["code"], "OTP_NOT_FOUND");
+    let (st, _, _) = json_call(&app, Method::GET, "/api/v1/merchants/me/boletas", Some(&m_tok), None).await;
+    assert_eq!(st, StatusCode::UNAUTHORIZED, "la sesión anterior a la recuperación debe quedar cerrada");
+    let (st, _, relogin) = json_call(
+        &app,
+        Method::POST,
+        "/api/v1/auth/login",
+        None,
+        Some(json!({ "role": "MERCHANT", "phone": "999111222", "pin": "582913" })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    let m_tok = relogin["token"].as_str().unwrap().to_string();
+
+    // 7. Cobros honestos: sin 360 Pay real no se afirma sincronización y no se inventan reembolsos.
+    let (st, _, lnk) = json_call(
+        &app,
+        Method::POST,
+        "/api/v1/payment-links",
+        Some(&m_tok),
+        Some(json!({ "amount_cents": 5000, "concept": "Prueba S0-sec2" })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::CREATED);
+    let lid = lnk["id"].as_str().unwrap().to_string();
+    let (st, _, sync) = json_call(&app, Method::POST, &format!("/api/v1/payment-links/{lid}/sync-360pay"), Some(&m_tok), None).await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(sync["synced"], false);
+    let (st, _, _) = json_call(&app, Method::POST, &format!("/api/v1/payment-links/{lid}/refund"), None, Some(json!({}))).await;
+    assert_eq!(st, StatusCode::UNAUTHORIZED);
+    let (st, _, refund) = json_call(&app, Method::POST, &format!("/api/v1/payment-links/{lid}/refund"), Some(&m_tok), Some(json!({}))).await;
+    assert_eq!(st, StatusCode::NOT_IMPLEMENTED);
+    assert_eq!(refund["error"]["code"], "REFUNDS_NOT_AVAILABLE");
 }

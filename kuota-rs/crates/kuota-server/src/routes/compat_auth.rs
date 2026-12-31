@@ -13,7 +13,7 @@ use axum::{
     response::{IntoResponse, Response},
     Json,
 };
-use chrono::{Duration, Utc};
+use chrono::{DateTime, Duration, Utc};
 use kuota_core::{
     domain::{AgentConfigRecord, FaceMatchBand, MerchantSummary, UserRole},
     identity::{normalize_pe_phone, validate_dni, validate_ruc},
@@ -221,25 +221,138 @@ pub struct SendOtpPayload {
     pub channel: Option<String>,
 }
 
+// S0-sec2 · Reglas del OTP en Rust (paridad con `otp_send_log` de Express, en memoria del proceso).
+const OTP_TTL_MINUTES: i64 = 10;
+const OTP_MAX_ATTEMPTS: u64 = 5;
+const OTP_RESEND_COOLDOWN_SECS: i64 = 60;
+const OTP_MAX_PER_PHONE_HOUR: usize = 5;
+const OTP_VERIFIED_WINDOW_MINUTES: i64 = 30;
+const OTP_PURPOSE_PIN_RECOVERY: &str = "PIN_RECOVERY";
+
+fn parse_ts(v: &Value) -> Option<DateTime<Utc>> {
+    v.as_str()
+        .and_then(|s| DateTime::parse_from_rfc3339(s).ok())
+        .map(|d| d.with_timezone(&Utc))
+}
+
+fn phone_last9(raw: &str) -> String {
+    let digits: String = raw.chars().filter(|c| c.is_ascii_digit()).collect();
+    digits.chars().rev().take(9).collect::<Vec<_>>().into_iter().rev().collect()
+}
+
+/// En producción, crear una cuenta exige un OTP verificado para ese celular en los últimos 30 minutos.
+pub(crate) async fn require_verified_phone(state: &AppState, phone: &str) -> Result<(), Response> {
+    if !state.config.is_prod {
+        return Ok(());
+    }
+    let want = phone_last9(phone);
+    let now = Utc::now();
+    let st = state.store.read().await;
+    let verified = st.otps.values().any(|r| {
+        r["verified"].as_bool() == Some(true)
+            && phone_last9(r["phone"].as_str().unwrap_or("")) == want
+            && parse_ts(&r["verified_at"])
+                .map(|t| now - t <= Duration::minutes(OTP_VERIFIED_WINDOW_MINUTES))
+                .unwrap_or(false)
+    });
+    if verified {
+        Ok(())
+    } else {
+        Err(api_error(
+            StatusCode::FORBIDDEN,
+            "PHONE_NOT_VERIFIED",
+            "Verifica tu celular con el código de WhatsApp antes de crear tu cuenta.",
+        ))
+    }
+}
+
+/// Valida vencimiento, intentos y código. Cada fallo suma un intento; al quinto el código queda inutilizable.
+fn check_otp_code(rec: &mut Value, submitted: &str, allow_dev_shortcut: bool) -> Result<(), Response> {
+    if parse_ts(&rec["expires_at"]).map(|t| Utc::now() > t).unwrap_or(true) {
+        return Err(api_error(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "OTP_EXPIRED",
+            "El código expiró. Solicita uno nuevo.",
+        ));
+    }
+    let attempts = rec["attempts"].as_u64().unwrap_or(0);
+    if attempts >= OTP_MAX_ATTEMPTS {
+        return Err(api_error(
+            StatusCode::TOO_MANY_REQUESTS,
+            "OTP_TOO_MANY_ATTEMPTS",
+            "Demasiados intentos con este código. Solicita uno nuevo.",
+        ));
+    }
+    let expected = rec["code"].as_str().unwrap_or("");
+    let ok = (!expected.is_empty() && kuota_crypto::safe_equal(submitted, expected))
+        || (allow_dev_shortcut && submitted == "123456");
+    if !ok {
+        rec["attempts"] = json!(attempts + 1);
+        return Err(api_error(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "OTP_INVALID",
+            "Código incorrecto. Revisa los 6 dígitos e inténtalo otra vez.",
+        ));
+    }
+    Ok(())
+}
+
 pub async fn send_otp(
     State(state): State<Arc<AppState>>,
     Json(body): Json<SendOtpPayload>,
 ) -> Response {
-    let Some(phone) = normalize_phone_any(&body.phone) else {
+    // El propósito de recuperación de PIN solo se emite desde `/auth/pin/recover/otp/start`.
+    let purpose = body
+        .purpose
+        .clone()
+        .filter(|p| p != OTP_PURPOSE_PIN_RECOVERY)
+        .unwrap_or_else(|| "REGISTER".into());
+    issue_otp(&state, &body.phone, purpose, body.channel).await
+}
+
+async fn issue_otp(state: &AppState, raw_phone: &str, purpose: String, channel: Option<String>) -> Response {
+    let Some(phone) = normalize_phone_any(raw_phone) else {
         return api_error(
             StatusCode::UNPROCESSABLE_ENTITY,
             "PHONE_INVALID",
             "Ingresa un celular peruano de 9 dígitos que empiece con 9.",
         );
     };
+    let now = Utc::now();
+    {
+        let mut st = state.store.write().await;
+        // Poda de códigos vencidos hace más de una hora (memoria acotada).
+        st.otps.retain(|_, r| parse_ts(&r["expires_at"]).map(|t| now - t < Duration::hours(1)).unwrap_or(false));
+        let recent: Vec<DateTime<Utc>> = st
+            .otps
+            .values()
+            .filter(|r| r["phone"].as_str() == Some(phone.as_str()))
+            .filter_map(|r| parse_ts(&r["created_at"]))
+            .filter(|t| now - *t < Duration::hours(1))
+            .collect();
+        if recent.iter().any(|t| now - *t < Duration::seconds(OTP_RESEND_COOLDOWN_SECS)) {
+            return api_error(
+                StatusCode::TOO_MANY_REQUESTS,
+                "OTP_COOLDOWN",
+                "Espera un minuto antes de pedir otro código.",
+            );
+        }
+        if recent.len() >= OTP_MAX_PER_PHONE_HOUR {
+            return api_error(
+                StatusCode::TOO_MANY_REQUESTS,
+                "OTP_RATE_LIMITED",
+                "Pediste demasiados códigos. Inténtalo nuevamente en una hora.",
+            );
+        }
+    }
     let otp_id = random_id("otp", 6);
     let code = secure_otp_code();
-    let expires_at = (Utc::now() + Duration::minutes(10)).to_rfc3339();
+    let expires_at = (now + Duration::minutes(OTP_TTL_MINUTES)).to_rfc3339();
 
     // Modo Lanzamiento · Frente 2 (paridad Rust): el OTP solo cuenta como entregado si Meta lo aceptó.
     // En producción, sin entrega real, se responde 502 y no se guarda el código (no hay sesión de registro).
     let delivered = if state.config.whatsapp_live() {
-        deliver_otp_whatsapp(&state, &phone, &code).await.is_ok()
+        deliver_otp_whatsapp(state, &phone, &code).await.is_ok()
     } else {
         false
     };
@@ -254,16 +367,18 @@ pub async fn send_otp(
         "otp_id": otp_id,
         "phone": phone,
         "code": code,
-        "purpose": body.purpose.unwrap_or_else(|| "REGISTER".into()),
-        "channel": body.channel.clone().unwrap_or_else(|| "WHATSAPP".into()),
+        "purpose": purpose,
+        "channel": channel.clone().unwrap_or_else(|| "WHATSAPP".into()),
         "verified": false,
+        "attempts": 0,
+        "created_at": now.to_rfc3339(),
         "expires_at": expires_at
     });
     state.store.write().await.otps.insert(otp_id.clone(), rec);
     let mut out = json!({
         "otp_id": otp_id,
         "phone_masked": mask_phone(&phone),
-        "channel": body.channel.unwrap_or_else(|| "WHATSAPP".into()),
+        "channel": channel.unwrap_or_else(|| "WHATSAPP".into()),
         "expires_at": expires_at
     });
     out["delivered"] = json!(delivered);
@@ -343,16 +458,12 @@ pub async fn verify_otp(
             "El código expiró. Solicita uno nuevo.",
         );
     };
-    let expected = rec["code"].as_str().unwrap_or("");
-    let submitted = body.code.trim();
-    if submitted != expected && !(state.config.sandbox && !state.config.is_prod && submitted == "123456") {
-        return api_error(
-            StatusCode::UNPROCESSABLE_ENTITY,
-            "OTP_INVALID",
-            "Código incorrecto. Revisa los 6 dígitos e inténtalo otra vez.",
-        );
+    let allow_dev = state.config.sandbox && !state.config.is_prod;
+    if let Err(res) = check_otp_code(rec, body.code.trim(), allow_dev) {
+        return res;
     }
     rec["verified"] = json!(true);
+    rec["verified_at"] = json!(Utc::now().to_rfc3339());
     let phone = rec["phone"].as_str().unwrap_or("").to_string();
     Json(json!({
         "verified": true,
@@ -907,18 +1018,39 @@ pub async fn complete_onboarding(
     Path(session_id): Path<String>,
     Json(body): Json<Value>,
 ) -> Response {
+    // S0-sec2: el celular es obligatorio, se verifica por OTP en producción y nunca se sobrescribe un comercio existente.
+    let raw_phone_pre = {
+        let st = state.store.read().await;
+        let ses = st.onboarding_sessions.get(&session_id).cloned().unwrap_or_else(|| json!({}));
+        body["phone"]
+            .as_str()
+            .or_else(|| ses["identity"]["phone"].as_str())
+            .map(|s| s.to_string())
+    };
+    let Some(phone) = raw_phone_pre.as_deref().and_then(normalize_phone_any) else {
+        return api_error(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "PHONE_INVALID",
+            "Ingresa un celular peruano de 9 dígitos que empiece con 9.",
+        );
+    };
+    if let Err(res) = require_verified_phone(&state, &phone).await {
+        return res;
+    }
     let mut st = state.store.write().await;
+    if st.merchants.values().any(|m| m.summary.phone == phone) {
+        return api_error(
+            StatusCode::CONFLICT,
+            "MERCHANT_EXISTS",
+            "Ya existe un comercio registrado con este celular. Inicia sesión con tu PIN.",
+        );
+    }
     let ses = st
         .onboarding_sessions
         .get(&session_id)
         .cloned()
         .unwrap_or_else(|| json!({}));
 
-    let raw_phone = body["phone"]
-        .as_str()
-        .or_else(|| ses["identity"]["phone"].as_str())
-        .unwrap_or("999000111");
-    let phone = normalize_phone_any(raw_phone).unwrap_or_else(|| "999000111".into());
     let owner_name = ses["identity"]["full_name"]
         .as_str()
         .unwrap_or("Comercio Kuota")
@@ -949,14 +1081,9 @@ pub async fn complete_onboarding(
         &random_id("s", 3)[2..]
     );
 
-    let existing_id = st
-        .merchants
-        .values()
-        .find(|m| m.summary.phone == phone)
-        .map(|m| m.summary.id.clone());
-
-    let merchant_id = existing_id.unwrap_or_else(|| random_id("mer", 6));
-    let default_pin_hash = hash_pin(&state.config.pin_pepper, "847295").unwrap_or_default();
+    let merchant_id = random_id("mer", 6);
+    // Sin PIN conocido hasta `security-pin`: hash de un secreto aleatorio que nadie puede adivinar.
+    let default_pin_hash = hash_pin(&state.config.pin_pepper, &random_token(24)).unwrap_or_default();
     let now_iso = Utc::now().to_rfc3339();
 
     let merchant = MerchantEntity {
@@ -1062,7 +1189,7 @@ pub struct SecurityPinPayload {
 pub async fn set_security_pin(
     State(state): State<Arc<AppState>>,
     Path(session_id): Path<String>,
-    headers: HeaderMap,
+    _headers: HeaderMap,
     Json(body): Json<SecurityPinPayload>,
 ) -> Response {
     if let Some(msg) = pin_problem(&body.pin, None, None) {
@@ -1074,18 +1201,29 @@ pub async fn set_security_pin(
     };
 
     let mut st = state.store.write().await;
-    let merchant_id = st
+    // S0-sec2: el comercio sale solo de la sesión de onboarding completada (nunca de cabeceras ni de un valor por defecto).
+    let Some(merchant_id) = st
         .onboarding_sessions
         .get(&session_id)
         .and_then(|s| s["merchant_id"].as_str())
         .map(|s| s.to_string())
-        .or_else(|| {
-            headers
-                .get("x-merchant-id")
-                .and_then(|v| v.to_str().ok())
-                .map(|s| s.to_string())
-        })
-        .unwrap_or_else(|| "mer_gamarra_01".into());
+    else {
+        return api_error(
+            StatusCode::NOT_FOUND,
+            "ONBOARDING_SESSION_NOT_FOUND",
+            "Tu registro expiró. Vuelve a empezar desde tu celular.",
+        );
+    };
+    if st.onboarding_sessions.get(&session_id).and_then(|s| s["pin_set"].as_bool()) == Some(true) {
+        return api_error(
+            StatusCode::CONFLICT,
+            "PIN_ALREADY_SET",
+            "Tu PIN ya fue creado. Inicia sesión con tu celular y PIN.",
+        );
+    }
+    if let Some(s) = st.onboarding_sessions.get_mut(&session_id) {
+        s["pin_set"] = json!(true);
+    }
 
     let updated_merchant = if let Some(m) = st.merchants.get_mut(&merchant_id) {
         m.pin_hash = pin_hash;
@@ -1530,7 +1668,7 @@ pub async fn start_otp_pin_recovery(
     State(state): State<Arc<AppState>>,
     Json(body): Json<SendOtpPayload>,
 ) -> Response {
-    send_otp(State(state), Json(body)).await
+    issue_otp(&state, &body.phone, OTP_PURPOSE_PIN_RECOVERY.into(), body.channel).await
 }
 
 #[derive(Debug, Deserialize)]
@@ -1547,15 +1685,26 @@ pub async fn complete_otp_pin_recovery(
     if let Some(msg) = pin_problem(&body.new_pin, None, None) {
         return api_error(StatusCode::UNPROCESSABLE_ENTITY, "PIN_WEAK", msg);
     }
-    let mut st = state.store.write().await;
-    let Some(rec) = st.otps.get(&body.otp_id).cloned() else {
-        return api_error(StatusCode::NOT_FOUND, "OTP_NOT_FOUND", "El código expiró.");
+    let Ok(new_hash) = hash_pin(&state.config.pin_pepper, &body.new_pin) else {
+        return api_error(StatusCode::INTERNAL_SERVER_ERROR, "CRYPTO_ERROR", "No pudimos proteger tu PIN.");
     };
-    if rec["code"].as_str().unwrap_or("") != body.code.trim() {
-        return api_error(StatusCode::UNPROCESSABLE_ENTITY, "OTP_INVALID", "Código incorrecto.");
+    let mut st = state.store.write().await;
+    let Some(rec) = st.otps.get_mut(&body.otp_id) else {
+        return api_error(StatusCode::NOT_FOUND, "OTP_NOT_FOUND", "El código expiró. Solicita uno nuevo.");
+    };
+    if rec["purpose"].as_str() != Some(OTP_PURPOSE_PIN_RECOVERY) {
+        return api_error(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "OTP_INVALID",
+            "Este código no sirve para recuperar tu PIN. Solicita uno nuevo.",
+        );
+    }
+    if let Err(res) = check_otp_code(rec, body.code.trim(), false) {
+        return res;
     }
     let phone = rec["phone"].as_str().unwrap_or("").to_string();
-    let new_hash = hash_pin(&state.config.pin_pepper, &body.new_pin).unwrap_or_default();
+    // Un código de recuperación se usa una sola vez.
+    st.otps.remove(&body.otp_id);
     let mut saved_m: Option<MerchantEntity> = None;
     for m in st.merchants.values_mut() {
         if m.summary.phone == phone {
@@ -1570,6 +1719,20 @@ pub async fn complete_otp_pin_recovery(
             saved_b = Some(b.clone());
         }
     }
+    if saved_m.is_none() && saved_b.is_none() {
+        return api_error(
+            StatusCode::NOT_FOUND,
+            "ACCOUNT_NOT_FOUND",
+            "No encontramos una cuenta Kuota con ese celular.",
+        );
+    }
+    // Cerrar todas las sesiones previas de las cuentas recuperadas.
+    let recovered_ids: Vec<String> = saved_m
+        .iter()
+        .map(|m| m.summary.id.clone())
+        .chain(saved_b.iter().map(|b| b.profile.id.clone()))
+        .collect();
+    st.sessions.retain(|_, s| !recovered_ids.contains(&s.subject_id));
     drop(st);
     if let Some(m) = saved_m {
         state.persist_doc("merchants", &m.summary.id, &m).await;

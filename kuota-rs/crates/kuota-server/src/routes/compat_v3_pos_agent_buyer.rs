@@ -157,11 +157,25 @@ pub async fn get_payment_link_detail(
     .into_response()
 }
 
+/// S0-sec2 · G-02: mientras el servidor está en modo degradado (sandbox pedido en producción), ningún link de cobro se crea ni se reactiva.
+fn payments_paused(state: &AppState) -> Option<Response> {
+    state.config.sandbox_blocked.then(|| {
+        api_error(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "SANDBOX_BLOCKED_IN_PRODUCTION",
+            "Cobros pausados: el servidor arrancó en modo degradado porque KUOTA_SANDBOX=1 está activo en producción.",
+        )
+    })
+}
+
 pub async fn issue_payment_link(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
     Path(id): Path<String>,
 ) -> Response {
+    if let Some(res) = payments_paused(&state) {
+        return res;
+    }
     let mid = match require_session(&state, &headers, UserRole::Merchant).await {
         Ok(id) => id,
         Err(r) => return r,
@@ -224,9 +238,11 @@ pub async fn sync_link_360pay(
     let Some(l) = st.payment_links.get(&id).filter(|l| l.merchant_id == mid) else {
         return api_error(StatusCode::NOT_FOUND, "LINK_NOT_FOUND", "Link no encontrado.");
     };
+    // Sin 360 Pay real no hay nada remoto que sincronizar: se informa el estado local sin afirmar una sincronización.
+    let live = state.config.payments_live();
     Json(json!({
-        "synced": true,
-        "remote_status": l.status,
+        "synced": live,
+        "remote_status": if live { json!(l.status) } else { Value::Null },
         "credited": l.status == "PAID",
         "link": format_pos_link(l)
     }))
@@ -266,20 +282,35 @@ pub async fn link_reminders(Path(_id): Path<String>) -> Json<Value> {
     Json(json!({ "reminders": [], "whatsapp_url": "https://wa.me/" }))
 }
 
-pub async fn link_refund(Path(id): Path<String>, Json(body): Json<Value>) -> Json<Value> {
-    let amt = body["amount_cents"].as_i64().unwrap_or(0);
-    Json(json!({
-        "id": random_id("ref", 6),
-        "link_id": id,
-        "amount_cents": amt,
-        "kind": "FULL",
-        "remaining_cents": 0,
-        "status": "APPROVED"
-    }))
+/// Reembolsos y disputas aún no existen en el motor Rust: se responde con sesión obligatoria y sin inventar aprobaciones.
+pub async fn link_refund(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path(_id): Path<String>,
+) -> Response {
+    if let Err(r) = require_session(&state, &headers, UserRole::Merchant).await {
+        return r;
+    }
+    api_error(
+        StatusCode::NOT_IMPLEMENTED,
+        "REFUNDS_NOT_AVAILABLE",
+        "Los reembolsos desde la app aún no están disponibles. Escríbenos y lo gestionamos contigo.",
+    )
 }
 
-pub async fn link_dispute(Path(_id): Path<String>) -> Json<Value> {
-    Json(json!({ "id": random_id("dsp", 6), "status": "OPEN" }))
+pub async fn link_dispute(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path(_id): Path<String>,
+) -> Response {
+    if let Err(r) = require_session(&state, &headers, UserRole::Merchant).await {
+        return r;
+    }
+    api_error(
+        StatusCode::NOT_IMPLEMENTED,
+        "DISPUTES_NOT_AVAILABLE",
+        "Las disputas desde la app aún no están disponibles. Escríbenos y lo gestionamos contigo.",
+    )
 }
 
 pub async fn create_bulk_links(
@@ -287,6 +318,9 @@ pub async fn create_bulk_links(
     headers: HeaderMap,
     Json(body): Json<Value>,
 ) -> Response {
+    if let Some(res) = payments_paused(&state) {
+        return res;
+    }
     let mid = match require_session(&state, &headers, UserRole::Merchant).await {
         Ok(id) => id,
         Err(r) => return r,
@@ -930,7 +964,20 @@ pub async fn register_buyer(
     let Some(phone) = normalize_pe_phone(local) else {
         return api_error(StatusCode::UNPROCESSABLE_ENTITY, "PHONE_INVALID", "Celular peruano inválido.");
     };
-    let pin = body["pin"].as_str().unwrap_or("847295");
+    // S0-sec2: PIN obligatorio (sin PIN por defecto), celular verificado por OTP en producción y sin duplicados.
+    let Some(pin) = body["pin"].as_str().filter(|p| !p.trim().is_empty()) else {
+        return api_error(StatusCode::UNPROCESSABLE_ENTITY, "PIN_REQUIRED", "Crea un PIN de 6 dígitos.");
+    };
+    if let Err(res) = crate::routes::compat_auth::require_verified_phone(&state, &phone).await {
+        return res;
+    }
+    if state.store.read().await.buyers.values().any(|b| b.profile.phone == phone) {
+        return api_error(
+            StatusCode::CONFLICT,
+            "BUYER_EXISTS",
+            "Ya tienes una cuenta de comprador con este celular. Inicia sesión con tu PIN.",
+        );
+    }
     if let Some(msg) = pin_problem(pin, None, Some(&phone)) {
         return api_error(StatusCode::UNPROCESSABLE_ENTITY, "PIN_WEAK", msg);
     }

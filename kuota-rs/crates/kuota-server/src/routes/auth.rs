@@ -78,6 +78,10 @@ pub async fn register(
     if let Some(problem) = pin_problem(&body.pin, body.dni.as_deref(), Some(&phone)) {
         return api_error(StatusCode::UNPROCESSABLE_ENTITY, "PIN_WEAK", problem);
     }
+    // S0-sec2: en producción, solo se crean cuentas con celular verificado por OTP.
+    if let Err(res) = crate::routes::compat_auth::require_verified_phone(&state, &phone).await {
+        return res;
+    }
     let Ok(pin_hash) = hash_pin(&state.config.pin_pepper, &body.pin) else {
         return api_error(
             StatusCode::INTERNAL_SERVER_ERROR,
