@@ -1,0 +1,85 @@
+id,titulo,tipo,stream,depende_de,bloqueo
+JUZ-5,PRD 00 · Índice y convenciones globales del backend,codigo,C1-C4,—,—
+JUZ-12,PRD 07 · Modal Kuotear,diseno,S5,C2,—
+JUZ-14,PRD 09 · Comprar al crédito (compra en curso),codigo,S2,C1;C2;C5,JUZ-129 (regulación aKuotas!)
+JUZ-15,PRD 10 · Mi línea de crédito,codigo,S5,C2,JUZ-22;JUZ-23;JUZ-129
+JUZ-16,PRD 11 · Provider · Registro fiscal,codigo,S4,C1;C3,—
+JUZ-17,PRD 12 · Provider · Validando datos,codigo,S4,C1;C3,—
+JUZ-18,PRD 13 · Provider · Actividad comercial,codigo,S4,C1;C3,—
+JUZ-19,PRD 14 · Provider · Confirmación GPS,codigo,S4,C1;C3,JUZ-29
+JUZ-20,PRD 15 · Provider · Notificaciones y permisos,codigo,S4,C1;C3,—
+JUZ-21,PRD 16 · Provider · Resultado y ahorro final de onboarding,codigo,S4,C1,—
+JUZ-22,"Decidir: Escala de cuota inicial por nivel distinta: Inicio 50/30/20/10 % vs Mi Línea 50/40/30/20/10/0 %",legal/negocio,S2;S5,—,Decisión del dueño (tasas/escala comercial)
+JUZ-23,"Decidir: Nombres de nivel distintos: N4 Rama vs Hoja, N5 Fruto vs Flor; modal Kuotear dice Nivel Oro",diseno,S2;S5,—,Decisión del dueño (nomenclatura niveles)
+JUZ-24,"Decidir: Plan Kuota 3X (3 cuotas) pero la cuota aparece como «2 de 4»",legal/negocio,S2;S5,—,Decisión del dueño (regla cuotas/inicial)
+JUZ-25,"Decidir: Frecuencia de cuotas: semanales (modal), quincenales (beneficios) y vencimiento mensual",legal/negocio,S2;S5,—,Decisión del dueño (frecuencia cuotas)
+JUZ-26,"Decidir: Cuota S/ 43.26 sobre S/ 118 en 3 cuotas implica interés (~9.98 %) pero diseño dice «sin intereses»",legal/negocio,S2;S5,—,Decisión del dueño / legal (TEA/TCEA)
+JUZ-27,"Decidir: Ascenso a Nivel 2: S/ 3,500 en 60 días (onboarding) vs 3 compras consecutivas (Inicio)",legal/negocio,S2;S5,—,Decisión del dueño (criterio nivel)
+JUZ-29,"Decidir: Provider: «Paso 4 de 5» aparece en dos pantallas distintas (actividad y GPS)",diseno,S4,—,Decisión de flujo onboarding Provider
+JUZ-35,"Diseñar: Detalle de Score Kuota",diseno,S5,C2,—
+JUZ-36,"Diseñar: Catálogo y detalle de proveedores",diseno,S4;S5,C1;C2,—
+JUZ-39,"Diseñar: Cobro con link: paso 2 (Cliente) y paso 3 (Link)",diseno,S1,C1,—
+JUZ-40,"Diseñar: Historial de compras y cuotas",diseno,S5,C2,—
+JUZ-45,"Diseñar: Panel de proveedor (operaciones, cobros, facturas)",diseno,S4,C1,—
+JUZ-46,"Panel del proveedor: liquidaciones, ahorro y avisos",codigo,S4,C1;S1;S7,FND-05 (plazo 360 Pay)
+JUZ-47,Sandbox del riel de payin y payout de Kuota Payments (FT-013;FT-016),codigo,S1;S7,C1;C5,B-01;JUZ-128 (credenciales 360 Pay reales)
+JUZ-49,Riel de payout y recaudación de cuotas de aKuotas!,codigo,S1;S2,C1;C2;C5,JUZ-128;JUZ-129
+JUZ-50,Secuenciar y validar compra a crédito entre proveedor y comprador,codigo,S2;S4,C1;C2;C5,JUZ-129
+JUZ-52,Digitalizar algoritmo de riesgo y conectarlo con DB/usuarios,codigo,S2,C2;C5,JUZ-129 (datos reales / política de riesgo)
+JUZ-55,"Reembolsos, devoluciones, disputas y pagos duplicados o parciales",codigo,S1,C1;C5,B-01;JUZ-128 (contrato 360 Pay)
+JUZ-56,Contingencia y abstracción del proveedor 360pay,codigo,S1,C1;C5,—
+JUZ-57,"Validar figura operativa, licencias y marco aplicable",legal/negocio,FUERA-CODIGO,—,Decisión legal (SBS/UIF/BCRP)
+JUZ-58,Diseñar controles de prevención de lavado y reportes,legal/negocio,FUERA-CODIGO,—,Decisión legal (SPLAFT / Res. SBS 650-2024)
+JUZ-60,Revisar permisos y política de distribución en Google Play,legal/negocio,FUERA-CODIGO,—,Revisión Play Store (NotificationListenerService)
+JUZ-63,"Cobranza: recordatorios, mora, reprogramación y cartera",codigo,S3,C2;S2,JUZ-129 (reglas de mora)
+JUZ-64,"Analítica de activación, TPV, take rate y recurrencia",codigo,S8,C4;S1;S2,—
+JUZ-67,"[Revisar alcance] Mapeo Inteligente de Columnas mediante IA",codigo,FUERA-S1-S10,—,Alcance por validar
+JUZ-68,"[Revisar alcance] Edición e Ingestion de Errores en Vivo (Inline Error Handling)",codigo,FUERA-S1-S10,—,Alcance por validar
+JUZ-69,"[Revisar alcance] Diagnóstico de Salud Instantáneo (Aha! Moment en 60 s)",diseno,FUERA-S1-S10,—,Alcance por validar
+JUZ-71,"[Revisar alcance] Integración Directa 1-Click con POS y E-commerce",codigo,FUERA-S1-S10,—,Alcance por validar
+JUZ-72,"[Revisar alcance] Configuración Asistida de Umbrales de Stock por IA",codigo,FUERA-S1-S10,—,Alcance por validar
+JUZ-73,"[Revisar alcance] Asignación Gradual y Flexible de Proveedores",codigo,FUERA-S1-S10,—,Alcance por validar
+JUZ-74,"[Revisar alcance] Subida Progresiva por Pasos con Guardado de Borrador",codigo,FUERA-S1-S10,—,Alcance por validar
+JUZ-75,"[Revisar alcance] Activación de la Primera Acción Automática en el Onboarding",codigo,FUERA-S1-S10,—,Alcance por validar
+JUZ-78,"[Revisar alcance] Simplificar sedes, ubicaciones e inventario por sede",codigo,S6,C3,Alcance por validar
+JUZ-79,"[Revisar alcance] Base de proveedores y compras con condiciones comerciales",codigo,S4,C1,Alcance por validar
+JUZ-81,"[Revisar alcance] Integración Bsale y retiro de mocks",codigo,S9,C5,Credenciales Bsale reales
+JUZ-83,"[Revisar alcance] Decidir ubicación de alertas y reorders",diseno,FUERA-S1-S10,—,Alcance por validar
+JUZ-84,"[Revisar alcance] Revisar configuración y dashboard",diseno,FUERA-S1-S10,—,Alcance por validar
+JUZ-86,"[Revisar alcance] Frontend separado para proveedores",diseno,S4,—,Alcance por validar
+JUZ-87,"[Revisar alcance] Órdenes de compra y operación del proveedor por WhatsApp",codigo,S4,—,Alcance por validar;Meta creds (B-03)
+JUZ-88,"[Validar avance histórico] Hacer las 84 entrevistas",crecimiento,FUERA-CODIGO,—,Investigación de mercado
+JUZ-89,"[Validar avance histórico] Generar traccion (conversion >50%)",crecimiento,FUERA-CODIGO,—,Validación comercial
+JUZ-90,"[Validar avance histórico] Follow up + Ajustar prod",crecimiento,FUERA-CODIGO,—,Validación comercial
+JUZ-91,"[FUERA DEL ALCANCE ACTUAL] Fase futura: financiamiento según ingresos del comercio",legal/negocio,FUERA-S1-S10,—,Fuera de alcance actual
+JUZ-97,"Panel del Provider: pedidos y cuenta de abono desde la app",codigo,S4,C1;S1,—
+JUZ-102,"feat(comprar): limpiar KuotearModal — quitar chips y encabezado",diseno,S5,C2,—
+JUZ-103,"feat(comprar): entrada por QR — integrar QrScannerModal como paso 1",codigo,S5,C2,—
+JUZ-104,"feat(comprar): rediseño pantalla de monto — estilo Yape",diseno,S5,C2,—
+JUZ-105,"feat(comprar): pantalla de confirmación — quitar Regla 3.2 y TEA/TCEA",diseno,S5,C2,JUZ-108 (mantener hoja resumen legal)
+JUZ-106,"feat(comprar): pantalla de espera de confirmación del proveedor (60 s) (FT-017)",codigo,S2;S5,C2,JUZ-129
+JUZ-107,"feat(proveedor): chip «Necesita aprobación» + popup de confirmación",codigo,S4;S5,C1;C2,—
+JUZ-108,"feat(comprar): enlace «Ver hoja resumen» para TEA/TCEA (cumplimiento SBS)",legal/negocio,S5,C2,JUZ-26;JUZ-129 (texto/tasa SBS)
+JUZ-127,"[Legal P0] Constituir KUOTA S.A.C., obtener RUC y firmar Pacto de Socios + Cesión de IP + Advisor",legal/negocio,FUERA-CODIGO,—,Trámite legal / societario del dueño
+JUZ-128,"[Legal P0] Firmar contrato 360 Pay y definir rol «Aceptador de Pagos» (Circular BCRP 0026-2026)",legal/negocio,FUERA-CODIGO,—,Contrato 360 Pay y opinión legal BCRP
+JUZ-129,"[Legal P0] Decidir lanzamiento de aKuotas!: tasa única + Registro UIF (Res. SBS 650-2024) + SPLAFT + TCEA",legal/negocio,FUERA-CODIGO,—,Registro UIF/SBS y decisión comercial
+JUZ-101,"[Proyecto Kuota GTM] GTM: llamar/visitar el lote 1 (15 leads) y llenar 15 fichas SDR (FT-018)",crecimiento,FUERA-CODIGO,—,Actividad comercial de campo
+JUZ-115,"[Proyecto Kuota Studio] Kuota Studio: panel visual Multi-POS con generador imprimible de QRs por sede/caja (pos_label)",codigo,S6,C3,—
+JUZ-121,"[Proyecto Kuota Growth] Conectar Sales CRM a features-tracker.json y publicar Temporada 2 en TikTok",crecimiento,S8,C4,—
+JUZ-123,"[Proyecto Kuota CX] Validar telefonía LiveKit SIP productiva e integrar soporte omnicanal",codigo,FUERA-S1-S10,—,Credenciales LiveKit productivas
+JUZ-124,"[Proyecto Kuota GTM] Pitch Day Científica Founders 1G: Deck v4 + ensayo + demo APK/Sandbox",crecimiento,FUERA-CODIGO,—,Presentación comercial
+JUZ-130,"[Proyecto Kuota Landing] Completar datos S.A.C./RUC en kuota.pro, redirects /legal/* y kuota.pe",legal/negocio,FUERA-CODIGO,—,JUZ-127 (RUC S.A.C. constituida)
+JUZ-92,"[Proyecto Kuota GTM] client 1",crecimiento,FUERA-CODIGO,—,Seguimiento comercial
+FND-01,"Revocación forzada mono-dispositivo incompatible con multi-cajero (backend/src/security/auth.ts)",codigo,S6,C3,Decisión de política de seguridad multi-cajero
+FND-02,"Segregación multi-tenant solo en capa de aplicación (sin RLS en Postgres)",codigo,S6,C3,—
+FND-03,"Riesgo de ejecución accidental de simulación de liquidación en producción (MITIGADO v4.5.0)",codigo,S1,C1,Mitigado (verificar paridad Rust)
+FND-04,"Impacto de comisión mínima fija S/ 4.50 + IGV en micro-transacciones (transparencia UX)",diseno,S1;S5,C1,JUZ-128 (tarifa 360 Pay; no cambiar precio sin dueño)
+FND-05,"Ambigüedad en cómputo de plazo de liquidación 48 h (hábiles vs calendario, sin feriados)",codigo,S7,C1,JUZ-128 (confirmar SLA escrito con 360 Pay)
+FND-06,"Integridad de bitácora WORM vulnerable a bypass por superusuario DB",codigo,S6,C3,—
+B-01,"KUOTA_SANDBOX=1 en producción deja cobros en 503 (modo degradado intencional)",legal/negocio,S1,C1,Contrato y credenciales productivas 360 Pay
+B-02,"Migración 0160_v5_26_launch_mode.sql reservada (0070-0159 libres para S1-S9, 0161+ nuevos)",codigo,FASE-0,—,No reasignar 0160
+B-03,"OTP en producción requiere Meta WHATSAPP_* (502 hasta cargar credenciales; fix OTP ya en Rust)",legal/negocio,FUERA-CODIGO,—,Credenciales Meta WhatsApp + plantilla kuota_otp_auth
+B-04,"Paridad Rust faltante: identity_level, otp_send_log y usage_counters + GET /internal/costs",codigo,S6;S8,C3;C4,—
+FT-016,"Activación de credenciales productivas 360 Pay (En progreso -> JUZ-47)",legal/negocio,S1,C1,B-01;JUZ-128
+FT-017,"Línea de crédito B2B aKuotas! (Planificado -> JUZ-106)",codigo,S2;S5,C2,JUZ-129
+FT-018,"GTM Ferreterías Las Malvinas: 15 fichas SDR (En progreso -> JUZ-101)",crecimiento,FUERA-CODIGO,—,Actividad comercial
