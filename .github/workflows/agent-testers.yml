@@ -178,7 +178,7 @@ jobs:
       - name: Encrypt APK
         env: { ARTIFACT_PASSPHRASE: "${{ secrets.ARTIFACT_PASSPHRASE }}" }
         run: mkdir -p out && openssl enc -aes-256-cbc -pbkdf2 -salt -in app.apk -out out/app.apk.enc -pass env:ARTIFACT_PASSPHRASE
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with: { name: app-android, path: mobile-agent-testers/out/, retention-days: 3 }
       - name: Restore the workflow's own scripts
         if: always()
@@ -186,7 +186,7 @@ jobs:
       - name: Encrypt build log
         if: always()
         run: bash scripts/encrypt_results.sh build-log-android
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with: { name: build-log-android, path: mobile-agent-testers/results.enc/, retention-days: 7 }
 
@@ -231,7 +231,7 @@ jobs:
       - name: Encrypt .app
         env: { ARTIFACT_PASSPHRASE: "${{ secrets.ARTIFACT_PASSPHRASE }}" }
         run: mkdir -p out && openssl enc -aes-256-cbc -pbkdf2 -salt -in app-ios.tgz -out out/app-ios.tgz.enc -pass env:ARTIFACT_PASSPHRASE
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with: { name: app-ios, path: mobile-agent-testers/out/, retention-days: 3 }
       - name: Restore the workflow's own scripts
         if: always()
@@ -239,7 +239,7 @@ jobs:
       - name: Encrypt build log
         if: always()
         run: bash scripts/encrypt_results.sh build-log-ios
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with: { name: build-log-ios, path: mobile-agent-testers/results.enc/, retention-days: 7 }
 
@@ -359,7 +359,7 @@ jobs:
 
       - name: Replays, public (replay_traces)
         if: always() && inputs.replay_traces != ''
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with: { name: "replays-${{ matrix.persona }}", path: "mobile-agent-testers/results/${{ matrix.persona }}/replays.json", if-no-files-found: ignore, retention-days: 90 }
       - name: Restore the workflow's own scripts
         if: always()
@@ -367,7 +367,7 @@ jobs:
       - name: Encrypt results
         if: always()
         run: bash scripts/encrypt_results.sh "${{ matrix.persona }}"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with: { name: "results-${{ matrix.persona }}", path: mobile-agent-testers/results.enc/, retention-days: 14 }
 
@@ -465,7 +465,7 @@ jobs:
       - name: Encrypt results
         if: always()
         run: bash scripts/encrypt_results.sh "${{ matrix.persona }}"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with: { name: "results-${{ matrix.persona }}", path: mobile-agent-testers/results.enc/, retention-days: 14 }
 
@@ -531,6 +531,6 @@ jobs:
       - name: Encrypt results
         if: always()
         run: bash scripts/encrypt_results.sh "${{ matrix.persona }}"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with: { name: "results-${{ matrix.persona }}", path: mobile-agent-testers/results.enc/, retention-days: 14 }
